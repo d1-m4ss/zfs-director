@@ -153,8 +153,9 @@ function zfsmProtectionWriteText(string $file,string $text): void {
     $temp=$file.'.'.bin2hex(random_bytes(8)).'.tmp';$h=@fopen($temp,'xb');if(!$h)throw new RuntimeException('Unable to stage managed configuration.');@chmod($temp,0600);
     try{if(fwrite($h,$text)!==strlen($text)||!fflush($h)||(function_exists('fsync')&&!fsync($h)))throw new RuntimeException('Unable to flush managed configuration.');fclose($h);$h=null;if(!rename($temp,$file))throw new RuntimeException('Unable to publish managed configuration.');zfsmAuditSyncDirectory(dirname($file));if(file_get_contents($file)!==$text)throw new RuntimeException('Managed configuration readback failed.');}finally{if(is_resource($h))fclose($h);if(is_file($temp))@unlink($temp);}
 }
+function zfsmSanoidDefaultsCandidates(): array {return ['/etc/sanoid/sanoid.defaults.conf','/usr/share/sanoid/sanoid.defaults.conf'];}
 function zfsmSanoidDefaultsFile(): string {
-    foreach(zfsmProtectionPaths()['defaults']??['/etc/sanoid/sanoid.defaults.conf','/usr/share/sanoid/sanoid.defaults.conf']as$candidate){$file=realpath($candidate);if($file!==false&&zfsmProtectionTrustedFile($file)&&filesize($file)<=1048576)return $file;}
+    foreach(zfsmProtectionPaths()['defaults']??zfsmSanoidDefaultsCandidates()as$candidate){$file=realpath($candidate);if($file!==false&&zfsmProtectionTrustedFile($file)&&filesize($file)<=1048576)return $file;}
     throw new RuntimeException('Trusted installed sanoid.defaults.conf is required.');
 }
 function zfsmSanoidPrepare(array $policy,array $scope,bool $prune=false): array {

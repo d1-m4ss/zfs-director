@@ -7,6 +7,7 @@
 #zfsm-workspace .zfsm-protection-card { border:1px solid var(--zfsm-border); background:var(--zfsm-panel); border-radius:9px; padding:12px; min-width:0; }
 #zfsm-workspace .zfsm-protection-card h3 { margin:0 0 12px; color:var(--zfsm-muted); font-size:13px; }
 #zfsm-workspace .zfsm-protection-card>strong { font-size:24px; }
+#zfsm-workspace .zfsm-protection-trust { margin:12px 0; }
 #zfsm-workspace .zfsm-protection-summary { display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:space-between; padding:7px 0; border-bottom:1px solid var(--zfsm-border); }
 #zfsm-workspace .zfsm-protection-table-wrap { width:100%; min-width:0; overflow-x:auto; border:1px solid var(--zfsm-border); border-radius:8px; margin:16px 0; }
 #zfsm-workspace .zfsm-protection-table { width:100%; border-collapse:collapse; table-layout:auto; background:var(--zfsm-panel); color:var(--zfsm-text); }

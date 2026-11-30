@@ -26,6 +26,52 @@ function zfsmProtectionManifestFile(string $path): ?string {
     for($p=dirname($path);$p!=='/';$p=dirname($p)){$st=@lstat($p);if(!$st||is_link($p)||($st['mode']&0170000)!==0040000||$st['uid']!==0||($st['mode']&0022)!==0)return null;}
     clearstatcache(true,$path);$after=@lstat($path);return $after&&$before['dev']===$after['dev']&&$before['ino']===$after['ino']&&realpath($path)===$target?$target:null;
 }
+// Advisory only: says why zfsmProtectionTrustedFile() refuses a path so the owner
+// can repair it. Trust is decided there and nowhere else.
+function zfsmProtectionTrustProblems(string $path,bool $executable=false): array {
+    $chain=[$path];for($parent=dirname($path);$parent!=='/'&&$parent!=='.';$parent=dirname($parent))array_unshift($chain,$parent);
+    $problems=[];
+    foreach($chain as$item){
+        clearstatcache(true,$item);$stat=@lstat($item);
+        if(!$stat){$problems[$item]=['reason'=>'cannot be read','writable'=>false,'other'=>true];continue;}
+        $file=$item===$path;$type=$stat['mode']&0170000;$reasons=[];$other=false;
+        if($type!==($file?0100000:0040000)){$reasons[]=$file?'is not a regular file':'is not a real directory';$other=true;}
+        if($stat['uid']!==0){$reasons[]='is owned by user ID '.$stat['uid'].' instead of root';$other=true;}
+        // A link always reports mode 0777, and chmod would change its target.
+        $writable=$type!==0120000&&($stat['mode']&0022)!==0;
+        if($writable)$reasons[]='is writable by group or others (mode '.sprintf('%04o',$stat['mode']&07777).')';
+        if($file&&$executable&&!is_executable($item)){$reasons[]='is not executable';$other=true;}
+        if($reasons)$problems[$item]=['reason'=>implode(' and ',$reasons),'writable'=>$writable,'other'=>$other];
+    }
+    return $problems;
+}
+// Null when both executables and the native defaults are trusted.
+function zfsmProtectionTrustReport(array $paths,array $trusted): ?array {
+    $first=static function(array $candidates): ?string {foreach($candidates as$candidate){$path=realpath($candidate);if($path!==false)return $path;}return null;};
+    $isTrusted=static function(array $candidates): bool {foreach($candidates as$candidate){$path=realpath($candidate);if($path!==false&&zfsmProtectionTrustedFile($path))return true;}return false;};
+    $files=[];$found=[];$missing=false;
+    foreach(['sanoid','syncoid']as$name){
+        if($trusted[$name]!==null){$files[$name]=['status'=>'trusted','path'=>$trusted[$name]];continue;}
+        $path=$first($paths[$name]);
+        if($path===null){$files[$name]=['status'=>'missing','path'=>null,'searched'=>$paths[$name]];$missing=true;continue;}
+        $files[$name]=['status'=>'untrusted','path'=>$path];$found+=zfsmProtectionTrustProblems($path,true);
+    }
+    $defaults=$paths['defaults']??zfsmSanoidDefaultsCandidates();
+    if(!$isTrusted($defaults)&&($path=$first($defaults))!==null)$found+=zfsmProtectionTrustProblems($path);
+    if(!$found&&!$missing)return null;
+    // The package that loosens the files above loosens sanoid.conf too. List it so one
+    // repair covers everything, but never report this user-edited file on its own.
+    if($found&&($path=$first($paths['config']??['/etc/sanoid/sanoid.conf']))!==null&&preg_match('~^/(?:etc|usr)/~',$path))$found+=zfsmProtectionTrustProblems($path);
+    ksort($found,SORT_STRING);$problems=[];$chmod=[];$manual=false;
+    foreach($found as$path=>$problem){
+        $problems[]=['path'=>$path,'reason'=>$problem['reason']];
+        // Suggest changing system paths only: a link may lead into a share or other user data.
+        $system=preg_match('~^/(?:etc|usr)(?:/|$)~',$path)===1;
+        if($problem['writable']&&$system)$chmod[]=preg_match('~^[A-Za-z0-9_./-]+$~D',$path)?$path:escapeshellarg($path);
+        if($problem['other']||!$system)$manual=true;
+    }
+    return ['files'=>$files,'problems'=>$problems,'command'=>$chmod?'chmod go-w '.implode(' ',$chmod):null,'manual'=>$manual];
+}
 function zfsmProtectionCronFile(): string {
     if(isset($GLOBALS['zfsm_protection_cron_file']))return $GLOBALS['zfsm_protection_cron_file'];
     $sources=[];foreach(['/var/log/plugins/zfs-director.plg','/var/log/plugins/zfs.master.ui.local.plg','/var/log/plugins/zfs.master.ui.plg']as$registered){$manifest=zfsmProtectionManifestFile($registered);if($manifest!==null&&filesize($manifest)<=1048576&&preg_match('/<PLUGIN\b[^>]*\bname=["\']zfs\.master\.ui["\']/i',file_get_contents($manifest)))$sources[]='/boot/config/plugins/'.basename($registered,'.plg').'/protection.cron';}
@@ -46,7 +92,7 @@ function zfsmProtectionDetection(): array {
     $paths=zfsmProtectionPaths();$manifest=zfsmProtectionManifestFile($paths['manifest']);
     $installed=$manifest!==null&&filesize($manifest)<=1048576&&preg_match('/<!ENTITY\s+name\s+["\']unRAID6-Sanoid["\']\s*>/',(string)file_get_contents($manifest))===1;
     $config=loadConfig(parse_plugin_cfg($GLOBALS['plugin'],true));$enabled=(int)($config['sanoid_integration']??0)===1;
-    $result=['installed'=>$installed,'enabled'=>$enabled,'compatible'=>false,'visible'=>false,'state'=>$installed?'unhealthy':'missing','manifest'=>$installed?$manifest:null,'sanoid'=>null,'syncoid'=>null,'issues'=>[]];
+    $result=['installed'=>$installed,'enabled'=>$enabled,'compatible'=>false,'visible'=>false,'state'=>$installed?'unhealthy':'missing','manifest'=>$installed?$manifest:null,'sanoid'=>null,'syncoid'=>null,'trust'=>null,'issues'=>[]];
     $files=[];
     foreach(['sanoid','syncoid']as$name){$files[$name]=null;foreach($paths[$name]as$candidate){$path=realpath($candidate);if($path!==false&&zfsmProtectionTrustedFile($path,true)){$files[$name]=$path;break;}}}
     if(!$installed)$result['issues'][]='Supported external Unraid Sanoid plugin is not installed or its manifest is not trusted.';
@@ -66,6 +112,10 @@ function zfsmProtectionDetection(): array {
         $result['compatible']=$result['sanoid']['compatible']&&$result['syncoid']['compatible'];
         $result['state']=$result['compatible']?($enabled?'healthy':'disabled'):'unhealthy';
         $result['visible']=$enabled&&$result['compatible'];
+    }
+    if($installed&&($result['trust']=zfsmProtectionTrustReport($paths,$files))!==null){
+        foreach($result['trust']['files']as$name=>$file)if($file['status']==='missing')$result['issues'][]=$name.' was not found. Looked for: '.implode(', ',$file['searched']).'.';
+        if($result['trust']['problems'])$result['issues'][]='Untrusted Sanoid paths: '.implode('; ',array_map(static fn($p)=>$p['path'].' '.$p['reason'],$result['trust']['problems'])).'.';
     }
     $result['configuration_status']=['status'=>'unavailable','message'=>'Backend is unavailable.'];
     $updater=zfsmProtectionCronUpdater();$result['scheduler_status']=['available'=>$updater!==null,'path'=>$updater,'owner'=>'Director cron / External read-only'];
