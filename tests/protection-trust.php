@@ -55,4 +55,30 @@ check('a link into user data is reported without a command that would change it'
     same(true,in_array('/mnt/share/syncoid',array_column($d['trust']['problems'],'path'),true));
     same(null,$d['trust']['command']);same(true,$d['trust']['manual']);same([],$GLOBALS['test_calls']);
 });
+check('the offered command saved in the go file does not block managed schedules',function(){
+    // The packaged sanoid.conf has a script hook, which makes any External Sanoid entry need review.
+    install(0777,0777);$command=zfsmProtectionDetection()['trust']['command'];
+    install(0755,0755);file_put_contents('/etc/sanoid/sanoid.conf',"[template_scripts]\npre_snapshot_script = /path/to/script.sh\n");
+    if(!is_dir('/boot/config'))mkdir('/boot/config',0755,true);
+    $GLOBALS['zfsm_protection_scan_roots']=[];$GLOBALS['zfsm_protection_scan_patterns']=[];
+    file_put_contents('/boot/config/go',"#!/bin/bash\n$command\n");
+    $schedules=zfsmProtectionSchedules();same([],$schedules['external']);zfsmProtectionCheckSchedules('pool/data',$schedules);
+    foreach(['/usr/local/sbin/sanoid --cron',$command.'; /usr/local/sbin/sanoid --cron',$command.' && /usr/local/sbin/sanoid --cron']as$line){
+        file_put_contents('/boot/config/go',"#!/bin/bash\n$line\n");same(1,count(zfsmProtectionSchedules()['external']));
+    }
+    unlink('/boot/config/go');
+});
+check('only a bare chmod of absolute paths is treated as harmless',function(){
+    foreach(['chmod go-w /usr/local/sbin/sanoid','/bin/chmod 755 /etc/sanoid /usr/local/sbin/syncoid','chmod -R u+rwX,go-w /etc/sanoid']as$line)same(true,zfsmProtectionPermissionOnly($line));
+    foreach(['chmod go-w /etc/sanoid | sanoid','chmod go-w $(sanoid) /etc','chmod go-w /etc/sanoid > /tmp/syncoid','chmod +x /boot/syncoid.sh & /boot/syncoid.sh','chmod go-w sanoid','chmod --reference=/etc/sanoid /usr','syncoid tank/a backup/a','* * * * * chmod go-w /etc/sanoid',"chmod go-w /etc/sanoid\nsanoid --cron"]as$line)same(false,zfsmProtectionPermissionOnly($line));
+});
+check('an unusually named target gets no command',function(){
+    install(0755,0755);if(!is_dir('/usr/local/odd dir'))mkdir('/usr/local/odd dir',0755);
+    file_put_contents('/usr/local/odd dir/syncoid','#!/bin/sh');chmod('/usr/local/odd dir/syncoid',0777);
+    unlink('/usr/local/sbin/syncoid');symlink('/usr/local/odd dir/syncoid','/usr/local/sbin/syncoid');$d=zfsmProtectionDetection();
+    same(null,$d['trust']['command']);same(true,$d['trust']['manual']);unlink('/usr/local/sbin/syncoid');
+});
+check('nothing is explained when the Sanoid plugin is not installed',function(){
+    install(0777,0777);unlink('/var/log/plugins/unRAID6-Sanoid.plg');same(null,zfsmProtectionDetection()['trust']);
+});
 finishTests();

@@ -54,7 +54,7 @@ function zfsmProtectionTrustReport(array $paths,array $trusted): ?array {
         if($trusted[$name]!==null){$files[$name]=['status'=>'trusted','path'=>$trusted[$name]];continue;}
         $path=$first($paths[$name]);
         if($path===null){$files[$name]=['status'=>'missing','path'=>null,'searched'=>$paths[$name]];$missing=true;continue;}
-        $files[$name]=['status'=>'untrusted','path'=>$path];$found+=zfsmProtectionTrustProblems($path,true);
+        $files[$name]=['status'=>'untrusted','path'=>mb_scrub($path,'UTF-8')];$found+=zfsmProtectionTrustProblems($path,true);
     }
     $defaults=$paths['defaults']??zfsmSanoidDefaultsCandidates();
     if(!$isTrusted($defaults)&&($path=$first($defaults))!==null)$found+=zfsmProtectionTrustProblems($path);
@@ -64,11 +64,13 @@ function zfsmProtectionTrustReport(array $paths,array $trusted): ?array {
     if($found&&($path=$first($paths['config']??['/etc/sanoid/sanoid.conf']))!==null&&preg_match('~^/(?:etc|usr)/~',$path))$found+=zfsmProtectionTrustProblems($path);
     ksort($found,SORT_STRING);$problems=[];$chmod=[];$manual=false;
     foreach($found as$path=>$problem){
-        $problems[]=['path'=>$path,'reason'=>$problem['reason']];
-        // Suggest changing system paths only: a link may lead into a share or other user data.
-        $system=preg_match('~^/(?:etc|usr)(?:/|$)~',$path)===1;
-        if($problem['writable']&&$system)$chmod[]=preg_match('~^[A-Za-z0-9_./-]+$~D',$path)?$path:escapeshellarg($path);
-        if($problem['other']||!$system)$manual=true;
+        // A name that is not valid UTF-8 would break the JSON answer and job records.
+        $problems[]=['path'=>mb_scrub($path,'UTF-8'),'reason'=>$problem['reason']];
+        // Suggest changing plainly named system paths only: a link may lead into a share
+        // or other user data, and an unusual name does not belong to the Sanoid package.
+        $offered=preg_match('~^/(?:etc|usr)(?:/[A-Za-z0-9_.-]+)*$~D',$path)===1;
+        if($problem['writable']&&$offered)$chmod[]=$path;
+        if($problem['other']||!$offered)$manual=true;
     }
     return ['files'=>$files,'problems'=>$problems,'command'=>$chmod?'chmod go-w '.implode(' ',$chmod):null,'manual'=>$manual];
 }

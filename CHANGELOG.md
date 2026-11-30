@@ -1,3 +1,10 @@
+### 2026.12.01.1
+When Sanoid or Syncoid is refused as untrusted, Integration Settings now names each file or folder that causes it and says why, instead of showing only "Not detected". For paths under /etc and /usr that group or others can write to, it shows a chmod go-w command to run. A program that is missing is reported as not found. The Sanoid 2.3.0 plugin package installs /etc, /usr/local/sbin and its programs with mode 0777, which causes this. What ZFS Director trusts has not changed.
+
+A plain chmod line in /boot/config/go that names Sanoid files, such as the repair above, is no longer treated as an External schedule that blocks managed jobs.
+
+ZFS Director: based on ZFS Master by Carlos Rodriguez (IkerSaint). GPL-2.0-or-later. Settings and recovery state retain their namespace. Background services start automatically after successful validation. Uninstall stops Director services and preserves settings, Jobs and recovery data.
+
 ### 2026.11.20.1
 Snapshot policies now delete their expired snapshots on datasets that are replicated. Every snapshot of a replication source used to count as needed by the replication, so nothing there was ever deleted. Now only the replication's last verified base (usually syncoid's own sync snapshot) and anything newer are kept; with no verified run on record everything is kept as before. Snapshots not created by the policy are still never deleted. A scheduled check now plans deletion only right after it created a new snapshot, instead of every minute; manual runs and deletion-only policies still plan it every time.
 

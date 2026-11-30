@@ -71,13 +71,19 @@ function zfsmProtectionCancel(string $id): array {
     }
     return zfsmJobUpdate($id,function($j){if(($j['schema']??null)!==4||zfsmJobProblem($j))throw new InvalidArgumentException('This is not a valid protection job.');if(!in_array($j['state'],['queued','running'],true))return [];return ['cancel_requested'=>true]+($j['state']==='queued'?['state'=>'cancelled','stage'=>'cancelled','verified_outcome'=>'skipped','finished_at'=>gmdate('c')]:[]);});
 }
+// A chmod of plain absolute paths launches nothing. Naming Sanoid in one (the repair
+// Director suggests for /boot/config/go) must not read as an External schedule.
+function zfsmProtectionPermissionOnly(string $line): bool {
+    $mode='(?:[0-7]{3,4}|[ugoa]*[-+=][rwxX]+(?:,[ugoa]*[-+=][rwxX]+)*)';
+    return preg_match('~^(?:/(?:usr/)?bin/)?chmod(?:\h+-R)?\h+'.$mode.'(?:\h+/[A-Za-z0-9_./-]+)+$~D',$line)===1;
+}
 function zfsmProtectionSchedules(): array {
     $external=[];$issues=[];$paths=[];$managed=zfsmProtectionCronFile();$sources=[];
     foreach($GLOBALS['zfsm_protection_scan_roots']??['/etc/cron.d','/var/spool/cron/crontabs','/var/spool/cron']as$dir){if(is_dir($dir)&&!is_readable($dir))$issues[]='Cannot inspect '.$dir;foreach(glob($dir.'/*')?:[]as$file)if(is_file($file))$paths[]=$file;}
     foreach($GLOBALS['zfsm_protection_scan_patterns']??['/boot/config/plugins/user.scripts/scripts/*/script','/etc/systemd/system/*sanoid*','/etc/systemd/system/*syncoid*']as$pattern)foreach(glob($pattern)?:[]as$file)if(is_file($file))$paths[]=$file;
     if(is_file('/boot/config/go'))$paths[]='/boot/config/go';
     foreach(array_unique($paths)as$file){if($file===$managed)continue;if(is_link($file)||!is_readable($file)||filesize($file)>1048576){$issues[]='Cannot safely inspect '.$file;continue;}
-        foreach(preg_split('/\r?\n/',file_get_contents($file))as$line){$line=trim($line);if($line===''||str_starts_with($line,'#')||str_contains($line,'/zfsm-protection.php'))continue;if(!preg_match('/\b(?:sanoid|syncoid|zrepl|zfs-auto-snapshot)\b/i',$line))continue;
+        foreach(preg_split('/\r?\n/',file_get_contents($file))as$line){$line=trim($line);if($line===''||str_starts_with($line,'#')||str_contains($line,'/zfsm-protection.php')||zfsmProtectionPermissionOnly($line))continue;if(!preg_match('/\b(?:sanoid|syncoid|zrepl|zfs-auto-snapshot)\b/i',$line))continue;
             preg_match_all('~(?<![A-Za-z0-9_./:-])([A-Za-z][A-Za-z0-9_.:-]*(?:/[A-Za-z0-9_.:-]+)+)(?![A-Za-z0-9_./:-])~',$line,$matches);$datasets=[];foreach($matches[1]as$ds)if(zfsmValidDatasetName($ds)&&!preg_match('#^(?:usr|etc|boot|var|root|bin|sbin|mnt)/#',$ds))$datasets[]=$ds;
             $schedule=['id'=>'external-'.substr(hash('sha256',$file.$line),0,12),'owner'=>'external','file'=>$file,'datasets'=>array_values(array_unique($datasets)),'review'=>!$datasets||str_contains($file,'user.scripts'),'description'=>'External schedule/script; inspect original file. No script contents or secrets returned.'];
             if(preg_match('~(?:^|[ /])sanoid(?:\s|$)~',$line)&&!str_contains($file,'user.scripts')&&!preg_match('/[\$`;|&<>()]/',$line)){

@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import {readFile} from 'node:fs/promises';
 import {runtime} from './php-runtime.mjs';
 
-test('refused Sanoid files are explained with a repair that never widens trust', async()=>{
+test('refused Sanoid files are explained with a repair command', async()=>{
  const php=await runtime();
  try{
   php.writeFile('/app/protection-trust.php',await readFile('tests/protection-trust.php'));
