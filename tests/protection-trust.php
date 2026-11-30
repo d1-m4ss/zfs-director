@@ -66,6 +66,8 @@ check('the offered command saved in the go file does not block managed schedules
     foreach(['/usr/local/sbin/sanoid --cron',$command.'; /usr/local/sbin/sanoid --cron',$command.' && /usr/local/sbin/sanoid --cron']as$line){
         file_put_contents('/boot/config/go',"#!/bin/bash\n$line\n");same(1,count(zfsmProtectionSchedules()['external']));
     }
+    // After a trailing backslash the chmod words are arguments of the previous command.
+    file_put_contents('/boot/config/go',"#!/bin/bash\nwrapper \\\nchmod 755 /usr/local/sbin/sanoid\n");same(1,count(zfsmProtectionSchedules()['external']));
     unlink('/boot/config/go');
 });
 check('only a bare chmod of absolute paths is treated as harmless',function(){
