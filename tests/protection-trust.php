@@ -7,7 +7,7 @@ foreach(['/var/log/plugins','/usr/local/sbin','/etc/sanoid','/mnt/share']as$dir)
 file_put_contents('/var/log/plugins/unRAID6-Sanoid.plg','<!DOCTYPE PLUGIN [<!ENTITY name "unRAID6-Sanoid">]><PLUGIN/>');chmod('/var/log/plugins/unRAID6-Sanoid.plg',0644);
 
 const PACKAGE_DIRS=['/etc','/etc/sanoid','/usr','/usr/local','/usr/local/sbin'];
-const PACKAGE_FILES=['/etc/sanoid/sanoid.conf','/etc/sanoid/sanoid.defaults.conf','/usr/local/sbin/sanoid','/usr/local/sbin/syncoid'];
+const PACKAGE_FILES=['/etc/sanoid/sanoid.conf','/etc/sanoid/sanoid.defaults.conf','/usr/local/sbin/findoid','/usr/local/sbin/sanoid','/usr/local/sbin/sleepymutex','/usr/local/sbin/syncoid'];
 // The modes shipped inside sanoid.2.3.0.x86_64.tgz, or a correct installation.
 function install(int $dirMode,int $fileMode){
     foreach(PACKAGE_FILES as$file){file_put_contents($file,str_ends_with($file,'.conf')?"[template_default]\n":'#!/bin/sh');chmod($file,$fileMode);}
@@ -38,6 +38,9 @@ check('loose defaults are reported although the executables are trusted',functio
     same('chmod go-w /etc/sanoid/sanoid.defaults.conf',$d['trust']['command']);same(true,mentions($d,'sanoid.defaults.conf is writable'));
 });
 check('a loose user configuration alone is not reported',function(){install(0755,0755);chmod('/etc/sanoid/sanoid.conf',0666);probes();same(null,zfsmProtectionDetection()['trust']);});
+check('loose package programs that Director never runs are not reported alone',function(){
+    install(0755,0755);chmod('/usr/local/sbin/findoid',0777);chmod('/usr/local/sbin/sleepymutex',0777);probes();same(null,zfsmProtectionDetection()['trust']);
+});
 check('a fault chmod go-w cannot repair gets no command',function(){
     install(0755,0755);chmod('/usr/local/sbin/syncoid',0644);$d=zfsmProtectionDetection();
     same('trusted',$d['trust']['files']['sanoid']['status']);same('untrusted',$d['trust']['files']['syncoid']['status']);

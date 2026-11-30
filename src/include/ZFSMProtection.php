@@ -59,9 +59,11 @@ function zfsmProtectionTrustReport(array $paths,array $trusted): ?array {
     $defaults=$paths['defaults']??zfsmSanoidDefaultsCandidates();
     if(!$isTrusted($defaults)&&($path=$first($defaults))!==null)$found+=zfsmProtectionTrustProblems($path);
     if(!$found&&!$missing)return null;
-    // The package that loosens the files above loosens sanoid.conf too. List it so one
-    // repair covers everything, but never report this user-edited file on its own.
-    if($found&&($path=$first($paths['config']??['/etc/sanoid/sanoid.conf']))!==null&&preg_match('~^/(?:etc|usr)/~',$path))$found+=zfsmProtectionTrustProblems($path);
+    // The package that loosens the files above loosens sanoid.conf and its other programs
+    // too. List them so one repair covers everything, but never report them on their own:
+    // Director runs neither program, and sanoid.conf is user-edited.
+    $packaged=[$paths['config']??['/etc/sanoid/sanoid.conf'],['/usr/local/sbin/findoid'],['/usr/local/sbin/sleepymutex']];
+    foreach($found?$packaged:[]as$candidates)if(($path=$first($candidates))!==null&&preg_match('~^/(?:etc|usr)/~',$path))$found+=zfsmProtectionTrustProblems($path);
     ksort($found,SORT_STRING);$problems=[];$chmod=[];$manual=false;
     foreach($found as$path=>$problem){
         // A name that is not valid UTF-8 would break the JSON answer and job records.
