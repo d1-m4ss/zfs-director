@@ -90,6 +90,16 @@ For example: hourly at `:00`, retain 24 hours; daily at `03:00`, retain 7 days. 
 
 ![Creating a synthetic snapshot policy](docs/images/snapshot-policy.png)
 
+### If Sanoid or Syncoid is not trusted
+
+ZFS Director runs these tools as root, so it uses them only when nobody but root can change them or the folders above them. The Sanoid 2.3.0 plugin package installs `/etc`, `/usr`, `/usr/local/sbin`, its programs and its configuration files with mode `0777`. **Settings → Sanoid / Syncoid Integration** then lists the refused paths with the reason and, where permissions can be repaired safely, shows a `chmod go-w` command.
+
+1. Anyone who could write to these paths could have changed the files. If you do not trust everyone who had that access, restart the server first so the plugins are installed again.
+2. Run the shown command in the Unraid terminal, then press **Recheck Sanoid / Syncoid**.
+3. Unraid installs plugins again at every boot, and a Sanoid plugin update restores the permissions too. To keep the fix after a reboot, add the command on its own line, exactly as shown, to the end of `/boot/config/go`. After a plugin update, run it again.
+
+If some listed items are not covered by the command, check their owner, type or permissions yourself.
+
 ### External and Managed remain separate
 
 | Ownership | Meaning |
