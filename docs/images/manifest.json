@@ -12,7 +12,7 @@
     "src/frontend/ZFSMOverview.js": "fce0218a833ce698d308072206e7cc3a42161f4fa38dd821694baf6d374d2f69",
     "src/frontend/ZFSMPoolView.js": "3e12f339d474213fcaed5642e01978be63c61380d92296c0e4c7c46050f3f22b",
     "src/frontend/ZFSMProtection.css": "6b9d3e6ce1aced5200684f92eceabc154ab98d89a1386b39255b51bdb62e9c9f",
-    "src/frontend/ZFSMProtection.js": "677134a32663208a8773d9ebaa91431c9ade89fae5d20ae482f26b450845cdd8",
+    "src/frontend/ZFSMProtection.js": "6d36fb212e85b1c2c0934d1136b4350df07761c5ba8bf6978aa6e8d472c9cb31",
     "src/frontend/ZFSMSnapshots.js": "916983cd48ee356e04a440c3c2774e741abafac34957579b711f473c13dec38b",
     "src/frontend/ZFSMWorkspace.css": "45c97ada67ea7425fb59da447c148d327a6f28653d088ca7c28733c8aea6981e",
     "src/frontend/ZFSMWorkspace.js": "5a3a47d2712b84e108b5d9ed443ab07fa67d69455fa76e764d02027473177ac1",
@@ -24,7 +24,7 @@
     "platform": "darwin",
     "architecture": "arm64",
     "virtualization": "none",
-    "browser": "158.0.8127.37",
+    "browser": "159.0.8154.59",
     "timezone": "UTC",
     "display_clock": "2026-01-03T12:00:00Z",
     "inside_vm": false
@@ -68,8 +68,8 @@
     },
     {
       "file": "restore-review.png",
-      "sha256": "a672d62ca5ace25ebb7686a76b52a48684db992276881c7676cc1e7f9fcdeb32",
-      "bytes": 127754,
+      "sha256": "175580fd1c111a690579038407be518d89224bcb8a60f6541dd27771b05026e3",
+      "bytes": 127757,
       "viewport": {
         "width": 1440,
         "height": 980
@@ -104,8 +104,8 @@
     },
     {
       "file": "snapshot-policy.png",
-      "sha256": "ec06affa52499286e3e16ffce46c6b322cba364704721f535504dee084db38dc",
-      "bytes": 155405,
+      "sha256": "4fe1d12e908fc785ca6647189f3e0f20c97651d0903f2dcad8fb7b27fc663a82",
+      "bytes": 155396,
       "viewport": {
         "width": 1440,
         "height": 980
@@ -122,8 +122,8 @@
     },
     {
       "file": "replication-wizard.png",
-      "sha256": "0c02fb217ec392f8ca976a8234907185c4ba511957940d03f458f9e29e892632",
-      "bytes": 98835,
+      "sha256": "e09705a5d45be550f7095fdab12b209f48f7da69e0d8f3c33f45e1685503bb05",
+      "bytes": 98836,
       "viewport": {
         "width": 1440,
         "height": 980
@@ -176,8 +176,8 @@
     },
     {
       "file": "mobile.png",
-      "sha256": "d87356c34a07cd62d76474106a8fa53982a45d87206f1147d9414b9c6ce67a54",
-      "bytes": 43988,
+      "sha256": "7f1981048157fb9a719418ee903a4aa7f40a8cc0ca174d0a41b7e0373ad5e28d",
+      "bytes": 43992,
       "viewport": {
         "width": 390,
         "height": 844
