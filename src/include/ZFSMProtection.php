@@ -2,7 +2,8 @@
 /** Integration discovery is always server-side; no installation or daemon is started. */
 function zfsmProtectionPaths(): array {
     return $GLOBALS['zfsm_protection_paths']??[
-        'manifest'=>'/var/log/plugins/unRAID6-Sanoid.plg',
+        // steini84's plugin, then andrebrait's fork of it, which replaces it.
+        'manifest'=>['/var/log/plugins/unRAID6-Sanoid.plg','/var/log/plugins/sanoid.plg'],
         'sanoid'=>['/usr/local/sbin/sanoid','/usr/local/bin/sanoid','/usr/sbin/sanoid'],
         'syncoid'=>['/usr/local/sbin/syncoid','/usr/local/bin/syncoid','/usr/sbin/syncoid'],
     ];
@@ -93,8 +94,12 @@ function zfsmProtectionCronUpdater(): ?string {
     foreach(['/usr/local/sbin/update_cron','/usr/sbin/update_cron','/sbin/update_cron']as$candidate){$path=realpath($candidate);if($path!==false&&zfsmProtectionTrustedFile($path,true))return $path;}return null;
 }
 function zfsmProtectionDetection(): array {
-    $paths=zfsmProtectionPaths();$manifest=zfsmProtectionManifestFile($paths['manifest']);
-    $installed=$manifest!==null&&filesize($manifest)<=1048576&&preg_match('/<!ENTITY\s+name\s+["\']unRAID6-Sanoid["\']\s*>/',(string)file_get_contents($manifest))===1;
+    $paths=zfsmProtectionPaths();$manifest=null;$installed=false;
+    foreach((array)$paths['manifest']as$registered){
+        $manifest=zfsmProtectionManifestFile($registered);
+        $installed=$manifest!==null&&filesize($manifest)<=1048576&&preg_match('/<!ENTITY\s+name\s+["\'](?:unRAID6-Sanoid|sanoid)["\']\s*>/',(string)file_get_contents($manifest))===1;
+        if($installed)break;
+    }
     $config=loadConfig(parse_plugin_cfg($GLOBALS['plugin'],true));$enabled=(int)($config['sanoid_integration']??0)===1;
     $result=['installed'=>$installed,'enabled'=>$enabled,'compatible'=>false,'visible'=>false,'state'=>$installed?'unhealthy':'missing','manifest'=>$installed?$manifest:null,'sanoid'=>null,'syncoid'=>null,'trust'=>null,'issues'=>[]];
     $files=[];
@@ -200,7 +205,7 @@ function zfsmProtectionConfigLock(callable $fn,bool $deferBusy=false,float $wait
     try{return $fn();}finally{flock($lock,LOCK_UN);fclose($lock);}
 }
 function zfsmProtectionFingerprint(): string {
-    $files=['/etc/sanoid/sanoid.conf','/etc/sanoid/sanoid.defaults.conf','/usr/share/sanoid/sanoid.defaults.conf','/boot/config/plugins/unRAID6-Sanoid/sanoid.conf'];$external=[];
+    $files=['/etc/sanoid/sanoid.conf','/etc/sanoid/sanoid.defaults.conf','/usr/share/sanoid/sanoid.defaults.conf','/boot/config/plugins/unRAID6-Sanoid/sanoid.conf','/boot/config/plugins/sanoid/sanoid.conf'];$external=[];
     foreach($files as$file)if(is_file($file)){$external[$file]=is_link($file)?'symlink:'.readlink($file):hash_file('sha256',$file);}
     $credentials=zfsmProtectionDirectory().'/credentials.json';if(is_file($credentials))$external[$credentials]=hash_file('sha256',$credentials);
     $schedules=function_exists('zfsmProtectionSchedules')?zfsmProtectionSchedules():[];

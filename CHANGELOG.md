@@ -1,3 +1,10 @@
+### 2026.12.14.1
+andrebrait's Sanoid plugin (the maintained fork of unRAID6-Sanoid) is now recognized. With it, Integration Settings reported that the Sanoid plugin was not installed although Sanoid worked from the command line. A sanoid.conf kept in /boot/config/plugins/sanoid is listed as External, like the one of the older plugin.
+
+steini84's unRAID6-Sanoid plugin fixed its world-writable permissions in version 2.3.0a. The repair card in Integration Settings and the README now say to update that plugin first; the chmod go-w command stays for paths that are still refused. A chmod line added to /boot/config/go for the old plugin version can be removed. What ZFS Director trusts has not changed.
+
+ZFS Director: based on ZFS Master by Carlos Rodriguez (IkerSaint). GPL-2.0-or-later. Settings and recovery state retain their namespace. Background services start automatically after successful validation. Uninstall stops Director services and preserves settings, Jobs and recovery data.
+
 ### 2026.12.01.1
 When Sanoid or Syncoid is refused as untrusted, Integration Settings now names each file or folder that causes it and says why, instead of showing only "Not detected". For paths under /etc and /usr that group or others can write to, it shows a chmod go-w command to run; the command also covers findoid and sleepymutex from the same package, although Director does not run them. A program that is missing is reported as not found. The Sanoid 2.3.0 plugin package causes this: it installs /etc, /usr, /usr/local/sbin, its programs and its configuration files with mode 0777. What ZFS Director trusts has not changed.
 

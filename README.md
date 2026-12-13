@@ -92,11 +92,12 @@ For example: hourly at `:00`, retain 24 hours; daily at `03:00`, retain 7 days. 
 
 ### If Sanoid or Syncoid is not trusted
 
-ZFS Director runs these tools as root, so it uses them only when nobody but root can change them or the folders above them. The Sanoid 2.3.0 plugin package installs `/etc`, `/usr`, `/usr/local/sbin`, its programs and its configuration files with mode `0777`. **Settings → Sanoid / Syncoid Integration** then lists the refused paths with the reason and, where permissions can be repaired safely, shows a `chmod go-w` command.
+ZFS Director runs these tools as root, so it uses them only when nobody but root can change them or the folders above them. Director works with steini84's `unRAID6-Sanoid` plugin and with andrebrait's `Sanoid` fork of it. `unRAID6-Sanoid` versions before `2.3.0a` installed `/etc`, `/usr`, `/usr/local/sbin`, their programs and configuration files with mode `0777`. **Settings → Sanoid / Syncoid Integration** then lists the refused paths with the reason.
 
-1. Anyone who could write to these paths could have changed the files. If you do not trust everyone who had that access, restart the server first so the plugins are installed again.
-2. Run the shown command in the Unraid terminal, then press **Recheck Sanoid / Syncoid**.
-3. Unraid installs plugins again at every boot, and a Sanoid plugin update restores the permissions too. To keep the fix after a reboot, add the command on its own line, exactly as shown, to the end of `/boot/config/go`. After a plugin update, run it again.
+1. Update the Sanoid plugin on the **Plugins** page (`unRAID6-Sanoid`: `2.3.0a` or newer), then press **Recheck Sanoid / Syncoid**. That version repairs the permissions.
+2. Anyone who could write to these paths could have changed the files. If you do not trust everyone who had that access, restart the server after the update so the plugins are installed again.
+3. If you added a `chmod go-w` line for Sanoid to `/boot/config/go`, you can remove it after the update.
+4. If paths are still listed, run the `chmod go-w` command shown there in the Unraid terminal and press **Recheck Sanoid / Syncoid** again. If the problem comes back after a reboot, add the command on its own line, exactly as shown, to the end of `/boot/config/go`.
 
 If some listed items are not covered by the command, check their owner, type or permissions yourself.
 
