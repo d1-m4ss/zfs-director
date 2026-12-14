@@ -90,9 +90,12 @@ function createZFSMInventoryController(options) {
             function complete() {
                 options.render(data, true);
                 const errors = Object.values(data.errors || {});
-                let message = 'Last refresh at ' + zfsmFormatDateTime(new Date());
+                const stamp = new Date();
+                // Status lines stay short: a clock time in the line, the full date in the tooltip.
+                const short = typeof zfsmFormatTime === 'function' ? zfsmFormatTime(stamp) : zfsmFormatDateTime(stamp);
+                let message = 'Updated ' + short;
                 if (errors.length) message += ' — Query errors: ' + errors.join('; ');
-                options.status(message, errors.length > 0);
+                options.status(message, errors.length > 0, 'Last refresh at ' + zfsmFormatDateTime(stamp));
                 finish();
             }
 

@@ -25,18 +25,18 @@ test('Jobs has compact summary and preserves recovery and signed Resume access i
 
 // Catches a redesign hiding dataset and directory operations or the snapshot file manager.
 test('dataset tabs retain snapshots, File Manager and guarded dataset and directory actions',async()=>{
- const t=await mount();try{t.app.refresh();await settle();t.root.querySelector('[data-node="cache/data"]').click();await settle();const files=t.root.querySelector('[data-tab=files]');assert.ok(files,'File Manager must be discoverable beside Snapshots');files.click();await settle();assert.ok(t.root.querySelector('[aria-label="Snapshot to browse"]'));assert.equal(t.root.querySelector('[data-open-file-manager]').disabled,true);assert.ok(t.root.querySelector('[data-tab=snapshots]'));t.root.querySelector('[data-tab=actions]').click();await settle();assert.ok(t.root.querySelector('[aria-label="Take Snapshot"]'));assert.ok(t.root.querySelector('[aria-label="Destroy dataset"]'));t.root.querySelector('[data-node="/mnt/cache/data/folder"]').click();await settle();for(const label of ['Convert to dataset','Move / Rename','Delete directory'])assert.ok(t.root.querySelector('[aria-label="'+label+'"]'),label);assert.equal(t.calls.some(f=>['destroydataset','deletedirectory','convertdirectory','movedirectory'].includes(f.cmd)),false);}finally{t.close();}
+ const t=await mount();try{t.app.refresh();await settle();t.root.querySelector('[data-node="cache/data"]').click();await settle();const files=t.root.querySelector('[data-tab=files]');assert.ok(files,'File Manager must be discoverable beside Snapshots');files.click();await settle();assert.ok(t.root.querySelector('[aria-label="Snapshot to browse"]'));assert.equal(t.root.querySelector('[data-open-file-manager]').disabled,true);assert.ok(t.root.querySelector('[data-tab=snapshots]'));t.root.querySelector('[data-tab=actions]').click();await settle();assert.ok(t.root.querySelector('[aria-label="Take snapshot"]'));assert.ok(t.root.querySelector('[aria-label="Destroy dataset"]'));t.root.querySelector('[data-node="/mnt/cache/data/folder"]').click();await settle();for(const label of ['Convert to dataset','Move / Rename','Delete directory'])assert.ok(t.root.querySelector('[aria-label="'+label+'"]'),label);assert.equal(t.calls.some(f=>['destroydataset','deletedirectory','convertdirectory','movedirectory'].includes(f.cmd)),false);}finally{t.close();}
 });
 // A disabled dataset action must explain itself in visible text, not only in a tooltip; Destructive Mode off must link to Settings.
 test('disabled dataset actions show a visible reason and Destructive Mode off links to Settings',async()=>{
  const t=await mount();try{t.app.refresh();await settle();
   t.root.querySelector('[data-node="cache"]').click();await settle();t.root.querySelector('[data-tab=actions]').click();await settle();
   const rename=t.root.querySelector('[aria-label="Rename dataset"]'),destroyRoot=t.root.querySelector('[aria-label="Destroy dataset"]');
-  assert.equal(rename.disabled,true);assert.equal(rename.nextElementSibling.textContent,'Not available for the pool root dataset.');
-  assert.equal(destroyRoot.disabled,true);assert.equal(destroyRoot.nextElementSibling.textContent,'Not available for the pool root dataset.');
+  assert.equal(rename.disabled,true);assert.equal(rename.closest('.zfsm-action-item').querySelector('.zfsm-action-reason').textContent,'Not available for the pool root dataset.');
+  assert.equal(destroyRoot.disabled,true);assert.equal(destroyRoot.closest('.zfsm-action-item').querySelector('.zfsm-action-reason').textContent,'Not available for the pool root dataset.');
   t.root.querySelector('[data-node="cache/data"]').click();await settle();t.root.querySelector('[data-tab=actions]').click();await settle();
   const destroy=t.root.querySelector('[aria-label="Destroy dataset"]');assert.equal(destroy.disabled,true);
-  const reason=destroy.nextElementSibling;assert.equal(reason.textContent,'Needs Destructive Mode — Open Settings');
+  const reason=destroy.closest('.zfsm-action-item').querySelector('.zfsm-action-reason');assert.equal(reason.textContent,'Needs Destructive Mode — Open Settings');
   assert.equal(t.app.getState().section,'datasets');reason.querySelector('button').click();await settle();assert.equal(t.app.getState().section,'settings');
  }finally{t.close();}
 });
@@ -79,7 +79,7 @@ test('a running operation shows one bar on every screen, opens its job and block
   const bar=()=>t.root.querySelector('.zfsm-operation-bar');
   for(const screen of ['overview','datasets','protection','jobs','settings']){t.root.querySelector('[data-section='+screen+']').click();await settle();assert.equal(bar().hidden,false,screen);assert.match(bar().textContent,/Running now:Rename dataset · cache\/old · 3 min/,screen);}
   t.root.querySelector('[data-section=datasets]').click();await settle();t.root.querySelector('[data-node="cache/data"]').click();await settle();t.root.querySelector('[data-tab=actions]').click();await settle();
-  const snapshot=t.root.querySelector('[aria-label="Take Snapshot"]')||t.root.querySelector('[aria-label="Create snapshot"]');assert.ok(snapshot,'snapshot action exists');assert.equal(snapshot.disabled,true);assert.equal(snapshot.nextElementSibling.textContent,'Wait: Rename dataset is running');
+  const snapshot=t.root.querySelector('[aria-label="Take snapshot"]')||t.root.querySelector('[aria-label="Create snapshot"]');assert.ok(snapshot,'snapshot action exists');assert.equal(snapshot.disabled,true);assert.equal(snapshot.closest('.zfsm-action-item').querySelector('.zfsm-action-reason').textContent,'Wait: Rename dataset is running');
   [...bar().querySelectorAll('button')].find(b=>b.textContent==='Open in Jobs').click();await settle();assert.equal(t.root.querySelector('.zfsm-global-nav [data-section=jobs]').getAttribute('aria-current'),'page');
  }finally{t.close();}
 });

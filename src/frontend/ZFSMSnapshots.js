@@ -146,7 +146,7 @@
             svg.setAttribute('width','18');svg.setAttribute('height','18');
             path.setAttribute('d',drawing);svg.append(path);control.append(svg,element('span',label));return control;
         }
-        toolbar.appendChild(toolbarIcon(actionButton('Take Snapshot', 'snapshotdataset', null, fresh&&Boolean(node.guid)), 'Take Snapshot', 'snapshotdataset', 'M3 7h4l2-3h6l2 3h4v13H3Z M16 13a4 4 0 1 0-8 0 4 4 0 0 0 8 0'));
+        toolbar.appendChild(toolbarIcon(actionButton('Take snapshot', 'snapshotdataset', null, fresh&&Boolean(node.guid)), 'Take snapshot', 'snapshotdataset', 'M3 7h4l2-3h6l2 3h4v13H3Z M16 13a4 4 0 1 0-8 0 4 4 0 0 0 8 0'));
         const destroySelected = element('button', 'Destroy selected snapshots');
         destroySelected.title=global.zfsmSnapshotActionHelp.destroysnapshot;
         destroySelected.type = 'button';
@@ -165,7 +165,7 @@
         const help = element('details', undefined, 'zfsm-snapshot-help');
         help.appendChild(element('summary', 'What do snapshot actions do?'));
         const explanations = element('dl', undefined, 'zfsm-properties');
-        for (const [label,action] of [['Take Snapshot','snapshotdataset'],['Rename','renamesnapshot'],['Hold','holdsnapshot'],['Release','releasesnapshot'],['Clone','clonesnapshot'],['Rollback','rollbacksnapshot'],['Destroy','destroysnapshot']]) {
+        for (const [label,action] of [['Take snapshot','snapshotdataset'],['Rename','renamesnapshot'],['Hold','holdsnapshot'],['Release','releasesnapshot'],['Clone','clonesnapshot'],['Rollback','rollbacksnapshot'],['Destroy','destroysnapshot']]) {
             explanations.append(element('dt',label),element('dd',global.zfsmSnapshotActionHelp[action]));
         }
         for (const [label,description] of [['Used','Blocks referenced exclusively by this snapshot. Deleting adjacent snapshots can change this value.'],['Referenced','Data accessible from this snapshot, including blocks shared with other snapshots or the dataset.'],['Written','Data written since the previous snapshot. This is not the amount a deletion will reclaim.']]) explanations.append(element('dt',label),element('dd',description));
@@ -198,7 +198,7 @@
         }
         const searchLabel = element('label', 'Search snapshots', 'zfsm-snapshot-search');
         const search = element('input'); search.type = 'search'; search.value = state.query;
-        search.setAttribute('aria-label', 'Search snapshots'); search.placeholder = 'Snapshot name or dataset path';
+        search.setAttribute('aria-label', 'Search snapshots'); search.placeholder = 'Snapshot or dataset...';
         searchLabel.appendChild(search); controls.appendChild(searchLabel);
         const sortLabel = element('label', 'Sort snapshots', 'zfsm-snapshot-sort');
         const sort = element('select'); sort.setAttribute('aria-label', 'Sort snapshots');
@@ -309,8 +309,8 @@
                 if (index === 0) {
                     cell.textContent = ''; cell.appendChild(element('span', value));
                     const names = values => Array.isArray(values) && values.every(name => typeof name === 'string' && name !== '') ? values.length ? values.join(', ') : 'None' : 'Unknown';
-                    cell.appendChild(element('small',' · Clone dependencies: '+names(snapshot.clone_dependencies)+' · Hold names: '+names(snapshot.hold_names),'zfsm-muted'));
-                    cell.appendChild(element('small',' · Origin: '+(snapshot.provenance||'Unknown')+' · Retention: '+(snapshot.retention_policy||'Unknown')+' · Replication references: '+(snapshot.replication_refs?.length?snapshot.replication_refs.join(', '):'Unknown')+' · Last verified replication: '+(snapshot.last_verified_replication||'Unknown'),'zfsm-muted'));
+                    cell.appendChild(element('small','Clone dependencies: '+names(snapshot.clone_dependencies)+' · Hold names: '+names(snapshot.hold_names),'zfsm-muted'));
+                    cell.appendChild(element('small','Origin: '+(snapshot.provenance||'Unknown')+' · Retention: '+(snapshot.retention_policy||'Unknown')+' · Replication references: '+(snapshot.replication_refs?.length?snapshot.replication_refs.join(', '):'Unknown')+' · Last verified replication: '+(snapshot.last_verified_replication||'Unknown'),'zfsm-muted'));
                 }
                 row.appendChild(cell);
             }
@@ -349,7 +349,7 @@
                 }
             });
             for (const [label, action, dangerous, icon] of [
-                ['Restore Files / Browse', 'browsesnapshot', false, '▱'], ['Rename', 'renamesnapshot', false, '✎'], ['Hold', 'holdsnapshot', false, '▣'], ['Release', 'releasesnapshot', false, '□'],
+                ['Restore files / Browse', 'browsesnapshot', false, '▱'], ['Rename', 'renamesnapshot', false, '✎'], ['Hold', 'holdsnapshot', false, '▣'], ['Release', 'releasesnapshot', false, '□'],
                 ['Clone', 'clonesnapshot', false, '⧉'], ['Rollback', 'rollbacksnapshot', true, '↶'], ['Destroy', 'destroysnapshot', true, '×']
             ]) {
                 const button = actionButton(label, action, { snapshot: snapshot.name }, fresh && (!dangerous || destructive) && (action !== 'browsesnapshot' || context.type === 'filesystem'));

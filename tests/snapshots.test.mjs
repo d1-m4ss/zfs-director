@@ -60,7 +60,7 @@ test('2000 snapshots render a bounded page with visible action labels and accura
         assert.match(x.root.textContent,/Showing 1[–-]50 of 2000/);
         assert.match(x.root.textContent,/Dataset: cache\/data/);assert.match(x.root.textContent,/Direct snapshots only/);
         assert.ok(control(x.root,'Search snapshots'));assert.ok(control(x.root,'Sort snapshots'));
-        assert.match(button(x.root,'Take Snapshot').textContent,/Take Snapshot/);
+        assert.match(button(x.root,'Take snapshot').textContent,/Take snapshot/);
         assert.match(button(x.root,'Destroy selected snapshots').textContent,/Destroy selected snapshots/);
         assert.ok(control(x.root,'Select visible page'));
         assert.ok(x.root.querySelector('.zfsm-snapshot-controls').compareDocumentPosition(x.root.querySelector('table'))&x.w.Node.DOCUMENT_POSITION_FOLLOWING);

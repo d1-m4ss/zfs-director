@@ -16,7 +16,7 @@
     holdsnapshot: 'Use when you need to protect a snapshot from deletion. Adds the zfsmaster hold; it does not change dataset files.',
     releasesnapshot: 'Use when you need to remove deletion protection from a snapshot. Removes only the zfsmaster hold; it does not restore files. Other holds can still protect it.',
     clonesnapshot: 'Use when you need to recover individual files or inspect an older state safely. Creates a separate writable dataset based on the snapshot and keeps the current dataset unchanged.',
-    rollbacksnapshot: 'Use when you need to restore the entire dataset to this snapshot. Deleted files return; later file changes are lost. Stop applications writing here first. For individual files, use Restore Files. Clone creates a separate writable dataset.',
+    rollbacksnapshot: 'Use when you need to restore the entire dataset to this snapshot. Deleted files return; later file changes are lost. Stop applications writing here first. For individual files, use Restore files. Clone creates a separate writable dataset.',
     destroysnapshot: 'Use when you no longer need this restore point. Permanently removes the snapshot; current dataset files stay as they are. Holds or dependent clones can block deletion.'
   };
   snapshotHelp.browsesnapshot = 'Browse the saved files without changing the snapshot. Download a file or restore selected files and folders to the current dataset.';
@@ -886,7 +886,7 @@
         finally{if(current(state)){state.validationBusy=false;enable(state);}}
       }
       const panel=element('section',undefined,'zfsm-confirmation'),heading=element('h4','Are you sure you want to '+(property?'change '+propertyLabels[property].toLowerCase():titles[state.action].toLowerCase())+'?');
-      panel.setAttribute('aria-label','Confirm operation');panel.append(heading);
+      panel.setAttribute('aria-label','Confirm operation');if(destructive.has(state.action))panel.dataset.destructive='true';panel.append(heading);
       const target=state.action==='createdataset'?state.context.pool+'/'+value(state,'name'):state.context.snapshot||state.context.directory||state.context.dataset||state.context.job.id||state.context.pool||'Plugin settings';
       panel.append(element('p','Target: '+target,'zfsm-form-target'));
       const values=element('dl',undefined,'zfsm-confirmation-values');

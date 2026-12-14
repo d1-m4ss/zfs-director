@@ -40,7 +40,7 @@ try{
    await page.goto(mock.url);await page.locator('[data-node="'+lab+'/project"]').click();
    await page.getByRole('combobox',{name:'Theme',exact:true}).selectOption(theme);
    await page.locator('[data-tab=actions]').click();
-   const actions=await measure(page,'.zfsm-actions>button>svg'),navigation=await measure(page,'.zfsm-global-nav button>svg,.zfsm-tabs button>svg'),refresh=await measure(page,'.zfsm-refresh-button>svg');
+   const actions=await measure(page,'.zfsm-actions .zfsm-action-item>button>svg'),navigation=await measure(page,'.zfsm-global-nav button>svg,.zfsm-tabs button>svg'),refresh=await measure(page,'.zfsm-refresh-button>svg');
    verify(key,'dataset action',actions,18);verify(key,'navigation',navigation,18);
    verify(key,'header refresh',refresh);for(const item of refresh)check(item.name==='refresh'&&item.width>=16&&item.width<=24,key+' header refresh must use the shared vector refresh icon');
    if(layout==='Workspace')verify(key,'tree',await measure(page,'.zfsm-tree-node>.zfsm-object-icon'),18);

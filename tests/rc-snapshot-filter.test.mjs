@@ -61,10 +61,10 @@ test('switching datasets clears visible and offscreen bulk selections before ope
 
 test('stale inventory permits Dataset navigation but cannot enable mutations until a successful refresh',async()=>{
  const x=await setup();try{
-  x.setFail(true);x.app.refresh();await settle();assert.equal(button(x,'Take Snapshot').disabled,true);
+  x.setFail(true);x.app.refresh();await settle();assert.equal(button(x,'Take snapshot').disabled,true);
   assert.ok(control(x,'Dataset'),'Snapshots must expose a Dataset chooser');assert.equal(control(x,'Dataset').disabled,false);choose(x,'cache/second');
-  assert.equal(x.app.getState().selection,'cache/second');assert.equal(button(x,'Take Snapshot').disabled,true);assert.equal(button(x,'Destroy selected snapshots').disabled,true);
-  x.setFail(false);x.app.refresh();await settle();assert.equal(button(x,'Take Snapshot').disabled,false);
+  assert.equal(x.app.getState().selection,'cache/second');assert.equal(button(x,'Take snapshot').disabled,true);assert.equal(button(x,'Destroy selected snapshots').disabled,true);
+  x.setFail(false);x.app.refresh();await settle();assert.equal(button(x,'Take snapshot').disabled,false);
   assert.equal(control(x,'Dataset').value,'cache/second');assert.equal(x.calls.some(call=>call.cmd==='snapshotdataset'),false);
  }finally{x.close();}
 });

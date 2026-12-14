@@ -18,4 +18,17 @@
         }
         return format(options.dateFormat, '%d-%m-%Y') + ', ' + format(options.timeFormat, '%T');
     };
+    // Compact clock time for status lines; the full date stays available in a tooltip.
+    global.zfsmFormatTime = function (value, settings) {
+        if (value === null || value === undefined || value === '') return '—';
+        const options = settings || global.zfsmDateTimeSettings || {};
+        const date = new Date(typeof value === 'number' || /^\d+(?:\.\d+)?$/.test(String(value)) ? Number(value) * 1000 : value);
+        if (!Number.isFinite(date.getTime())) return '—';
+        const config = {timeZone: options.timeZone || 'UTC', hour:'2-digit', minute:'2-digit', hourCycle:'h23'};
+        let formatter;
+        try { formatter = new Intl.DateTimeFormat('en-GB', config); }
+        catch (_) { formatter = new Intl.DateTimeFormat('en-GB', {...config, timeZone:'UTC'}); }
+        const parts = Object.fromEntries(formatter.formatToParts(date).map(part => [part.type, part.value]));
+        return parts.hour + ':' + parts.minute;
+    };
 })(typeof window !== 'undefined' ? window : globalThis);

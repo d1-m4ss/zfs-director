@@ -27,16 +27,16 @@ async function setup({cached=false,refreshInterval=cached?0:30,guid='2',initialH
 for(const scenario of ['cached','failed','missing GUID'])test('all dataset mutations blocked: '+scenario,async()=>{
  const x=await setup({cached:scenario==='cached',initialHold:scenario==='cached',guid:scenario==='missing GUID'?'':'2'});try{
   if(scenario==='failed'){x.fail();x.app.refresh();await tick();}
-  for(const label of ['Take Snapshot','Rename dataset','Edit Dataset','Destroy dataset'])assert.equal([...x.root.querySelectorAll('button')].find(b=>b.getAttribute('aria-label')===label)?.disabled,true,label);
+  for(const label of ['Take snapshot','Rename dataset','Edit dataset','Destroy dataset'])assert.equal([...x.root.querySelectorAll('button')].find(b=>b.getAttribute('aria-label')===label)?.disabled,true,label);
   assert.equal(x.calls.some(c=>c.cmd==='renamedataset'),false);
  }finally{x.close();}
 });
 for(const cached of [false,true])test('opening workspace refreshes once when periodic refresh is off, cached='+cached,async()=>{
  const x=await setup({cached,refreshInterval:0});try{
   assert.equal(x.calls.filter(c=>c.cmd==='inventory').length,1);
-  for(const label of ['Take Snapshot','Rename dataset','Destroy dataset'])assert.equal([...x.root.querySelectorAll('button')].find(b=>b.getAttribute('aria-label')===label)?.disabled,false,label);
+  for(const label of ['Take snapshot','Rename dataset','Destroy dataset'])assert.equal([...x.root.querySelectorAll('button')].find(b=>b.getAttribute('aria-label')===label)?.disabled,false,label);
   assert.equal(x.calls.some(c=>['destroydataset','snapshotdataset','renamedataset'].includes(c.cmd)),false);
-  assert.match(x.root.textContent,/Last refresh/);
+  assert.match(x.root.textContent,/Updated /);
   assert.equal(x.config.refresh_interval,0);
   assert.equal([...x.timers.values()].some(timer=>![2500,5000].includes(timer.ms)),false,'Only Jobs and diagnostics timers remain; no inventory polling');
  }finally{x.close();}
@@ -75,8 +75,8 @@ test('dataset search reveals collapsed ancestors and preserves selection through
  const x=await setup();try{x.child.child['cache/data/nested']={...structuredClone(x.child),name:'cache/data/nested',guid:'3',child:{}};x.app.refresh();await tick();click(x.root,'Collapse cache/data');const search=x.root.querySelector('[aria-label="Search datasets"]');assert.ok(search);search.value='nested';search.dispatchEvent(new x.w.Event('input',{bubbles:true}));assert.ok(x.root.querySelector('[data-node="cache/data/nested"]'));assert.equal(x.app.getState().selection,'cache/data');const filter=x.root.querySelector('[aria-label="Filter datasets"]');filter.value='locked';filter.dispatchEvent(new x.w.Event('change',{bubbles:true}));assert.match(x.root.textContent,/No matching datasets/);assert.equal(x.app.getState().selection,'cache/data');}finally{x.close();}
 });
 test('same-name dataset replacement requires explicit review before a new mutation',async()=>{
- const x=await setup();try{x.child.guid='777';x.app.refresh();await tick();assert.equal([...x.root.querySelectorAll('button')].find(b=>b.getAttribute('aria-label')==='Take Snapshot').disabled,true);click(x.root,'cache/data');click(x.root,'Actions');assert.equal([...x.root.querySelectorAll('button')].find(b=>b.getAttribute('aria-label')==='Take Snapshot').disabled,false);}finally{x.close();}
+ const x=await setup();try{x.child.guid='777';x.app.refresh();await tick();assert.equal([...x.root.querySelectorAll('button')].find(b=>b.getAttribute('aria-label')==='Take snapshot').disabled,true);click(x.root,'cache/data');click(x.root,'Actions');assert.equal([...x.root.querySelectorAll('button')].find(b=>b.getAttribute('aria-label')==='Take snapshot').disabled,false);}finally{x.close();}
 });
 test('progressive snapshot loading cannot silently rebind selected dataset identity',async()=>{
- const x=await setup();try{x.replaceDuringSnapshots();x.app.refresh();await tick();assert.ok(x.root.querySelectorAll('button').length);assert.match(x.root.textContent,/Selected object identity changed/);assert.equal([...x.root.querySelectorAll('button')].find(b=>b.getAttribute('aria-label')==='Take Snapshot').disabled,true);}finally{x.close();}
+ const x=await setup();try{x.replaceDuringSnapshots();x.app.refresh();await tick();assert.ok(x.root.querySelectorAll('button').length);assert.match(x.root.textContent,/Selected object identity changed/);assert.equal([...x.root.querySelectorAll('button')].find(b=>b.getAttribute('aria-label')==='Take snapshot').disabled,true);}finally{x.close();}
 });
