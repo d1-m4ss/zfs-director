@@ -1,9 +1,9 @@
 <?xml version='1.0' encoding='utf-8'?>
-<PLUGIN name="zfs.master.ui" author="d1-m4ss" version="2026.12.14.1" min="7.3.3" icon="database" launch="Main/ZFSDirector" pluginURL="https://raw.githubusercontent.com/d1-m4ss/zfs-director/main/plugin/zfs.master.ui.plg" support="https://forums.unraid.net/topic/200986-plugin-zfs-director/">
-  <CHANGES>### 2026.12.14.1
-andrebrait's Sanoid plugin (the maintained fork of unRAID6-Sanoid) is now recognized. With it, Integration Settings reported that the Sanoid plugin was not installed although Sanoid worked from the command line. A sanoid.conf kept in /boot/config/plugins/sanoid is listed as External, like the one of the older plugin.
+<PLUGIN name="zfs.master.ui" author="d1-m4ss" version="2026.12.14.2" min="7.3.3" icon="database" launch="Main/ZFSDirector" pluginURL="https://raw.githubusercontent.com/d1-m4ss/zfs-director/main/plugin/zfs.master.ui.plg" support="https://forums.unraid.net/topic/200986-plugin-zfs-director/">
+  <CHANGES>### 2026.12.14.2
+The workspace interface has been refined across all screens. On Datasets, the tab bar now sits inside the selected dataset pane, Actions is a regular tab in the same strip with a responsive action grid and grouped disabled hints, the top bar collapses to a single row on desktop, tree nesting indentation is clearer, and search clearing moved inside the search field.
 
-steini84's unRAID6-Sanoid plugin fixed its world-writable permissions in version 2.3.0a. The repair card in Integration Settings and the README now say to update that plugin first; the chmod go-w command stays for paths that are still refused. A chmod line added to /boot/config/go for the old plugin version can be removed. What ZFS Director trusts has not changed.
+On Overview, Storage pools now align health, state and capacity into straight columns with tabular figures, and mobile KPI cards no longer clip horizontally. On Snapshots, metadata wraps cleanly below each snapshot name so all columns and actions stay visible without horizontal clipping. Snapshot Policies and Replication now use a neutral table header, keep the selected row highlight on hover, and keep the inspector action buttons visible in a sticky footer. Jobs progress bars are rounded in theme colors with filters separated from cleanup actions, Pool &amp; scrub sections are visually separated from the dataset return strip, destructive confirmation buttons use consistent danger styling, and dark-theme scrollbars are softened.
 
 ZFS Director: based on ZFS Master by Carlos Rodriguez (IkerSaint). GPL-2.0-or-later. Settings and recovery state retain their namespace. Background services start automatically after successful validation. Uninstall stops Director services and preserves settings, Jobs and recovery data.</CHANGES>
   <FILE Run="/bin/bash">
@@ -12,13 +12,13 @@ ZFS Director: based on ZFS Master by Carlos Rodriguez (IkerSaint). GPL-2.0-or-la
 exec 2&gt;&amp;1
 trap 'status=$?; echo "ZFS Director was NOT updated (exit $status). Nothing was changed: your settings, schedules and data are intact. The reason is shown above."; exit "$status"' ERR
 umask 077
-archive=/boot/config/plugins/zfs.master.ui/zfs-director-2026.12.14.1.tgz
+archive=/boot/config/plugins/zfs.master.ui/zfs-director-2026.12.14.2.tgz
 live=/usr/local/emhttp/plugins/zfs.master.ui
-stage=/usr/local/emhttp/plugins/.zfs-director-stage-2026.12.14.1-$$
-previous=/usr/local/emhttp/plugins/.zfs-director-previous-2026.12.14.1-$$
+stage=/usr/local/emhttp/plugins/.zfs-director-stage-2026.12.14.2-$$
+previous=/usr/local/emhttp/plugins/.zfs-director-previous-2026.12.14.2-$$
 # Legacy migration guard. Inspect now; cleanup runs after package validation.
 registration=zfs.master.ui.plg
-legacy_backup=/boot/config/plugins-removed/zfs-director-2026.12.14.1-$(date -u +%Y%m%dT%H%M%SZ)-$$
+legacy_backup=/boot/config/plugins-removed/zfs-director-2026.12.14.2-$(date -u +%Y%m%dT%H%M%SZ)-$$
 legacy_cleanup() {
   /usr/bin/php -r '
 // Embedded in the PLG: only known plugin code/registrations are replaced.
@@ -236,7 +236,7 @@ restore_accepted=0
 hold_recovery=0
 old_receipt=
 if [[ -f "$installed" ]]; then old_receipt=$(cat "$installed"); fi
-if [[ ! -e "$live" &amp;&amp; -f "$installed" &amp;&amp; "$(cat "$installed")" == 'b42b439c739526b8255bf38a668604edb2b3da0cd92dd239d3e20a7052e44b5d' ]]; then restore_accepted=1; fi
+if [[ ! -e "$live" &amp;&amp; -f "$installed" &amp;&amp; "$(cat "$installed")" == '6c6d289fb4faf6ffaad473de780b5ce4818deed10bf9c0de32453964ab18959c' ]]; then restore_accepted=1; fi
 preflight() {
   local status=0 mode=install
   if [[ "$restore_accepted" == 1 ]]; then mode=accepted-boot; fi
@@ -740,9 +740,9 @@ early_failure() { local result=$?; if [[ "$result" != 0 ]]; then resume_runtime;
 trap early_failure EXIT
 </INLINE>
   </FILE>
-  <FILE Name="/boot/config/plugins/zfs.master.ui/zfs-director-2026.12.14.1.tgz">
-    <URL>https://github.com/d1-m4ss/zfs-director/releases/download/2026.12.14.1/zfs-director-2026.12.14.1.tgz</URL>
-    <MD5>1f81b485b9db5da54a82addd3bd5b309</MD5>
+  <FILE Name="/boot/config/plugins/zfs.master.ui/zfs-director-2026.12.14.2.tgz">
+    <URL>https://github.com/d1-m4ss/zfs-director/releases/download/2026.12.14.2/zfs-director-2026.12.14.2.tgz</URL>
+    <MD5>8fbe95eda05eb0645f969b84f6127215</MD5>
   </FILE>
   <FILE Run="/bin/bash">
     <INLINE>set -euo pipefail
@@ -750,14 +750,14 @@ trap early_failure EXIT
 exec 2&gt;&amp;1
 trap 'status=$?; echo "ZFS Director was NOT updated (exit $status). Nothing was changed: your settings, schedules and data are intact. The reason is shown above."; exit "$status"' ERR
 umask 077
-archive=/boot/config/plugins/zfs.master.ui/zfs-director-2026.12.14.1.tgz
+archive=/boot/config/plugins/zfs.master.ui/zfs-director-2026.12.14.2.tgz
 live=/usr/local/emhttp/plugins/zfs.master.ui
-stage=/usr/local/emhttp/plugins/.zfs-director-stage-2026.12.14.1-$$
-previous=/usr/local/emhttp/plugins/.zfs-director-previous-2026.12.14.1-$$
-printf '%s  %s\n' 'b42b439c739526b8255bf38a668604edb2b3da0cd92dd239d3e20a7052e44b5d' "$archive" | sha256sum -c --quiet -
+stage=/usr/local/emhttp/plugins/.zfs-director-stage-2026.12.14.2-$$
+previous=/usr/local/emhttp/plugins/.zfs-director-previous-2026.12.14.2-$$
+printf '%s  %s\n' '6c6d289fb4faf6ffaad473de780b5ce4818deed10bf9c0de32453964ab18959c' "$archive" | sha256sum -c --quiet -
 # Legacy migration guard. Inspect now; cleanup runs after package validation.
 registration=zfs.master.ui.plg
-legacy_backup=/boot/config/plugins-removed/zfs-director-2026.12.14.1-$(date -u +%Y%m%dT%H%M%SZ)-$$
+legacy_backup=/boot/config/plugins-removed/zfs-director-2026.12.14.2-$(date -u +%Y%m%dT%H%M%SZ)-$$
 legacy_cleanup() {
   /usr/bin/php -r '
 // Embedded in the PLG: only known plugin code/registrations are replaced.
@@ -975,7 +975,7 @@ restore_accepted=0
 hold_recovery=0
 old_receipt=
 if [[ -f "$installed" ]]; then old_receipt=$(cat "$installed"); fi
-if [[ ! -e "$live" &amp;&amp; -f "$installed" &amp;&amp; "$(cat "$installed")" == 'b42b439c739526b8255bf38a668604edb2b3da0cd92dd239d3e20a7052e44b5d' ]]; then restore_accepted=1; fi
+if [[ ! -e "$live" &amp;&amp; -f "$installed" &amp;&amp; "$(cat "$installed")" == '6c6d289fb4faf6ffaad473de780b5ce4818deed10bf9c0de32453964ab18959c' ]]; then restore_accepted=1; fi
 preflight() {
   local status=0 mode=install
   if [[ "$restore_accepted" == 1 ]]; then mode=accepted-boot; fi
@@ -1531,7 +1531,7 @@ legacy_cleanup apply
 # Automatic installation receipt distinguishes boot from an unrelated upgrade.
 if [[ "$hold_recovery" == 0 ]]; then
   receipt=$(mktemp "$installed.XXXXXX")
-  printf '%s\n' 'b42b439c739526b8255bf38a668604edb2b3da0cd92dd239d3e20a7052e44b5d' &gt; "$receipt"
+  printf '%s\n' '6c6d289fb4faf6ffaad473de780b5ce4818deed10bf9c0de32453964ab18959c' &gt; "$receipt"
   mv -T -- "$receipt" "$installed"
 fi
 # Startup must follow Plugin Manager registration, not precede it.
@@ -1546,7 +1546,7 @@ chmod 0755 "$hook"
   $json=json_encode(["registration"=&gt;$argv[1],"sha256"=&gt;$argv[2],"hold_recovery"=&gt;$argv[3]==="1"],JSON_THROW_ON_ERROR);
   $temporary=tempnam(dirname($path),".install-");
   if($temporary===false||file_put_contents($temporary,$json)!==strlen($json)||!rename($temporary,$path))exit(1);
-' -- "$registration" 'b42b439c739526b8255bf38a668604edb2b3da0cd92dd239d3e20a7052e44b5d' "$hold_recovery"
+' -- "$registration" '6c6d289fb4faf6ffaad473de780b5ce4818deed10bf9c0de32453964ab18959c' "$hold_recovery"
 # No child service inherits the installer's operation/protection locks.
 flock -u 6
 flock -u 7
@@ -1554,7 +1554,7 @@ exec 6&gt;&amp;- 7&gt;&amp;-
 flock -u 9
 exec 9&gt;&amp;-
 trap - EXIT
-echo 'ZFS Director 2026.12.14.1 code installed; Plugin Manager will verify registration and start background services next.'
+echo 'ZFS Director 2026.12.14.2 code installed; Plugin Manager will verify registration and start background services next.'
 
 </INLINE>
   </FILE>
