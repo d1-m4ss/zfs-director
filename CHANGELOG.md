@@ -1,3 +1,10 @@
+### 2026.12.14.2
+The workspace interface has been refined across all screens. On Datasets, the tab bar now sits inside the selected dataset pane, Actions is a regular tab in the same strip with a responsive action grid and grouped disabled hints, the top bar collapses to a single row on desktop, tree nesting indentation is clearer, and search clearing moved inside the search field.
+
+On Overview, Storage pools now align health, state and capacity into straight columns with tabular figures, and mobile KPI cards no longer clip horizontally. On Snapshots, metadata wraps cleanly below each snapshot name so all columns and actions stay visible without horizontal clipping. Snapshot Policies and Replication now use a neutral table header, keep the selected row highlight on hover, and keep the inspector action buttons visible in a sticky footer. Jobs progress bars are rounded in theme colors with filters separated from cleanup actions, Pool & scrub sections are visually separated from the dataset return strip, destructive confirmation buttons use consistent danger styling, and dark-theme scrollbars are softened.
+
+ZFS Director: based on ZFS Master by Carlos Rodriguez (IkerSaint). GPL-2.0-or-later. Settings and recovery state retain their namespace. Background services start automatically after successful validation. Uninstall stops Director services and preserves settings, Jobs and recovery data.
+
 ### 2026.12.14.1
 andrebrait's Sanoid plugin (the maintained fork of unRAID6-Sanoid) is now recognized. With it, Integration Settings reported that the Sanoid plugin was not installed although Sanoid worked from the command line. A sanoid.conf kept in /boot/config/plugins/sanoid is listed as External, like the one of the older plugin.
 
