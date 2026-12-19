@@ -17,13 +17,55 @@ function zfsmProtectionTrustedFile($path,$executable=false): bool {
     }
     return true;
 }
+// Unraid's flash drive is FAT and ignores chmod, so persistent plugin manifests
+// can report mode 0666 although only root can change them. Tolerate only that
+// leaf mode for /boot/config/plugins/*.plg: the file must still be root-owned
+// and regular, its parents must stay strict, and every other path keeps the
+// zfsmProtectionTrustedFile() group/other write check.
+function zfsmProtectionTrustedManifestFile(string $path): bool {
+    if(!str_starts_with($path,'/'))return false;
+    clearstatcache(true,$path);
+    if(is_link($path))return false;
+    $stat=@lstat($path);$tolerant=preg_match('~^/boot/config/plugins/[A-Za-z0-9_.-]+\.plg$~D',$path)===1;
+    if(!$stat||($stat['mode']&0170000)!==0100000||$stat['uid']!==0||(!$tolerant&&($stat['mode']&0022)!==0))return false;
+    for($parent=dirname($path);$parent!=='/';$parent=dirname($parent)) {
+        $s=@lstat($parent);if(!$s||is_link($parent)||($s['mode']&0170000)!==0040000||$s['uid']!==0||($s['mode']&0022)!==0)return false;
+    }
+    return true;
+}
+// Advisory only: when a manifest candidate is refused solely because of group
+// or other write bits, name the exact paths to repair. Trust stays in
+// zfsmProtectionTrustedManifestFile().
+function zfsmProtectionManifestPermissionProblems(string $path): array {
+    $writable=[];$fatal=false;
+    $check=static function(string $item,bool $leaf)use(&$writable,&$fatal): void {
+        clearstatcache(true,$item);
+        if(is_link($item)){$fatal=true;return;}
+        $stat=@lstat($item);
+        if(!$stat||$stat['uid']!==0||($stat['mode']&0170000)!==($leaf?0100000:0040000)){$fatal=true;return;}
+        if(($stat['mode']&0022)===0)return;
+        if($leaf&&preg_match('~^/boot/config/plugins/[A-Za-z0-9_.-]+\.plg$~D',$item)===1)return;
+        $writable[$item]=['reason'=>'is writable by group or others (mode '.sprintf('%04o',$stat['mode']&07777).')','command'=>'chmod '.($leaf?'644':'755').' '.$item];
+    };
+    $parents=static function(string $item)use($check): void {
+        for($parent=dirname($item);$parent!=='/';$parent=dirname($parent))$check($parent,false);
+    };
+    if(is_link($path)){
+        clearstatcache(true,$path);$before=@lstat($path);$target=realpath($path);
+        if(!$before||$before['uid']!==0||dirname($path)!=='/var/log/plugins'||$target===false||$target!=='/boot/config/plugins/'.basename($path))return [];
+        $check($target,true);$parents($target);$parents($path);
+    }else{
+        $check($path,true);$parents($path);
+    }
+    return $fatal?[]:$writable;
+}
 // Unraid registers installed plugins as root-owned symlinks into persistent
 // /boot/config/plugins. Accept only that exact filename mapping, never an
 // arbitrary link or an executable from a writable directory.
 function zfsmProtectionManifestFile(string $path): ?string {
-    if(!is_link($path))return zfsmProtectionTrustedFile($path)?$path:null;
+    if(!is_link($path))return zfsmProtectionTrustedManifestFile($path)?$path:null;
     $before=@lstat($path);$target=realpath($path);
-    if(!$before||$before['uid']!==0||dirname($path)!=='/var/log/plugins'||$target!=='/boot/config/plugins/'.basename($path)||!zfsmProtectionTrustedFile($target))return null;
+    if(!$before||$before['uid']!==0||dirname($path)!=='/var/log/plugins'||$target!=='/boot/config/plugins/'.basename($path)||!zfsmProtectionTrustedManifestFile($target))return null;
     for($p=dirname($path);$p!=='/';$p=dirname($p)){$st=@lstat($p);if(!$st||is_link($p)||($st['mode']&0170000)!==0040000||$st['uid']!==0||($st['mode']&0022)!==0)return null;}
     clearstatcache(true,$path);$after=@lstat($path);return $after&&$before['dev']===$after['dev']&&$before['ino']===$after['ino']&&realpath($path)===$target?$target:null;
 }
@@ -79,8 +121,12 @@ function zfsmProtectionTrustReport(array $paths,array $trusted): ?array {
 }
 function zfsmProtectionCronFile(): string {
     if(isset($GLOBALS['zfsm_protection_cron_file']))return $GLOBALS['zfsm_protection_cron_file'];
-    $sources=[];foreach(['/var/log/plugins/zfs-director.plg','/var/log/plugins/zfs.master.ui.local.plg','/var/log/plugins/zfs.master.ui.plg']as$registered){$manifest=zfsmProtectionManifestFile($registered);if($manifest!==null&&filesize($manifest)<=1048576&&preg_match('/<PLUGIN\b[^>]*\bname=["\']zfs\.master\.ui["\']/i',file_get_contents($manifest)))$sources[]='/boot/config/plugins/'.basename($registered,'.plg').'/protection.cron';}
-    if(count($sources)!==1)throw new RuntimeException('Director cron plugin namespace is missing or ambiguous; schedules remain unchanged.');
+    $sources=[];$manifestProblems=[];foreach(['/var/log/plugins/zfs-director.plg','/var/log/plugins/zfs.master.ui.local.plg','/var/log/plugins/zfs.master.ui.plg']as$registered){$manifest=zfsmProtectionManifestFile($registered);if($manifest===null)$manifestProblems+=zfsmProtectionManifestPermissionProblems($registered);if($manifest!==null&&filesize($manifest)<=1048576&&preg_match('/<PLUGIN\b[^>]*\bname=["\']zfs\.master\.ui["\']/i',file_get_contents($manifest)))$sources[]='/boot/config/plugins/'.basename($registered,'.plg').'/protection.cron';}
+    if(count($sources)!==1){
+        $message='Director cron plugin namespace is missing or ambiguous; schedules remain unchanged.';
+        if(!$sources)foreach($manifestProblems as$path=>$problem)$message.=' Director plugin manifest requires repair: '.mb_scrub((string)$path,'UTF-8').' '.$problem['reason'].'. Run '.$problem['command'].'.';
+        throw new RuntimeException($message);
+    }
     $legacy=dirname($GLOBALS['plugin_config']).'/protection.cron';if($sources[0]!==$legacy&&file_exists($legacy))throw new RuntimeException('Legacy Director cron source requires explicit migration; schedules remain unchanged.');
     return $sources[0];
 }
@@ -94,9 +140,10 @@ function zfsmProtectionCronUpdater(): ?string {
     foreach(['/usr/local/sbin/update_cron','/usr/sbin/update_cron','/sbin/update_cron']as$candidate){$path=realpath($candidate);if($path!==false&&zfsmProtectionTrustedFile($path,true))return $path;}return null;
 }
 function zfsmProtectionDetection(): array {
-    $paths=zfsmProtectionPaths();$manifest=null;$installed=false;
+    $paths=zfsmProtectionPaths();$manifest=null;$installed=false;$manifestProblems=[];
     foreach((array)$paths['manifest']as$registered){
         $manifest=zfsmProtectionManifestFile($registered);
+        if($manifest===null)$manifestProblems+=zfsmProtectionManifestPermissionProblems((string)$registered);
         $installed=$manifest!==null&&filesize($manifest)<=1048576&&preg_match('/<!ENTITY\s+name\s+["\'](?:unRAID6-Sanoid|sanoid)["\']\s*>/',(string)file_get_contents($manifest))===1;
         if($installed)break;
     }
@@ -104,7 +151,10 @@ function zfsmProtectionDetection(): array {
     $result=['installed'=>$installed,'enabled'=>$enabled,'compatible'=>false,'visible'=>false,'state'=>$installed?'unhealthy':'missing','manifest'=>$installed?$manifest:null,'sanoid'=>null,'syncoid'=>null,'trust'=>null,'issues'=>[]];
     $files=[];
     foreach(['sanoid','syncoid']as$name){$files[$name]=null;foreach($paths[$name]as$candidate){$path=realpath($candidate);if($path!==false&&zfsmProtectionTrustedFile($path,true)){$files[$name]=$path;break;}}}
-    if(!$installed)$result['issues'][]='Supported external Unraid Sanoid plugin is not installed or its manifest is not trusted.';
+    if(!$installed){
+        $result['issues'][]='Supported external Unraid Sanoid plugin is not installed or its manifest is not trusted.';
+        foreach($manifestProblems as$path=>$problem)$result['issues'][]='Sanoid plugin manifest requires repair: '.mb_scrub((string)$path,'UTF-8').' '.$problem['reason'].'. Run '.$problem['command'].'.';
+    }
     elseif(in_array(null,$files,true))$result['issues'][]='Both trusted Sanoid and Syncoid executables are required.';
     else {
         foreach($files as$name=>$path){
