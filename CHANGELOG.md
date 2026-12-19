@@ -1,4 +1,13 @@
+### 2026.12.19.1
+
+Unraid's flash drive does not store POSIX file permissions, so plugin manifests in /boot/config/plugins can be reported as writable by group and others (0666). ZFS Director's manifest trust check refused such manifests, so with the andrebrait Sanoid plugin Integration Settings could show the plugin as not installed with "Not detected", and after fixing that file the Director's own plugin manifest could stop scheduled jobs with "Director cron plugin namespace is missing or ambiguous; schedules remain unchanged." Root-owned regular .plg plugin manifests placed directly in /boot/config/plugins are now accepted whatever their group and other write bits say; their folders must still be owned by root and not writable by group or others, and every other path ZFS Director trusts (Sanoid and Syncoid programs, update_cron, /bin/bash, credentials, /etc and /usr paths) keeps the strict permission check.
+
+When a plugin manifest is still refused only because group or others can write to it, the message now names the exact file or folder and the repair command: chmod 644 for a file, chmod 755 for a folder.
+
+ZFS Director: based on ZFS Master by Carlos Rodriguez (IkerSaint). GPL-2.0-or-later. Settings and recovery state retain their namespace. Background services start automatically after successful validation. Uninstall stops Director services and preserves settings, Jobs and recovery data.
+
 ### 2026.12.14.2
+
 The workspace interface has been refined across all screens. On Datasets, the tab bar now sits inside the selected dataset pane, Actions is a regular tab in the same strip with a responsive action grid and grouped disabled hints, the top bar collapses to a single row on desktop, tree nesting indentation is clearer, and search clearing moved inside the search field.
 
 On Overview, Storage pools now align health, state and capacity into straight columns with tabular figures, and mobile KPI cards no longer clip horizontally. On Snapshots, metadata wraps cleanly below each snapshot name so all columns and actions stay visible without horizontal clipping. Snapshot Policies and Replication now use a neutral table header, keep the selected row highlight on hover, and keep the inspector action buttons visible in a sticky footer. Jobs progress bars are rounded in theme colors with filters separated from cleanup actions, Pool & scrub sections are visually separated from the dataset return strip, destructive confirmation buttons use consistent danger styling, and dark-theme scrollbars are softened.
@@ -6,6 +15,7 @@ On Overview, Storage pools now align health, state and capacity into straight co
 ZFS Director: based on ZFS Master by Carlos Rodriguez (IkerSaint). GPL-2.0-or-later. Settings and recovery state retain their namespace. Background services start automatically after successful validation. Uninstall stops Director services and preserves settings, Jobs and recovery data.
 
 ### 2026.12.14.1
+
 andrebrait's Sanoid plugin (the maintained fork of unRAID6-Sanoid) is now recognized. With it, Integration Settings reported that the Sanoid plugin was not installed although Sanoid worked from the command line. A sanoid.conf kept in /boot/config/plugins/sanoid is listed as External, like the one of the older plugin.
 
 steini84's unRAID6-Sanoid plugin fixed its world-writable permissions in version 2.3.0a. The repair card in Integration Settings and the README now say to update that plugin first; the chmod go-w command stays for paths that are still refused. A chmod line added to /boot/config/go for the old plugin version can be removed. What ZFS Director trusts has not changed.
@@ -13,6 +23,7 @@ steini84's unRAID6-Sanoid plugin fixed its world-writable permissions in version
 ZFS Director: based on ZFS Master by Carlos Rodriguez (IkerSaint). GPL-2.0-or-later. Settings and recovery state retain their namespace. Background services start automatically after successful validation. Uninstall stops Director services and preserves settings, Jobs and recovery data.
 
 ### 2026.12.01.1
+
 When Sanoid or Syncoid is refused as untrusted, Integration Settings now names each file or folder that causes it and says why, instead of showing only "Not detected". For paths under /etc and /usr that group or others can write to, it shows a chmod go-w command to run; the command also covers findoid and sleepymutex from the same package, although Director does not run them. A program that is missing is reported as not found. The Sanoid 2.3.0 plugin package causes this: it installs /etc, /usr, /usr/local/sbin, its programs and its configuration files with mode 0777. What ZFS Director trusts has not changed.
 
 A plain chmod line in /boot/config/go that names Sanoid files, such as the repair above, is no longer treated as an External schedule that blocks managed jobs.
@@ -20,6 +31,7 @@ A plain chmod line in /boot/config/go that names Sanoid files, such as the repai
 ZFS Director: based on ZFS Master by Carlos Rodriguez (IkerSaint). GPL-2.0-or-later. Settings and recovery state retain their namespace. Background services start automatically after successful validation. Uninstall stops Director services and preserves settings, Jobs and recovery data.
 
 ### 2026.11.20.1
+
 Snapshot policies now delete their expired snapshots on datasets that are replicated. Every snapshot of a replication source used to count as needed by the replication, so nothing there was ever deleted. Now only the replication's last verified base (usually syncoid's own sync snapshot) and anything newer are kept; with no verified run on record everything is kept as before. Snapshots not created by the policy are still never deleted. A scheduled check now plans deletion only right after it created a new snapshot, instead of every minute; manual runs and deletion-only policies still plan it every time.
 
 A snapshot policy check that has nothing to delete except protected snapshots (replication bases, held snapshots or snapshots the policy did not create) is now a normal result. It used to be reported as failed on every minute-by-minute check and kept a Jobs record for each one. A scheduled run that starts in the same second as other schedules now waits up to a minute for the protection configuration instead of two seconds; before, a replication could be skipped for the whole day without any record. When a scheduled run cannot start, the reason is now written to the system log.
@@ -27,71 +39,85 @@ A snapshot policy check that has nothing to delete except protected snapshots (r
 ZFS Director: based on ZFS Master by Carlos Rodriguez (IkerSaint). GPL-2.0-or-later. Settings and recovery state retain their namespace. Background services start automatically after successful validation. Uninstall stops Director services and preserves settings, Jobs and recovery data.
 
 ### 2026.11.19.2
+
 An update no longer stops because a scheduled snapshot check is running. Snapshot policies check every minute, so an update almost always found one in progress and refused. The installer now pauses new checks, waits up to 5 minutes for the running one to finish, drops checks that had not started yet (the next minute queues them again), and then updates. Jobs you started yourself still pause the update as before. The installation log is shorter: per-file checksum and syntax-check lines are no longer printed.
 
 ZFS Director: based on ZFS Master by Carlos Rodriguez (IkerSaint). GPL-2.0-or-later. Settings and recovery state retain their namespace. Background services start automatically after successful validation. Uninstall stops Director services and preserves settings, Jobs and recovery data.
 
 ### 2026.11.19.1
+
 The missed-run alert now counts from when the last verified replication run finished. It used to count from the creation time of the oldest transferred snapshot, so a recursive job with a child dataset that had no new snapshots, or a run with nothing new to send, was reported as missed although it ran on schedule.
 
 ZFS Director: based on ZFS Master by Carlos Rodriguez (IkerSaint). GPL-2.0-or-later. Settings and recovery state retain their namespace. Background services start automatically after successful validation. Uninstall stops Director services and preserves settings, Jobs and recovery data.
 
 ### 2026.11.15.4
+
 Each replication job now has its own "Notify if a scheduled run is missed" option, on by default, which replaces the single 24-hour limit for all jobs. The limit comes from the job's schedule: the longest gap between its scheduled runs plus 25% (at least one hour), so a weekly replication no longer triggers a warning after a day. The notification no longer contains the age of the last verified copy, so it is sent once instead of every hour while it stays active. The global age setting was removed from the Settings screen; a stored value of 0 still turns all of these warnings off.
 
 ZFS Director: based on ZFS Master by Carlos Rodriguez (IkerSaint). GPL-2.0-or-later. Settings and recovery state retain their namespace. Background services start automatically after successful validation. Uninstall stops Director services and preserves settings, Jobs and recovery data.
 
 ### 2026.11.15.3
+
 The warning about an old verified replication now names the replication task and says how old its last verified copy is, instead of showing an internal ID.
 
 ZFS Director: based on ZFS Master by Carlos Rodriguez (IkerSaint). GPL-2.0-or-later. Settings and recovery state retain their namespace. Background services start automatically after successful validation. Uninstall stops Director services and preserves settings, Jobs and recovery data.
 
 ### 2026.11.15.2
+
 Delete finished jobs with Everything ticked now deletes every record except running work and records that hold a snapshot, including records that need attention; the files they pointed to are never touched and stay on disk. Without Everything such records are kept and the message says how to delete them, and an interrupted deletion shows one clear status on its card.
 
 ZFS Director: based on ZFS Master by Carlos Rodriguez (IkerSaint). GPL-2.0-or-later. Settings and recovery state retain their namespace. Background services start automatically after successful validation. Uninstall stops Director services and preserves settings, Jobs and recovery data.
 
 ### 2026.11.15.1
+
 A job record that cannot be read is now shown as Unreadable job with a plain status, and the leftovers of the old internal cards are gone from Jobs. The checks behind the plugin now also run against real OpenZFS 2.4.1, including SSH replication, restoring a file from a snapshot and deleting a dataset.
 
 ZFS Director: based on ZFS Master by Carlos Rodriguez (IkerSaint). GPL-2.0-or-later. Settings and recovery state retain their namespace. Background services start automatically after successful validation. Uninstall stops Director services and preserves settings, Jobs and recovery data.
 
 ### 2026.11.14.4
+
 Delete finished jobs now removes every finished record and the newest results are saved first; one unreadable journal no longer stops the cleanup, and unreadable settings never delete anything. Every Jobs card says in plain words what the process was, where it went, how it started and how it ended, including conversion, restore and ZIP cards. The Everything switch and the delete message reset when you change a filter or leave Jobs, and a delete error stays on screen. A scheduled policy check no longer gets an Open in Jobs link on the Running now bar. After a successful action the dialog shows only the result and a Close button; a partial or failed result keeps the form for a retry. A failed quick action and a refused restore no longer write hidden records to the flash drive; the error is shown in the dialog and kept in the audit log. Scrub and download progress is now kept in memory instead of on the flash drive. A snapshot policy whose scheduled check keeps failing now shows the reason, how many times and since when on its row, and the Overview names it with an Open policy link; the line goes away after the next check passes. Settings no longer has the Show folders in the tree list; folders are shown or hidden from a dataset's Actions menu, and the saved choice is kept. Properties no longer print Source: Unknown. Files replaced by a restore now stay identifiable after their job expires: the folder has a short description (date, snapshot and destination), Show recovery files displays it, and Delete retained files removes the folder after the usual deletion review, but only while no unfinished restore (running, failed or needing inspection) still points at it. Deleting the record of a ZIP, with the button or the automatic cleanup, now also deletes its ZIP file; if the file cannot be removed the record stays and the message says why. A record that holds a snapshot is kept, and its card says so.
 
 ZFS Director: based on ZFS Master by Carlos Rodriguez (IkerSaint). GPL-2.0-or-later. Settings and recovery state retain their namespace. Background services start automatically after successful validation. Uninstall stops Director services and preserves settings, Jobs and recovery data.
 
 ### 2026.11.14.3
+
 Jobs lists only functional work: directory conversion, file restore and ZIP preparation, dataset or directory deletion, requests refused before they started, replication runs, and manual snapshot-policy runs. Quick actions, scrub, downloads and scheduled snapshot checks no longer appear, and the Clean job history entry is gone. Finished jobs are deleted after 7 days by default; Settings has a new Keep finished jobs for option (1 day, 7 days, 30 days or Always). One Delete finished jobs button and an Everything checkbox replace the three clear and restore buttons; the button deletes at once, on every page, whatever matches the filters. The Jobs badge counts only running jobs. The long storage explanation is now one short line.
 
 ZFS Director: based on ZFS Master by Carlos Rodriguez (IkerSaint). GPL-2.0-or-later. Settings and recovery state retain their namespace. Background services start automatically after successful validation. Uninstall stops Director services and preserves settings, Jobs and recovery data.
 
 ### 2026.11.14.2
+
 A scheduled Sanoid or Syncoid run that is refused before it starts (for example, Sanoid is missing) is now recorded once instead of every minute; repeats only raise a counter, and old duplicates are folded away by the hourly cleanup. Jobs has a new Delete finished jobs button that removes the records of all finished jobs; running jobs, jobs that hold a snapshot, a ZIP or recovery data, and the latest result of each policy and replication are kept. Clear finished on this page now also hides failed jobs. The Administrative History screen is gone: quick actions stay in the audit log, and errors are in Jobs.
 
 ZFS Director: based on ZFS Master by Carlos Rodriguez (IkerSaint). GPL-2.0-or-later. Settings and recovery state retain their namespace. Background services start automatically after successful validation. Uninstall stops Director services and preserves settings, Jobs and recovery data.
 
 ### 2026.11.14.1
+
 Snapshot policies, replication and file jobs now run in three separate background lanes, so a long replication no longer delays scheduled snapshots, restores or file operations; a policy waits while a local replication is receiving into its dataset. SSH keys for remote replication are registered in Settings: only the key and known_hosts paths are stored, and keys under /boot survive a reboot. One switch turns Sanoid/Syncoid integration on or off. The replication wizard first asks whether the copy goes to this server or to another one. Jobs has fewer filters, and a Running now bar on every screen names the operation in progress. A dataset has four tabs with its actions in one Actions menu, and Overview shows a status summary. The idle background service no longer rereads unchanged job journals.
 
 ZFS Director: based on ZFS Master by Carlos Rodriguez (IkerSaint). GPL-2.0-or-later. Settings and recovery state retain their namespace. Background services start automatically after successful validation. Uninstall stops Director services and preserves settings, Jobs and recovery data.
 
 ### 2026.11.13.3
+
 New Large window button in the plugin header opens the whole plugin in a large window over the page; Escape or Close window returns. The pool warning bar is now one compact line with a shorter replication message.
 
 ZFS Director: based on ZFS Master by Carlos Rodriguez (IkerSaint). GPL-2.0-or-later. Settings and recovery state retain their namespace. Background services start automatically after successful validation. Uninstall stops Director services and preserves settings, Jobs and recovery data.
 
 ### 2026.11.13.2
+
 Fixed an update that was refused with Jobs scan incomplete on servers with a large Jobs folder. The pre-update check now counts only job journals, not their lock files, and allows up to 50000 of them.
 
 ZFS Director: based on ZFS Master by Carlos Rodriguez (IkerSaint). GPL-2.0-or-later. Settings and recovery state retain their namespace. Background services start automatically after successful validation. Uninstall stops Director services and preserves settings, Jobs and recovery data.
 
 ### 2026.11.13.1
+
 Jobs now lists background work and failures only. Quick actions such as taking a snapshot or saving settings are recorded in Administrative History, so the list is no longer flooded. Scheduled snapshot checks that find nothing to do no longer write anything to the USB flash, and settings and policy changes can be saved while a long operation is running. The Jobs badge shows active and attention jobs, replication schedules are shown in words, a disabled action shows why, and the empty Unknown rows are gone. One interface layout replaces Workspace and Compact. Rare settings sit under Advanced, and technical texts are plainer. The File Manager fits a phone screen again, and a busy operation lock now names the running operation. The support link points to the Unraid forum thread.
 
 ZFS Director: based on ZFS Master by Carlos Rodriguez (IkerSaint). GPL-2.0-or-later. Settings and recovery state retain their namespace. Background services start automatically after successful validation. Uninstall stops Director services and preserves settings, Jobs and recovery data.
 
 ### 2026.11.09.12
+
 Compact top area, so the work panes are taller. A pool warning now shows its reason with links to the replication job and the pool status. Replication destination is a parent dataset plus a replica name (it is created inside the parent, with the full path shown). Scheduled snapshot checks that did nothing are no longer written to Jobs or the audit log. The Clear button in Jobs is aligned.
 
 ZFS Director: based on ZFS Master by Carlos Rodriguez (IkerSaint). GPL-2.0-or-later. Settings and recovery state retain their namespace. Background services start automatically after successful validation. Uninstall stops Director services and preserves settings, Jobs and recovery data.
