@@ -24,7 +24,7 @@
     "platform": "darwin",
     "architecture": "arm64",
     "virtualization": "none",
-    "browser": "159.0.8154.59",
+    "browser": "159.0.8154.113",
     "timezone": "UTC",
     "display_clock": "2026-01-03T12:00:00Z",
     "inside_vm": false
@@ -59,8 +59,8 @@
     },
     {
       "file": "file-manager.png",
-      "sha256": "9d6df3774085b28e9b8fb8d853fe6d3cddefe878a364fa11b778a32af77a890e",
-      "bytes": 129754,
+      "sha256": "c2254f4c140bda8aeef42b2c16cfa0f9548695918eb69725df454a5621b0e58c",
+      "bytes": 129751,
       "viewport": {
         "width": 1440,
         "height": 980
