@@ -5,7 +5,7 @@ import {JSDOM} from 'jsdom';
 async function workspace(){
  const dom=new JSDOM('<main></main>',{url:'http://fixture.local/?section=jobs',runScripts:'outside-only',pretendToBeVisual:true}),w=dom.window,root=w.document.querySelector('main');let poll,fail=false,inventoryRequests=0;
  w.matchMedia=()=>({matches:false,addEventListener(){},removeEventListener(){}});w.scrollTo=()=>{};w.ResizeObserver=class{observe(){}disconnect(){}};w.zfsmFormatDateTime=x=>String(x);w.setTimeout=(fn,ms)=>{if(ms===2500)poll=fn;return 1;};w.clearTimeout=()=>{};
- for(const file of ['ZFSMInventory.js','ZFSMForms.js','ZFSMSnapshots.js','ZFSMExplorer.js','ZFSMPoolView.js','ZFSMOverview.js','ZFSMWorkspace.js'])w.eval(readFileSync('src/frontend/'+file,'utf8'));
+ for(const file of ['ZFSMInventory.js','ZFSMForms.js','ZFSMSnapshots.js','ZFSMExplorer.js','ZFSMPoolView.js','ZFSMOverview.js','ZFSMProtection.js','ZFSMWorkspace.js'])w.eval(readFileSync('src/frontend/'+file,'utf8'));
  const jobs=[{id:'20261018-120000-000000000001',schema:2,type:'archive',state:'failed',stage:'copying',source:'ZIP fixture',error:'Synthetic copy failure',actions:{},stage_history:[{at:'2026-10-18T10:00:00+00:00',state:'queued',stage:'planned',attempt:0},{at:'2026-10-18T10:01:00+00:00',state:'running',stage:'copying',attempt:1},{at:'2026-10-18T10:02:00+00:00',state:'failed',stage:'copying',attempt:1}],stage_history_complete:true,stage_history_dropped:4,credentials:{api_key:'must-remain-secret'}},{id:'20261018-120000-000000000002',schema:2,type:'restore',state:'completed',stage:'completed',source:'Legacy fixture',actions:{}}];
  const app=w.zfsmCreateWorkspace({root,config:{refresh_interval:0},request:async fields=>{if(fields.cmd==='conversionjobs'){if(fail)throw Error('fixture unavailable');return {jobs,worker_running:false};}if(fields.cmd==='inventory'){inventoryRequests++;return {op:'getAll',data:{pools:{},datasets:{},devices:{},errors:{}}};}throw Error(fields.cmd);}});
  for(let i=0;i<80;i++)await Promise.resolve();return {w,root,jobs,get inventoryRequests(){return inventoryRequests;},fail(){fail=true;},poll:async()=>{await poll();for(let i=0;i<50;i++)await Promise.resolve();},close(){app.stop();w.close();}};
@@ -67,6 +67,14 @@ test('verified copy completion shows 100% with explicit ongoing verification, ne
  }finally{x.close();}
 });
 
+test('main Jobs cards regroup legacy protection blocker errors using the job destination',async()=>{
+ const x=await workspace();try{
+  Object.assign(x.jobs[0],{schema:4,type:'replication',state:'failed',stage:'finished',verified_outcome:'blocked',definition_id:'r1',source:'cache/a',target:'backup/old',error:'Destination has a snapshot outside source lineage: @old-snap Destination has a snapshot outside source lineage: /child@old-snap'});
+  await x.poll();const row=x.root.querySelector('[data-job-id]');
+  assert.equal(row.querySelector('[role=alert]').textContent,'Destination has snapshots outside the source lineage: old-snap — backup/old and 1 child dataset (child).');
+  assert.doesNotMatch(row.textContent,/outside source lineage:/);
+ }finally{x.close();}
+});
 test('finished deletion refreshes stale inventory exactly once even when automatic refresh is disabled',async()=>{
  const x=await workspace();try{const job=x.jobs[0];Object.assign(job,{schema:6,type:'deletion',kind:'directory',state:'running',stage:'deleting',actions:{}});await x.poll();const before=x.inventoryRequests;job.state='failed';job.stage='verifying';await x.poll();assert.equal(x.inventoryRequests,before+1);await x.poll();assert.equal(x.inventoryRequests,before+1);}finally{x.close();}
 });

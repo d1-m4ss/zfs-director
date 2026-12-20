@@ -121,6 +121,7 @@ check('blocked replication reasons group destination snapshots and normalize old
  $outside=[['dataset'=>'backup/a','snapshot'=>'2026-12-19-161012'],['dataset'=>'backup/a/child','snapshot'=>'2026-12-19-161012']];
  same('Destination has snapshots outside the source lineage: 2026-12-19-161012 — backup/a and 1 child dataset (child).',zfsmSyncoidOutsideLineageReason($outside,'backup/a'));
  same('Destination has a snapshot outside the source lineage: old — backup/a.',zfsmSyncoidOutsideLineageReason([['dataset'=>'backup/a','snapshot'=>'old']],'backup/a'));
+ same('Destination has a snapshot outside the source lineage: old — backup/a.',zfsmSyncoidOutsideLineageReason([['dataset'=>'backup/a','snapshot'=>'old'],['dataset'=>'backup/a','snapshot'=>'old']],'backup/a'));
  same('Destination has a snapshot outside the source lineage: old — backup/a/child.',zfsmSyncoidOutsideLineageReason([['dataset'=>'backup/a/child','snapshot'=>'old']],'backup/a'));
  same('Destination has snapshots outside the source lineage: 2026-12-19-161012 — backup/a and 1 child dataset (child).',zfsmSyncoidLegacyLineageReason('Destination has a snapshot outside source lineage: @2026-12-19-161012 Destination has a snapshot outside source lineage: /child@2026-12-19-161012','backup/a'));
  same('Destination has a snapshot outside the source lineage: old — backup/a.',zfsmSyncoidLegacyLineageReason('Destination has a snapshot outside source lineage: @old','backup/a'));

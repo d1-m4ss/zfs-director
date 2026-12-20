@@ -443,6 +443,7 @@ test('legacy blocked reasons are regrouped in the inspector and run details',asy
  const t=await mount();try{
   assert.equal(t.w.zfsmProtectionReasonText(legacy,'backup/a'),expected);
   assert.equal(t.w.zfsmProtectionReasonText('Native transfer failed (exit 2).','backup/a'),'Native transfer failed (exit 2).');
+  assert.equal(t.w.zfsmProtectionReasonText('Destination has a snapshot outside source lineage: @old Destination has a snapshot outside source lineage: @old','backup/a'),'Destination has a snapshot outside the source lineage: old — backup/a.','duplicate raw entries keep the singular wording');
   t.data.replications=[{...replicationDef,last_job:{id:'job-b',type:'replication',definition_id:'r1',source:'cache/a',target:'backup/a',state:'failed',verified_outcome:'blocked',verification:{verified:false,exit_code:null,reason:legacy},created:'2026-12-20T01:00:03+00:00'}}];
   await t.app.render('replication');const panel=t.root.querySelector('[data-protection-inspector]');assert.ok(panel);
   const notices=[...panel.querySelectorAll('.zfsm-notice')].map(node=>node.textContent);
@@ -468,6 +469,37 @@ test('a blocked replication whose blockers are gone shows Ready to run and hides
   assert.equal(inspector().querySelector('.zfsm-notice'),null,'the removed blocker reason is not shown in the inspector notice');
   rows[1].click();assert.match(inspector().querySelector('.zfsm-notice').textContent,/Destination has a snapshot outside the source lineage: 2026-12-19-161012 — backup\/a\/thumbs\./);
   assert.doesNotMatch(inspector().querySelector('.zfsm-notice').textContent,/backups@/);
+ }finally{t.app.stop();t.w.close();}
+});
+test('legacy blocked reasons format against the job destination even after the definition target changed',async()=>{
+ const legacy='Destination has a snapshot outside source lineage: @old-snap';
+ const t=await mount();try{
+  t.data.replications=[{...replicationDef,target:'backup/new',last_job:{id:'job-b',type:'replication',definition_id:'r1',source:'cache/a',target:'backup/old',state:'failed',verified_outcome:'blocked',verification:{verified:false,exit_code:null,reason:legacy},created:'2026-12-20T01:00:03+00:00'}}];
+  await t.app.render('replication');
+  const notice=t.root.querySelector('[data-protection-inspector] .zfsm-notice');
+  assert.equal(notice.textContent,'Destination has a snapshot outside the source lineage: old-snap — backup/old.');
+  assert.doesNotMatch(notice.textContent,/backup\/new/);
+ }finally{t.app.stop();t.w.close();}
+});
+test('the narrow replication details dialog shows the current blocker reason and hides a resolved one',async()=>{
+ const legacy='Destination has a snapshot outside source lineage: @2026-12-19-161012 Destination has a snapshot outside source lineage: /backups@2026-12-19-161012';
+ const blockedJob={id:'job-b',type:'replication',definition_id:'r1',source:'cache/a',target:'backup/a',state:'failed',verified_outcome:'blocked',created:'2026-12-20T01:00:03+00:00',verification:{verified:false,exit_code:null,reason:legacy}};
+ const t=await mount();t.w.matchMedia=()=>({matches:true});try{
+  t.data.replications=[
+   {...replicationDef,id:'r1',last_job:blockedJob,current_blockers:[],current_blocker_reason:''},
+   {...replicationDef,id:'r2',name:'AppData',last_job:{...blockedJob,definition_id:'r2'},current_blockers:['Destination has a snapshot outside source lineage: /thumbs@2026-12-19-161012'],current_blocker_reason:'Destination has a snapshot outside the source lineage: 2026-12-19-161012 — backup/a/thumbs.'}
+  ];
+  await t.app.render('replication');
+  t.root.querySelector('[data-replication-id=r1]').click();
+  let dlg=t.root.querySelector('dialog[open]');assert.ok(dlg,'narrow rows open the details dialog');
+  assert.match(dlg.textContent,/Verified resultReady to run/);
+  assert.equal(dlg.querySelector('.zfsm-notice'),null,'a resolved blocker leaves no stale notice in the dialog');
+  t.root.querySelector('[data-replication-id=r2]').click();
+  dlg=t.root.querySelector('dialog[open]');
+  assert.match(dlg.textContent,/Verified resultBlocked/);
+  const notice=dlg.querySelector('.zfsm-notice');assert.ok(notice,'the dialog shows the current blocker reason');
+  assert.equal(notice.textContent,'Destination has a snapshot outside the source lineage: 2026-12-19-161012 — backup/a/thumbs.');
+  assert.doesNotMatch(notice.textContent,/backups@/);
  }finally{t.app.stop();t.w.close();}
 });
 test('a started run stays in its window with stage, elapsed time and the final result',async()=>{

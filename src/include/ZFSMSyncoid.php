@@ -163,15 +163,15 @@ function zfsmSyncoidInspect(array $j): array {
 }
 // Group destination-only snapshots by name for job reasons and alerts, matching the run dialog wording.
 function zfsmSyncoidOutsideLineageReason(array $outside,string $target): string {
-    $groups=[];$count=0;
-    foreach($outside as $entry){if(!is_array($entry))continue;$dataset=$entry['dataset']??null;$snapshot=$entry['snapshot']??null;if(!is_string($dataset)||!is_string($snapshot)||$dataset===''||$snapshot==='')continue;$count++;if(!isset($groups[$snapshot]))$groups[$snapshot]=[];if(!in_array($dataset,$groups[$snapshot],true))$groups[$snapshot][]=$dataset;}
+    $groups=[];
+    foreach($outside as $entry){if(!is_array($entry))continue;$dataset=$entry['dataset']??null;$snapshot=$entry['snapshot']??null;if(!is_string($dataset)||!is_string($snapshot)||$dataset===''||$snapshot==='')continue;if(!isset($groups[$snapshot]))$groups[$snapshot]=[];if(!in_array($dataset,$groups[$snapshot],true))$groups[$snapshot][]=$dataset;}
     if(!$groups)return '';
-    $items=[];
+    $count=0;$items=[];
     foreach($groups as $snapshot=>$datasets){
+        $count+=count($datasets);
         $children=array_values(array_filter($datasets,fn($name)=>$name!==$target));
         $childNames=array_map(fn($name)=>$target!==''&&str_starts_with($name,$target.'/')?substr($name,strlen($target)+1):$name,$children);
         if($children&&in_array($target,$datasets,true))$place=$target.' and '.count($children).' child dataset'.(count($children)===1?'':'s').($childNames?' ('.implode(', ',$childNames).')':'');
-        elseif($children)$place=implode(', ',$datasets);
         else $place=implode(', ',$datasets);
         $items[]=$snapshot.' — '.$place;
     }

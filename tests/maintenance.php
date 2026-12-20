@@ -138,4 +138,25 @@ check('the replication definition validator stores missed_alert as a boolean def
  same(true,zfsmSyncoidJob($base+['missed_alert'=>'1'])['missed_alert']);same(true,zfsmSyncoidJob($base+['missed_alert'=>true])['missed_alert']);
  foreach(['yes','',2] as $bad){try{zfsmSyncoidJob($base+['missed_alert'=>$bad]);$ok=true;}catch(InvalidArgumentException $error){$ok=false;}same(false,$ok);}
 });
+check('replication alerts truncate long reasons on a character boundary and stay JSON-encodable',function(){
+ $now=strtotime('2026-11-19T23:06:00Z');
+ $cut=zfsmAlertTextCut(str_repeat('a',299).'—b',300);
+ same(str_repeat('a',299),$cut);same(1,preg_match('//u',$cut));same(false,json_encode($cut)===false);
+ $definition=['enabled'=>true,'name'=>'Immich backup','source'=>'cache/immich','target'=>'backup/immich','schedule'=>'0 3 * * *'];
+ $reason='';for($i=0;$i<7;$i++)$reason.='Destination has a snapshot outside source lineage: @snap-'.$i.'-xxxxxxxxxxxxxxx ';
+ $job=['schema'=>4,'type'=>'replication','definition_id'=>'d1','created'=>'2026-11-19T23:00:00Z','verified_outcome'=>'blocked','verification'=>['verified'=>false,'exit_code'=>null,'reason'=>trim($reason)]];
+ $alerts=zfsmProtectionLagAlerts('cache',['replications'=>['d1'=>$definition]],[$job],24,$now);
+ same(1,count($alerts));same(1,preg_match('//u',$alerts[0]));same(false,json_encode($alerts)===false);
+ $short='Destination has snapshots outside the source lineage: 2026-12-19-161012 — backup/immich and 1 child dataset (backups, thumbs).';
+ $job['verification']['reason']=$short;
+ same(['Replication "Immich backup": last run not verified. '.$short],zfsmProtectionLagAlerts('cache',['replications'=>['d1'=>$definition]],[$job],24,$now));
+});
+check('legacy blocked alerts format paths against the job destination after the definition target changes',function(){
+ $now=strtotime('2026-11-19T23:06:00Z');
+ $definition=['enabled'=>true,'name'=>'Immich backup','source'=>'cache/immich','target'=>'backup/new','schedule'=>'0 3 * * *'];
+ $job=['schema'=>4,'type'=>'replication','definition_id'=>'d1','target'=>'backup/old','created'=>'2026-11-19T23:00:00Z','verified_outcome'=>'blocked','verification'=>['verified'=>false,'exit_code'=>null,'reason'=>'Destination has a snapshot outside source lineage: @old-snap']];
+ same(['Replication "Immich backup": last run not verified. Destination has a snapshot outside the source lineage: old-snap — backup/old.'],zfsmProtectionLagAlerts('cache',['replications'=>['d1'=>$definition]],[$job],24,$now));
+ $job['target']='';
+ same(['Replication "Immich backup": last run not verified. Destination has a snapshot outside the source lineage: old-snap — backup/new.'],zfsmProtectionLagAlerts('cache',['replications'=>['d1'=>$definition]],[$job],24,$now),'a job without a recorded target falls back to the definition destination');
+});
 finishTests();

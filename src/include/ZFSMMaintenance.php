@@ -53,6 +53,14 @@ function zfsmReplicationAlertName(array $definition, $id): string {
     }
     return $name;
 }
+// Cut alert text to a byte budget without splitting a multi-byte UTF-8 character: alerts are JSON-encoded for the
+// monitor and saved maintenance history, where a lone trailing byte aborts the whole poll.
+function zfsmAlertTextCut(string $text,int $limit): string {
+    if(strlen($text)<=$limit)return $text;
+    $end=$limit;
+    while($end>0&&(ord($text[$end])&0xC0)===0x80)$end--;
+    return substr($text,0,$end);
+}
 // $hours is only the legacy master switch (saved replication_lag_hours of 0 turns every alert off). Each job's own
 // limit comes from its schedule; a job with missed_alert false is never reported.
 function zfsmProtectionLagAlerts($pool,$store,$jobs,$hours,$now=null,$withLinks=false) {
@@ -64,7 +72,7 @@ function zfsmProtectionLagAlerts($pool,$store,$jobs,$hours,$now=null,$withLinks=
         // whose child has no new snapshot, or a run that had nothing new to send, still counts as a run on time.
         $verifiedAt=null;foreach($jobs as $job)if(($job['definition_id']??null)===(string)$id&&($job['type']??'')==='replication'&&($job['schema']??null)===4&&in_array($job['verified_outcome']??'',['completed','up_to_date'],true)&&($job['verification']['verified']??false)===true&&is_string($job['finished_at']??null)&&($t=strtotime($job['finished_at']))!==false)$verifiedAt=max($verifiedAt??$t,$t);
         if($verifiedAt!==null)$verification['lag_seconds']=max(0,$now-$verifiedAt);
-        if(in_array($latest['verified_outcome']??'',['failed','blocked','unknown','interrupted','recovery_required'],true)){$reason=$latest['verification']['reason']??($latest['error']??'');if(is_string($reason))$reason=zfsmSyncoidLegacyLineageReason($reason,(string)($definition['target']??''));$name=zfsmReplicationAlertName($definition,$id);$text='Replication "'.$name.'": last run not verified'.(is_string($reason)&&$reason!==''?'. '.rtrim(substr(preg_replace('/\s+/',' ',$reason),0,300),'. ').'.':'.');$alerts[]=$withLinks?['text'=>$text,'type'=>'replication','id'=>(string)$id]:$text;}
+        if(in_array($latest['verified_outcome']??'',['failed','blocked','unknown','interrupted','recovery_required'],true)){$reason=$latest['verification']['reason']??($latest['error']??'');$target=is_string($latest['target']??null)&&$latest['target']!==''?$latest['target']:(string)($definition['target']??'');if(is_string($reason))$reason=zfsmSyncoidLegacyLineageReason($reason,$target);$name=zfsmReplicationAlertName($definition,$id);$flat=is_string($reason)&&$reason!==''?rtrim(zfsmAlertTextCut(preg_replace('/\s+/',' ',$reason)??$reason,300),'. '):'';$text='Replication "'.$name.'": last run not verified'.($flat!==''?'. '.$flat.'.':'.');$alerts[]=$withLinks?['text'=>$text,'type'=>'replication','id'=>(string)$id]:$text;}
         elseif($verification['lag_seconds']!==null&&($limit=zfsmReplicationMissedLimitSeconds($definition['schedule']??null))!==null&&$verification['lag_seconds']>$limit){$name=zfsmReplicationAlertName($definition,$id);$text='Replication "'.$name.'": no verified copy for longer than expected (limit: '.zfsmMissedLimitText($limit).').';$alerts[]=$withLinks?['text'=>$text,'type'=>'replication','id'=>(string)$id]:$text;}
     }return $alerts;
 }
