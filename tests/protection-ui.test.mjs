@@ -364,6 +364,79 @@ test('replication run inspection with blockers explains why and offers no Run bu
   assert.equal([...dlg.querySelectorAll('button')].some(b=>b.textContent==='Run reviewed job'),false);
  }finally{t.app.stop();t.w.close();}
 });
+
+test('outside-lineage blockers are grouped by snapshot and offer the local destination Snapshots view',async()=>{
+ const review=realReplicationReview();const entries=[{dataset:'backup/a',snapshot:'2026-12-19-161012'},{dataset:'backup/a/library',snapshot:'2026-12-19-161012'},{dataset:'backup/a/library/photos',snapshot:'2026-12-19-161012'}];
+ review.inspection.outside_lineage=entries;review.inspection.blockers=['Destination has a snapshot outside source lineage: @2026-12-19-161012','Destination has a snapshot outside source lineage: /library@2026-12-19-161012'];
+ const opened=[];const t=await mount(true,f=>f.cmd==='protectionrunpreview'?{preview_id:'e'.repeat(32),token:'signed',review}:undefined,{onOpenSnapshots:(...args)=>opened.push(args),getDatasets:()=>['cache/a','backup/a']});
+ t.data.replications=[replicationDef];t.data.datasets=[{name:'cache/a',guid:'123'},{name:'backup/a',guid:'900'}];
+ try{await t.app.render('replication');click(t.root.querySelector('[data-replication-id=r1]'),'Run now');await wait();const dlg=t.root.querySelector('dialog'),verdict=dlg.querySelector('.zfsm-run-verdict');
+  assert.equal(verdict.dataset.state,'blocked');assert.match(verdict.textContent,/Destination has snapshots outside the source lineage:/);
+  assert.deepEqual([...verdict.querySelectorAll('.zfsm-run-lineage-item')].map(node=>node.textContent),['• 2026-12-19-161012 — backup/a and 2 child datasets (library, library/photos)']);
+  assert.match(verdict.textContent,/Remove the listed snapshots on the destination, then inspect again\. ZFS Director will not roll them back or delete them\./);
+  assert.equal(verdict.textContent.split('outside the source lineage').length-1,1,'raw per-dataset lines are replaced by the grouped blocker');
+  assert.equal([...dlg.querySelectorAll('button')].some(b=>b.textContent==='Run reviewed job'),false);
+  const open=[...dlg.querySelectorAll('button')].find(b=>b.textContent==='Open destination Snapshots');assert.ok(open);open.click();
+  assert.deepEqual(opened,[['backup/a',entries]]);
+ }finally{t.app.stop();t.w.close();}
+});
+test('a single outside-lineage snapshot is singular and remote destinations get no local Snapshots button',async()=>{
+ for(const [mode,modeLabel,expectButton] of [['local','local',true],['remote','remote',false]]){
+  const base=realReplicationReview(),review={...base,inspection:{...base.inspection,blockers:[],outside_lineage:[{dataset:'backup/a',snapshot:'old-local'}]}};
+  const t=await mount(true,f=>f.cmd==='protectionrunpreview'?{preview_id:'e'.repeat(32),token:'signed',review}:undefined,{onOpenSnapshots:()=>{},getDatasets:()=>['cache/a','backup/a']});
+  t.data.replications=[{...replicationDef,mode}];t.data.datasets=[{name:'cache/a',guid:'123'},{name:'backup/a',guid:'900'}];
+  try{await t.app.render('replication');click(t.root.querySelector('[data-replication-id=r1]'),'Run now');await wait();const dlg=t.root.querySelector('dialog'),verdict=dlg.querySelector('.zfsm-run-verdict');
+   assert.match(verdict.textContent,/Destination has a snapshot outside the source lineage:/,'single '+modeLabel);
+   assert.deepEqual([...verdict.querySelectorAll('.zfsm-run-lineage-item')].map(node=>node.textContent),['• old-local — backup/a']);
+   assert.match(verdict.textContent,new RegExp('Remove the listed snapshot on the destination'+(mode==='remote'?' server':'')+', then inspect again\\. ZFS Director will not roll it back or delete it\\.'));
+   assert.equal([...dlg.querySelectorAll('button')].some(b=>b.textContent==='Open destination Snapshots'),expectButton,modeLabel);
+  }finally{t.app.stop();t.w.close();}
+ }
+});
+test('child-only outside-lineage blockers keep the full destination dataset path',async()=>{
+ const base=realReplicationReview(),review={...base,inspection:{...base.inspection,blockers:[],outside_lineage:[{dataset:'backup/a/library',snapshot:'old-local'}]}};
+ const t=await mount(true,f=>f.cmd==='protectionrunpreview'?{preview_id:'e'.repeat(32),token:'signed',review}:undefined);
+ t.data.replications=[replicationDef];
+ try{await t.app.render('replication');click(t.root.querySelector('[data-replication-id=r1]'),'Run now');await wait();const verdict=t.root.querySelector('dialog .zfsm-run-verdict');
+  assert.deepEqual([...verdict.querySelectorAll('.zfsm-run-lineage-item')].map(node=>node.textContent),['• old-local — backup/a/library']);
+  const open=[...t.root.querySelectorAll('dialog button')].find(b=>b.textContent==='Open destination Snapshots');
+  assert.ok(open,'a local destination still offers the button without a navigation callback');
+  open.click();await wait();assert.match(t.root.querySelector('dialog [role=alert]').textContent,/not available in the local Datasets view/,'clicking reports the missing navigation instead of silently hiding the button');
+ }finally{t.app.stop();t.w.close();}
+});
+test('the generic default replication name reads as source and destination in labels',async()=>{
+ const t=await mount();try{
+  assert.equal(t.w.zfsmReplicationLabel({name:'Nightly',source:'cache/a',target:'backup/a'}),'Nightly');
+  assert.equal(t.w.zfsmReplicationLabel({name:'Replication',source:'cache/a',target:'backup/a'}),'cache/a → backup/a');
+  assert.equal(t.w.zfsmReplicationLabel({name:'',source:'cache/a',target:'backup/a'}),'cache/a → backup/a');
+  assert.equal(t.w.zfsmReplicationLabel({source:'cache/a',target:'backup/a',id:'r1'}),'cache/a → backup/a');
+  assert.equal(t.w.zfsmReplicationLabel({name:'Replication',target:'backup/a',id:'r1'}),'backup/a');
+  assert.equal(t.w.zfsmReplicationLabel({name:'Replication',id:'r1'}),'r1');
+  assert.equal(t.w.zfsmReplicationLabel({name:'\u00A0Replication\u00A0',source:'\u00A0cache/a ',target:' backup/a\u00A0'}),'cache/a → backup/a');
+  assert.equal(t.w.zfsmReplicationLabel({name:'Immich\u00A0\u00A0backup'}),'Immich backup');
+  assert.equal(t.w.zfsmReplicationLabel({name:'Replication',source:123,target:'backup/a'}),'backup/a');
+  assert.equal(t.w.zfsmReplicationLabel({name:'Replication',source:'cache/a',target:false}),'cache/a');
+ }finally{t.app.stop();t.w.close();}
+});
+test('Open destination Snapshots reports when the destination is no longer navigable',async()=>{
+ const base=realReplicationReview(),review={...base,inspection:{...base.inspection,blockers:[],outside_lineage:[{dataset:'backup/a',snapshot:'old-local'}]}};
+ const t=await mount(true,f=>f.cmd==='protectionrunpreview'?{preview_id:'e'.repeat(32),token:'signed',review}:undefined,{onOpenSnapshots:()=>false,getDatasets:()=>['cache/a','backup/a']});
+ t.data.replications=[replicationDef];
+ try{await t.app.render('replication');click(t.root.querySelector('[data-replication-id=r1]'),'Run now');await wait();let dlg=t.root.querySelector('dialog');
+  const open=[...dlg.querySelectorAll('button')].find(b=>b.textContent==='Open destination Snapshots');assert.ok(open);open.click();await wait();
+  dlg=t.root.querySelector('dialog');assert.ok(dlg,'dialog stays open when navigation fails');const alert=dlg.querySelector('[role=alert]');assert.match(alert.textContent,/not available in the local Datasets view/);
+  assert.equal(alert.nextElementSibling,dlg.querySelector('.zfsm-run-summary'),'failure message appears above the scrollable summary, not after the sticky footer');
+ }finally{t.app.stop();t.w.close();}
+});
+test('a default-named replication progress card uses source and destination',async()=>{
+ const t=await mount(true,f=>{
+  if(f.cmd==='protectionrunpreview')return {preview_id:'e'.repeat(32),token:'signed',review:realReplicationReview()};
+  if(f.cmd==='protectionrun')return {succeeded:{'job-1':'Queued'},failed:{},job:{id:'job-1'}};
+ });t.data.replications=[{...replicationDef,name:'Replication',target:'backup/a'}];
+ try{await t.app.render('replication');click(t.root.querySelector('[data-replication-id=r1]'),'Run now');await wait();click(t.root.querySelector('dialog'),'Run reviewed job');await wait();
+  assert.match(t.root.querySelector('.zfsm-run-progress').textContent,/Running replication «cache\/a → backup\/a»/);
+ }finally{t.app.stop();t.w.close();}
+});
 test('a started run stays in its window with stage, elapsed time and the final result',async()=>{
  let polls=0,started=false;const t=await mount(true,f=>{
   if(f.cmd==='protectionrunpreview')return {preview_id:'e'.repeat(32),token:'signed',review:realReplicationReview()};

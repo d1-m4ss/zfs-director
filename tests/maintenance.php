@@ -47,7 +47,7 @@ check('replication missed-run alert is per job and its text does not change with
  same([$text],$alerts("Immich \n backup",30*3600+1));
  same([$text],$alerts('Immich backup',200*3600));
  same($alerts('Immich backup',30*3600+1),$alerts('Immich backup',230*3600));
- same(['Replication "81e71907838a181a": no verified copy for longer than expected (limit: 30 hours).'],$alerts(null,31*3600));
+ same(['Replication "cache/a": no verified copy for longer than expected (limit: 30 hours).'],$alerts(null,31*3600));
  same([],$alerts('Immich backup',30*3600));same([],$alerts('Immich backup',3600));
  same([['text'=>$text,'type'=>'replication','id'=>'81e71907838a181a']],$alerts('Immich backup',31*3600,[],24,true));
  same(['Replication "Immich backup": no verified copy for longer than expected (limit: 8 days 18 hours).'],$alerts('Immich backup',210*3600+1,['schedule'=>'0 3 * * 0']));
@@ -71,12 +71,32 @@ check('a missed run is measured from the last verified run, not from the oldest 
  // Daily job (limit 30 h). A child with no new snapshot keeps a checkpoint created 10 days ago.
  $now=strtotime('2026-11-19T23:06:00Z');$old=$now-10*86400;
  $run=fn($finished,$outcome='up_to_date',$created=null)=>['schema'=>4,'type'=>'replication','definition_id'=>'d1','created'=>$created??$finished,'finished_at'=>$finished,'verified_outcome'=>$outcome,'verification'=>['verified'=>$outcome!=='failed','checkpoints'=>[''=>['guid'=>'1','creation'=>$now-3600],'child'=>['guid'=>'2','creation'=>$old]]]];
- $alerts=fn($jobs)=>zfsmProtectionLagAlerts('cache',['replications'=>['d1'=>['enabled'=>true,'name'=>'Replication','source'=>'cache/immich','schedule'=>'0 3 * * *']]],$jobs,24,$now);
+ $alerts=fn($jobs)=>zfsmProtectionLagAlerts('cache',['replications'=>['d1'=>['enabled'=>true,'name'=>'Replication','source'=>'cache/immich','target'=>'backup/immich','schedule'=>'0 3 * * *']]],$jobs,24,$now);
  same([],$alerts([$run(gmdate('c',$now-20*3600))]));
  same([],$alerts([$run(gmdate('c',$now-20*3600),'completed')]));
- same(['Replication "Replication": no verified copy for longer than expected (limit: 30 hours).'],$alerts([$run(gmdate('c',$now-31*3600))]));
+ same(['Replication "cache/immich → backup/immich": no verified copy for longer than expected (limit: 30 hours).'],$alerts([$run(gmdate('c',$now-31*3600))]));
  // The newest verified finish counts wherever it appears in the list.
  same([],$alerts([$run(gmdate('c',$now-2*3600),'completed',gmdate('c',$now-3*3600)),$run(gmdate('c',$now-40*3600))]));
+});
+check('a generic default replication name is described by source and destination in alerts',function(){
+ $now=strtotime('2026-11-19T23:06:00Z');
+ $job=['schema'=>4,'type'=>'replication','definition_id'=>'d1','created'=>'2026-11-19T00:00:00Z','finished_at'=>gmdate('c',$now-31*3600),'verified_outcome'=>'completed','verification'=>['verified'=>true,'checkpoints'=>[''=>['guid'=>'1','creation'=>$now-31*3600]]]];
+ $alerts=fn($definition)=>zfsmProtectionLagAlerts('cache',['replications'=>['d1'=>$definition]],[$job],24,$now);
+ $base=['enabled'=>true,'source'=>'cache/immich','target'=>'backup/immich','schedule'=>'0 3 * * *'];
+ same(['Replication "cache/immich → backup/immich": no verified copy for longer than expected (limit: 30 hours).'],$alerts($base+['name'=>'Replication']));
+ same(['Replication "cache/immich → backup/immich": no verified copy for longer than expected (limit: 30 hours).'],$alerts($base+['name'=>'  rePLication  ']));
+ same(['Replication "cache/immich → backup/immich": no verified copy for longer than expected (limit: 30 hours).'],$alerts($base+['name'=>'']));
+ same(['Replication "cache/immich": no verified copy for longer than expected (limit: 30 hours).'],$alerts(['enabled'=>true,'name'=>'Replication','source'=>'cache/immich','schedule'=>'0 3 * * *']));
+ same('backup/immich',zfsmReplicationAlertName(['name'=>'Replication','target'=>'backup/immich'],'d1'));
+ same('d1',zfsmReplicationAlertName(['name'=>'Replication'],'d1'));
+ same('cache/immich → backup/immich',zfsmReplicationAlertName(['source'=>'cache/immich','target'=>'backup/immich'],'d1'));
+ same('cache/immich → backup/immich',zfsmReplicationAlertName(['name'=>"\u{00A0}Replication\u{00A0}",'source'=>"\u{00A0}cache/immich ",'target'=>" backup/immich\u{00A0}"],'d1'));
+ same('Immich backup',zfsmReplicationAlertName(['name'=>"Immich\u{00A0}\u{00A0}backup"],'d1'));
+ same('backup/immich',zfsmReplicationAlertName(['name'=>'Replication','source'=>123,'target'=>'backup/immich'],'d1'));
+ same('cache/immich',zfsmReplicationAlertName(['name'=>'Replication','source'=>'cache/immich','target'=>false],'d1'));
+ same(['Replication "Immich backup": no verified copy for longer than expected (limit: 30 hours).'],$alerts($base+['name'=>'Immich backup']));
+ $failed=['schema'=>4,'type'=>'replication','definition_id'=>'d1','created'=>'2026-11-19T00:00:00Z','verified_outcome'=>'failed','verification'=>['verified'=>false,'reason'=>'Native transfer failed (exit 2).']];
+ same(['Replication "cache/immich → backup/immich": last run not verified. Native transfer failed (exit 2).'],zfsmProtectionLagAlerts('cache',['replications'=>['d1'=>$base+['name'=>'Replication']]],[$failed],24,$now));
 });
 check('retention keeps only what a replication still needs: its last verified base and anything newer',function(){
  // Real layout from the user's server: daily autosnaps plus syncoid's own sync snapshot as the confirmed base.

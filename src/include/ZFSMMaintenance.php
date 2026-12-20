@@ -28,6 +28,31 @@ function zfsmMissedLimitText(int $seconds): string {
     if($hours<48)return $plural($hours,'hour');
     return $plural(intdiv($hours,24),'day').($hours%24>0?' '.$plural($hours%24,'hour'):'');
 }
+// The wizard pre-fills the generic name "Replication"; prefixing it with the job type would read
+// as Replication "Replication". Use the source → destination description for that generic name.
+function zfsmReplicationAlertWord($value): string {
+    if(!is_string($value))return '';
+    $collapsed=preg_replace('/[\s\p{Z}\x{FEFF}]+/u',' ',$value);
+    if($collapsed===null)$collapsed=preg_replace('/\s+/',' ',$value);
+    return trim((string)$collapsed);
+}
+function zfsmReplicationAlertTrim($value): string {
+    if(!is_string($value))return '';
+    $trimmed=preg_replace('/^[\s\p{Z}\x{FEFF}]+|[\s\p{Z}\x{FEFF}]+$/u','',$value);
+    if($trimmed===null)$trimmed=trim($value);
+    return (string)$trimmed;
+}
+function zfsmReplicationAlertName(array $definition, $id): string {
+    $name=zfsmReplicationAlertWord($definition['name']??null);
+    if($name===''||strcasecmp($name,'Replication')===0){
+        $source=zfsmReplicationAlertTrim($definition['source']??'');$target=zfsmReplicationAlertTrim($definition['target']??'');
+        if($source!==''&&$target!=='')return $source.' → '.$target;
+        if($source!=='')return $source;
+        if($target!=='')return $target;
+        return (string)$id;
+    }
+    return $name;
+}
 // $hours is only the legacy master switch (saved replication_lag_hours of 0 turns every alert off). Each job's own
 // limit comes from its schedule; a job with missed_alert false is never reported.
 function zfsmProtectionLagAlerts($pool,$store,$jobs,$hours,$now=null,$withLinks=false) {
@@ -39,8 +64,8 @@ function zfsmProtectionLagAlerts($pool,$store,$jobs,$hours,$now=null,$withLinks=
         // whose child has no new snapshot, or a run that had nothing new to send, still counts as a run on time.
         $verifiedAt=null;foreach($jobs as $job)if(($job['definition_id']??null)===(string)$id&&($job['type']??'')==='replication'&&($job['schema']??null)===4&&in_array($job['verified_outcome']??'',['completed','up_to_date'],true)&&($job['verification']['verified']??false)===true&&is_string($job['finished_at']??null)&&($t=strtotime($job['finished_at']))!==false)$verifiedAt=max($verifiedAt??$t,$t);
         if($verifiedAt!==null)$verification['lag_seconds']=max(0,$now-$verifiedAt);
-        if(in_array($latest['verified_outcome']??'',['failed','blocked','unknown','interrupted','recovery_required'],true)){$reason=$latest['verification']['reason']??($latest['error']??'');$name=preg_replace('/\s+/',' ',(string)($definition['name']??$id));$text='Replication "'.$name.'": last run not verified'.(is_string($reason)&&$reason!==''?'. '.rtrim(substr(preg_replace('/\s+/',' ',$reason),0,300),'. ').'.':'.');$alerts[]=$withLinks?['text'=>$text,'type'=>'replication','id'=>(string)$id]:$text;}
-        elseif($verification['lag_seconds']!==null&&($limit=zfsmReplicationMissedLimitSeconds($definition['schedule']??null))!==null&&$verification['lag_seconds']>$limit){$name=preg_replace('/\s+/',' ',(string)($definition['name']??$id));$text='Replication "'.$name.'": no verified copy for longer than expected (limit: '.zfsmMissedLimitText($limit).').';$alerts[]=$withLinks?['text'=>$text,'type'=>'replication','id'=>(string)$id]:$text;}
+        if(in_array($latest['verified_outcome']??'',['failed','blocked','unknown','interrupted','recovery_required'],true)){$reason=$latest['verification']['reason']??($latest['error']??'');$name=zfsmReplicationAlertName($definition,$id);$text='Replication "'.$name.'": last run not verified'.(is_string($reason)&&$reason!==''?'. '.rtrim(substr(preg_replace('/\s+/',' ',$reason),0,300),'. ').'.':'.');$alerts[]=$withLinks?['text'=>$text,'type'=>'replication','id'=>(string)$id]:$text;}
+        elseif($verification['lag_seconds']!==null&&($limit=zfsmReplicationMissedLimitSeconds($definition['schedule']??null))!==null&&$verification['lag_seconds']>$limit){$name=zfsmReplicationAlertName($definition,$id);$text='Replication "'.$name.'": no verified copy for longer than expected (limit: '.zfsmMissedLimitText($limit).').';$alerts[]=$withLinks?['text'=>$text,'type'=>'replication','id'=>(string)$id]:$text;}
     }return $alerts;
 }
 function zfsmReadMaintenanceHistory($directory,$pool) {

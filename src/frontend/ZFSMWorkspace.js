@@ -31,7 +31,7 @@ function zfsmCreateWorkspace(options) {
     window.addEventListener('touchmove',modalScrollGuard,{passive:false,capture:true});
     const inventoryJobs=new Set();
     let stopped=false,config=Object.assign({},options.config),data=null,lastInventory=null,inventoryFresh=false,lastSuccessfulRefresh='',section='datasets',tab='overview',pool='',selection='';
-    let layout='tree',theme='auto',viewGeneration=0,activeForm=null,snapshotHost=null,detailBody=null,browserHost=null,detailHeading=null;
+    let layout='tree',theme='auto',viewGeneration=0,activeForm=null,snapshotHost=null,snapshotFocus=null,detailBody=null,browserHost=null,detailHeading=null;
     let jobsPage=1,jobsPageSize=10,jobsFilter='all',jobsType='all',jobsSort='newest',jobsView='all',jobsEverything=false,jobsNotice='',jobsDeleteError='',jobsVisibilityBusy=false;const jobsExpanded=new Set(),jobsDiagnosticsExpanded=new Set();let jobs={jobs:[],worker_running:false},jobsError='',jobsBusy=false,jobsPending=false,jobsScope='',jobsTimer=null,jobsHost=null;
     let diagnosticBusy=false,diagnosticPending=false,inventoryError='',datasetTab='overview',showRecoveryFiles=false,explorer=null,explorerDialog=null,actionDialog=null;
     let selectionChanged=false,selectionIdentity='';let diagnosticTimer=null,scrubReview='',browserQuery='',browserFilter='all',browserPage=1;
@@ -106,7 +106,7 @@ function zfsmCreateWorkspace(options) {
     const poolHost=node('nav',undefined,'zfsm-pools');poolHost.setAttribute('aria-label','Pools');const content=node('div',undefined,'zfsm-content'),body=node('div',undefined,'zfsm-main-body');const topbar=node('div',undefined,'zfsm-topbar'),attentionHost=node('div',undefined,'zfsm-attention');attentionHost.hidden=true;attentionHost.setAttribute('role','status');topbar.append(poolHost,status,datasetTools,attentionHost);body.append(cleanupNotice,operationNotice,topbar,content);workspace.append(header,body);shell.append(sidebar,workspace);root.append(shell);applyTheme();
     const forms=zfsmCreateInlineForms({request,getConfig:()=>config,getDataset:name=>flatten(name.split('/')[0],false).find(row=>row.name===name)?.node,getDatasets:name=>flatten(name,false).filter(item=>item.kind==='dataset').map(item=>item.name),getOperationIssue:snapshotOperationIssue,getMutationFields:mutationFields,onComplete:operationComplete,onClose:()=>closeActionForm(),onViewJob:id=>{jobsExpanded.delete(id);jobsPage=1;jobsFilter='all';jobsSort='newest';navigate('jobs');}});
     const protectionHost=node('div',undefined,'zfsm-protection'),protectionButton=sectionButtons.get('protection'),replicationButton=sectionButtons.get('replication');protectionButton.hidden=true;replicationButton.hidden=true;
-    const protection=typeof zfsmCreateProtection==='function'?zfsmCreateProtection({root:protectionHost,request,getLayout:()=>layout,embeddedNavigation:true,getDatasets:()=>Object.keys(data?.datasets||{}).flatMap(name=>flatten(name,false).filter(item=>item.kind==='dataset').map(item=>item.name)),onAvailability:(visible,detection)=>{const ready=Boolean(visible&&detection?.visible&&detection?.compatible);protectionButton.hidden=!ready;replicationButton.hidden=!ready;if(typeof detection?.enabled==='boolean'){config.sanoid_integration=detection.enabled?1:0;if(activeForm?.action==='saveconfig')forms.render(activeForm.host,activeForm.action,activeForm.context);}},onNavigate:next=>navigate(next==='settings'?'settings':next==='replication'?'replication':next==='jobs'?'jobs':'protection'),onJobs:()=>navigate('jobs')}):null;
+    const protection=typeof zfsmCreateProtection==='function'?zfsmCreateProtection({root:protectionHost,request,getLayout:()=>layout,embeddedNavigation:true,getDatasets:()=>Object.keys(data?.datasets||{}).flatMap(name=>flatten(name,false).filter(item=>item.kind==='dataset').map(item=>item.name)),onAvailability:(visible,detection)=>{const ready=Boolean(visible&&detection?.visible&&detection?.compatible);protectionButton.hidden=!ready;replicationButton.hidden=!ready;if(typeof detection?.enabled==='boolean'){config.sanoid_integration=detection.enabled?1:0;if(activeForm?.action==='saveconfig')forms.render(activeForm.host,activeForm.action,activeForm.context);}},onNavigate:next=>navigate(next==='settings'?'settings':next==='replication'?'replication':next==='jobs'?'jobs':'protection'),onJobs:()=>navigate('jobs'),onOpenSnapshots:(dataset,entries)=>openDestinationSnapshots(dataset,entries)}):null;
     const media=window.matchMedia('(prefers-color-scheme: dark)');const themeListener=()=>{if(theme==='auto')applyTheme();};media.addEventListener('change',themeListener);
     const themeObserver=new MutationObserver(themeListener);themeObserver.observe(document.documentElement,{attributes:true,attributeFilter:['class','data-theme','style']});themeObserver.observe(document.body,{attributes:true,attributeFilter:['class','data-theme','style']});
     function flatten(name,visible){
@@ -316,6 +316,19 @@ function zfsmCreateWorkspace(options) {
         if(body.scrollTop!==bodyTop)body.scrollTop=bodyTop;
         if(window.scrollX!==viewport.left||window.scrollY!==viewport.top)window.scrollTo({...viewport,behavior:'instant'});
     }
+    // From a blocked replication inspection, show the local destination snapshots that must be removed;
+    // the rows are highlighted in the Snapshots tab instead of only being named in the dialog.
+    function openDestinationSnapshots(dataset,entries){
+        if(!data||typeof dataset!=='string'||dataset==='')return false;
+        const poolName=Object.keys(data.pools||{}).find(name=>dataset===name||dataset.startsWith(name+'/'));
+        if(!poolName)return false;
+        const row=flatten(poolName,false).find(row=>row.kind==='dataset'&&row.name===dataset);
+        if(!row)return false;
+        const names=(Array.isArray(entries)?entries:[]).map(entry=>entry&&typeof entry.dataset==='string'&&typeof entry.snapshot==='string'?entry.dataset+'@'+entry.snapshot:'').filter(Boolean);
+        if(!names.length)return false;
+        snapshotFocus={dataset,names:[...new Set(names)]};
+        pool=poolName;section='datasets';selectRow(row,'snapshots');renderPools();body.scrollTop=0;return true;
+    }
     function snapshotError(item){return inventoryError||(data&&data.errors||{})[pool]||(item&&item._snapshot_error)||'';}
     function snapshotsLoaded(item){return Boolean(data&&data.pools[pool]&&data.pools[pool].Snapshots!==null&&inventoryFresh&&!snapshotError(item));}
     function snapshotCount(item){return snapshotsLoaded(item)?String((item.snapshots||[]).length):snapshotError(item)||!inventoryFresh?'Unavailable':'Loading…';}
@@ -419,7 +432,8 @@ function zfsmCreateWorkspace(options) {
         if(!snapshotHost)return;const item=selected();if(!item)return;
         if(explorer){explorer.setAvailable(snapshotsLoaded(item.node)&&subtreeSnapshots(item.node).some(s=>s.name===explorer.snapshot));return;}
         const host=snapshotHost,selectedPool=pool,datasets=flatten(pool,false).filter(row=>row.kind==='dataset'&&(row.name===pool||row.name.startsWith(pool+'/')));
-        zfsmRenderSnapshots(host,{node:item.node,pool,config,loaded:snapshotsLoaded(item.node),snapshotError:snapshotError(item.node)||(!inventoryFresh?'Inventory is stale; refresh before acting.':''),datasets:datasets.map(row=>row.name),onDataset:name=>{
+        const focus=snapshotFocus&&snapshotFocus.dataset===item.node.name?snapshotFocus:null;if(focus)snapshotFocus=null;
+        zfsmRenderSnapshots(host,{node:item.node,pool,config,highlight:focus?{names:focus.names,note:'Highlighted snapshots are outside the replication source lineage. Destroy them here, then inspect the replication again.'}:null,loaded:snapshotsLoaded(item.node),snapshotError:snapshotError(item.node)||(!inventoryFresh?'Inventory is stale; refresh before acting.':''),datasets:datasets.map(row=>row.name),onDataset:name=>{
             if(stopped||section!=='datasets'||tab!=='snapshots'||pool!==selectedPool||snapshotHost!==host)return;
             const row=flatten(pool,false).find(row=>row.kind==='dataset'&&row.name===name&&(name===pool||name.startsWith(pool+'/')));
             if(row)selectRow(row,'snapshots');

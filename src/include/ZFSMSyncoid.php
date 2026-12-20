@@ -148,18 +148,18 @@ function zfsmSyncoidVerify(array $before,array $after,int $exit): array {
     return array_replace($r,['outcome'=>$advanced?'completed':'up_to_date','verified'=>true,'lag_seconds'=>$lag,'reason'=>$advanced?'Expected snapshot GUIDs confirmed across the complete scope.':'Expected snapshot GUIDs were already present.']);
 }
 function zfsmSyncoidInspect(array $j): array {
-    $source=zfsmSyncoidInventory($j,false);$target=zfsmSyncoidInventory($j,true);$blocked=[];
+    $source=zfsmSyncoidInventory($j,false);$target=zfsmSyncoidInventory($j,true);$blocked=[];$outside=[];
     if(isset($target['']['guid'])&&$target['']['guid']===$source['']['guid'])throw new RuntimeException('Source and destination have the same dataset identity.');
     // Destination-only snapshots older than the newest common one are history the source has since deleted
     // (its retention ran); syncoid sends from the newest common snapshot, so only later ones break lineage.
     // With no common snapshot at all every destination-only snapshot still blocks (different data).
-    foreach($target as$rel=>$row){if(!isset($source[$rel])){$blocked[]='Foreign destination dataset '.$rel;continue;}$rows=[];$common=null;foreach($row['snapshots']as$guid=>$s){if(isset($source[$rel]['snapshots'][$guid]))$common=count($rows);$rows[]=[$guid,$s];}foreach($rows as$k=>[$guid,$s])if(!isset($source[$rel]['snapshots'][$guid])&&($common===null||$k>$common))$blocked[]='Destination has a snapshot outside source lineage: '.$rel.'@'.$s['name'];}
+    foreach($target as$rel=>$row){if(!isset($source[$rel])){$blocked[]='Foreign destination dataset '.$rel;continue;}$rows=[];$common=null;foreach($row['snapshots']as$guid=>$s){if(isset($source[$rel]['snapshots'][$guid]))$common=count($rows);$rows[]=[$guid,$s];}foreach($rows as$k=>[$guid,$s])if(!isset($source[$rel]['snapshots'][$guid])&&($common===null||$k>$common)){$blocked[]='Destination has a snapshot outside source lineage: '.$rel.'@'.$s['name'];$outside[]=['dataset'=>$j['target'].$rel,'snapshot'=>$s['name']];}}
     // syncoid cannot send the first snapshot into an existing destination dataset that has none
     // ("exists but has no snapshots matching"); it would need --force-delete, which Director never uses.
     // This is a hazard, not a blocker: other datasets of the same run still replicate.
     $hazards=[];
     foreach($target as$rel=>$row)if(isset($source[$rel])&&!$row['snapshots']&&empty($row['resume'])&&(!empty($source[$rel]['snapshots'])||empty($j['no_sync_snap'])))$hazards[]='Destination dataset '.$j['target'].$rel.' already exists but has no snapshots, so syncoid cannot receive into it and this part will fail. If it is an empty dataset you created, remove it (first check that it has no child data you need); otherwise use a destination that does not exist yet.';
-    return ['source'=>$source,'target'=>$target,'expected'=>zfsmSyncoidExpected($source),'blockers'=>$blocked,'hazards'=>$hazards];
+    return ['source'=>$source,'target'=>$target,'expected'=>zfsmSyncoidExpected($source),'blockers'=>$blocked,'outside_lineage'=>$outside,'hazards'=>$hazards];
 }
 function zfsmSyncoidPreview(array $input,string $secret): array {
     $d=zfsmProtectionRequire();$j=zfsmSyncoidJob($input);$inspection=zfsmSyncoidInspect($j);$j['source_guid']=$inspection['source']['']['guid'];$j['target_guid']=$inspection['target']['']['guid']??null;

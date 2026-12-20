@@ -89,14 +89,16 @@ check('scenario: normal incremental run, destination has a common lineage, is no
 check('scenario: older destination snapshots that the source has since deleted do not block; newer destination-only ones do',function()use($sourceFull){
  // s0 was replicated earlier and then removed from the source by its retention; s1 is the newest common snapshot.
  $dst="backup/a\tfilesystem\t200\t2\t2\nbackup/a@s0\tsnapshot\t10\t5\t4\nbackup/a@s1\tsnapshot\t11\t10\t5\nbackup/a/child\tfilesystem\t201\t2\t3\nbackup/a/child@s0\tsnapshot\t20\t5\t4\nbackup/a/child@s1\tsnapshot\t21\t10\t5\n";
- $r=inspectScenario($sourceFull,$dst,"backup/a\t-\nbackup/a/child\t-\n");same([],$r['blockers']);
- $diverged="backup/a\tfilesystem\t200\t2\t2\nbackup/a@s0\tsnapshot\t10\t5\t4\nbackup/a@s1\tsnapshot\t11\t10\t5\nbackup/a@local\tsnapshot\t99\t15\t9\nbackup/a/child\tfilesystem\t201\t2\t3\nbackup/a/child@s1\tsnapshot\t21\t10\t5\n";
- $r=inspectScenario($sourceFull,$diverged,"backup/a\t-\nbackup/a/child\t-\n");same(['Destination has a snapshot outside source lineage: @local'],$r['blockers']);
+ $r=inspectScenario($sourceFull,$dst,"backup/a\t-\nbackup/a/child\t-\n");same([],$r['blockers']);same([],$r['outside_lineage']);
+ $diverged="backup/a\tfilesystem\t200\t2\t2\nbackup/a@s0\tsnapshot\t10\t5\t4\nbackup/a@s1\tsnapshot\t11\t10\t5\nbackup/a@local\tsnapshot\t99\t15\t9\nbackup/a/child\tfilesystem\t201\t2\t3\nbackup/a/child@s1\tsnapshot\t21\t10\t5\nbackup/a/child@local-child\tsnapshot\t98\t16\t10\n";
+ $r=inspectScenario($sourceFull,$diverged,"backup/a\t-\nbackup/a/child\t-\n");same(['Destination has a snapshot outside source lineage: @local','Destination has a snapshot outside source lineage: /child@local-child'],$r['blockers']);
+ same([['dataset'=>'backup/a','snapshot'=>'local'],['dataset'=>'backup/a/child','snapshot'=>'local-child']],$r['outside_lineage']);
 });
 check('scenario: choosing another source for a destination that already holds different data never overwrites: it is blocked',function()use($sourceFull){
  $other="backup/a\tfilesystem\t200\t2\t2\nbackup/a@older-other-dataset\tsnapshot\t999\t10\t5\nbackup/a@another\tsnapshot\t998\t11\t6\n";
  $r=inspectScenario($sourceFull,$other);
  same(['Destination has a snapshot outside source lineage: @older-other-dataset','Destination has a snapshot outside source lineage: @another'],array_map(fn($b)=>str_replace('Destination has a snapshot outside source lineage: ','Destination has a snapshot outside source lineage: ',$b),$r['blockers']));
+ same([['dataset'=>'backup/a','snapshot'=>'older-other-dataset'],['dataset'=>'backup/a','snapshot'=>'another']],$r['outside_lineage']);
 });
 check('scenario: foreign child datasets on the destination are blocked, not deleted',function()use($sourceFull){
  $dst="backup/a\tfilesystem\t200\t2\t2\nbackup/a@s1\tsnapshot\t11\t10\t5\nbackup/a/mine\tfilesystem\t300\t2\t3\n";

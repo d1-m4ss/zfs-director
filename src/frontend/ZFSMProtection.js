@@ -21,6 +21,18 @@ function zfsmScheduleWords(value) {
     }
     return cron;
 }
+// The wizard pre-fills the generic job name "Replication"; as "Running replication «Replication»"
+// it repeats itself, so describe that generic value by its source → destination instead.
+function zfsmReplicationLabel(def) {
+    const raw=def?.name;
+    const name=typeof raw==='string'?raw.replace(/\s+/g,' ').trim():'';
+    if(name&&name.toLowerCase()!=='replication')return name;
+    const source=typeof def?.source==='string'?def.source.trim():'',target=typeof def?.target==='string'?def.target.trim():'';
+    if(source&&target)return source+' → '+target;
+    if(source)return source;
+    if(target)return target;
+    return String(def?.id??'');
+}
 function zfsmCreateProtection(options) {
     'use strict';
     const root=options.root,doc=root.ownerDocument,selected={policy:null,replication:null};
@@ -380,9 +392,25 @@ function zfsmCreateProtection(options) {
     }
     // Fresh inspection as one verdict plus a per-dataset table; the raw JSON stays in a folded section.
     function snapshotsOf(value){return Array.isArray(value)?value:Object.entries(value||{}).map(([guid,item])=>({guid,...(item||{})}));}
+    function lineageGroups(entries,target){
+        const groups=new Map();
+        for(const entry of entries){if(!entry||typeof entry.dataset!=='string'||typeof entry.snapshot!=='string'||entry.dataset===''||entry.snapshot==='')continue;if(!groups.has(entry.snapshot))groups.set(entry.snapshot,[]);const list=groups.get(entry.snapshot);if(!list.includes(entry.dataset))list.push(entry.dataset);}
+        const root=String(target||''),lines=[];
+        for(const [snapshot,datasets] of groups){
+            const children=datasets.filter(name=>name!==root),childNames=children.map(name=>root&&name.startsWith(root+'/')?name.slice(root.length+1):name);let place=datasets.join(', ');
+            if(children.length&&datasets.includes(root))place=root+' and '+children.length+' child dataset'+(children.length===1?'':'s')+' ('+childNames.join(', ')+')';
+            else if(children.length)place=datasets.join(', ');
+            lines.push('• '+snapshot+' — '+place);
+        }
+        return lines;
+    }
     function runSummary(host,review,def,type){
         const inspection=review?.inspection||{},box=el('div',undefined,'zfsm-run-summary');
-        const blockers=(Array.isArray(inspection.blockers)?inspection.blockers:[]).map(item=>typeof item==='string'?item:(item?.message||item?.reason||JSON.stringify(item)));
+        const rawBlockers=(Array.isArray(inspection.blockers)?inspection.blockers:[]).map(item=>typeof item==='string'?item:(item?.message||item?.reason||JSON.stringify(item))).map(String);
+        const lineage=type==='replication'&&Array.isArray(inspection.outside_lineage)?inspection.outside_lineage.filter(entry=>entry&&typeof entry.dataset==='string'&&typeof entry.snapshot==='string'&&entry.dataset!==''&&entry.snapshot!==''):[];
+        const lineageLines=lineage.length?lineageGroups(lineage,def?.target):[];
+        const blockers=lineage.length?rawBlockers.filter(message=>!message.startsWith('Destination has a snapshot outside source lineage:')):rawBlockers;
+        const blocked=blockers.length>0||lineage.length>0;
         let sentence='',rows=[];
         if(type==='replication'&&inspection.source&&typeof inspection.source==='object'){
             let fresh=0;
@@ -396,21 +424,32 @@ function zfsmCreateProtection(options) {
             const count=Object.keys(inspection.datasets).length,existing=Object.keys(inspection.snapshots||{}).length;
             sentence=(def.recursive?count+' dataset'+(count===1?'':'s')+' found under the source':'1 dataset (the source; children are not included)')+', '+existing+' existing snapshot'+(existing===1?'':'s')+'. Creates due snapshots'+(def.autoprune?' and prunes old ones by the saved retention.':'; automatic deletion is off.');
         }
-        const verdict=el('div',undefined,'zfsm-run-verdict');verdict.dataset.state=blockers.length?'blocked':'ready';
-        verdict.append(el('strong',blockers.length?'⛔ Can\'t run':'✓ Ready to run'));
-        if(blockers.length)for(const message of blockers)verdict.append(el('p',message));else if(sentence)verdict.append(el('p',sentence));
+        const verdict=el('div',undefined,'zfsm-run-verdict');verdict.dataset.state=blocked?'blocked':'ready';
+        verdict.append(el('strong',blocked?'⛔ Can\'t run':'✓ Ready to run'));
+        if(blocked){
+            if(lineageLines.length){
+                const plural=lineage.length>1,remote=def?.mode==='remote';
+                verdict.append(el('p','Destination has '+(plural?'snapshots':'a snapshot')+' outside the source lineage:'));
+                for(const line of lineageLines)verdict.append(el('p',line,'zfsm-run-lineage-item'));
+                verdict.append(el('p','Remove the listed '+(plural?'snapshots':'snapshot')+' on the destination'+(remote?' server':'')+', then inspect again. ZFS Director will not roll '+(plural?'them':'it')+' back or delete '+(plural?'them':'it')+'.','zfsm-run-guidance'));
+            }
+            for(const message of blockers)verdict.append(el('p',message));
+        }else if(sentence)verdict.append(el('p',sentence));
         box.append(verdict);
         if(rows.length){const table=el('table',undefined,'zfsm-run-table'),head=el('tr');for(const label of ['Dataset','New snapshots','Latest to send'])head.append(el('th',label));const thead=el('thead');thead.append(head);table.append(thead);const body=el('tbody');for(const row of rows){const tr=el('tr');for(const cell of row)tr.append(el('td',cell));body.append(tr);}table.append(body);const wrap=el('div',undefined,'zfsm-run-table-wrap');wrap.append(table);box.append(wrap);}
         for(const hazard of Array.isArray(inspection.hazards)?inspection.hazards:[])verdict.append(el('p','⚠ '+hazard,'zfsm-run-hazard'));
         for(const warning of review?.warnings||[])box.append(el('p',String(warning),'zfsm-muted'));
         const raw=details(box,'Details (raw inspection)');pre(raw,'Inspection',review);
         host.append(box);
-        return blockers.length===0;
+        if(blocked&&lineage.length&&def?.mode!=='remote'){
+            const actions=el('div',undefined,'zfsm-run-actions');actions.append(btn('Open destination Snapshots',()=>{const opened=typeof options.onOpenSnapshots==='function'?options.onOpenSnapshots(def.target,lineage):false;if(opened===false&&dialog===host){const message=notice(host,'The destination dataset is not available in the local Datasets view. Refresh the dataset list, then try again.',true);host.insertBefore(message,box);host.scrollTop=0;}}));host.append(actions);
+        }
+        return !blocked;
     }
     const runStages={queued:'Waiting to start',inspecting:'Checking source and destination',transferring:'Sending data',finished:'Finished',cancelled:'Cancelled'};
     // The run stays in this window: stage and elapsed time until the job reaches a final state.
     function watchRun(host,jobId,revision,def,type){
-        const card=el('div',undefined,'zfsm-run-progress'),title=el('strong','Running '+(type==='policy'?'snapshot policy':'replication')+' «'+(def.name||def.dataset||def.source||'')+'»'),stage=el('p'),bar=el('progress'),elapsed=el('p',undefined,'zfsm-muted'),result=el('div');
+        const card=el('div',undefined,'zfsm-run-progress'),title=el('strong','Running '+(type==='policy'?'snapshot policy':'replication')+' «'+(type==='policy'?(def.name||def.dataset||def.source||''):zfsmReplicationLabel(def))+'»'),stage=el('p'),bar=el('progress'),elapsed=el('p',undefined,'zfsm-muted'),result=el('div');
         bar.setAttribute('aria-label','Run in progress');card.append(title,stage,bar,elapsed,result);host.append(card);
         const started=Date.now();let finished=false,misses=0;
         const alive=()=>!stopped&&dialog===host&&revision===generation;

@@ -4,6 +4,7 @@
 
     const containers = new WeakMap();
     const controllers = new WeakMap();
+    const activeHighlights = new Map();
 
     function zfsmDisposeSnapshots(container) {
         const controller = controllers.get(container);
@@ -34,14 +35,48 @@
         if (!containers.has(container)) containers.set(container, new Map());
         const states = containers.get(container);
         const key = String(pool) + '\n' + String(dataset);
-        if (!states.has(key)) states.set(key, { selected: new Set(),snapshotGuids:new Map(),datasetGuid:null, snapshots: null, openSnapshot: null, query: '', sort: 'name', direction: 'asc', page: 1 });
+        if (!states.has(key)) states.set(key, { selected: new Set(),snapshotGuids:new Map(),datasetGuid:null, snapshots: null, snapshotsByScope: {}, snapshotsScope: null, openSnapshot: null, query: '', sort: 'name', direction: 'asc', page: 1 });
         return states.get(key);
+    }
+
+    function snapshotInventoryNames(node) {
+        const names = new Set();
+        const visit = item => {
+            if (!item || typeof item !== 'object') return;
+            if (Array.isArray(item.snapshots)) for (const snapshot of item.snapshots) if (snapshot && typeof snapshot.name === 'string' && snapshot.name !== '') names.add(snapshot.name);
+            for (const child of Object.values(item.child || {})) visit(child);
+        };
+        visit(node);
+        return names;
     }
 
     function zfsmRenderSnapshots(container, options) {
         const node = options.node || {};
         const pool = options.pool || '';
         const state = stateFor(container, pool, node.name || '');
+        const highlightKey = String(pool) + '\n' + String(node.name || '');
+        const savedHighlight = activeHighlights.get(highlightKey) || null;
+        if (options.highlight && Array.isArray(options.highlight.names) && options.highlight.names.length) {
+            if (state.highlightRequest !== options.highlight) {
+                const names = [...new Set(options.highlight.names.filter(name => typeof name === 'string' && name !== ''))];
+                const note = typeof options.highlight.note === 'string' ? options.highlight.note : '';
+                activeHighlights.set(highlightKey, { names, note, seen: false });
+                state.highlight = new Set(names);
+                state.highlightNote = note;
+                state.highlightRequest = options.highlight;
+                state.highlightSeen = false;
+                state.highlightPresent = false;
+                state.scope = 'recursive';
+                state.page = 1;
+            }
+        } else if (!state.highlight && savedHighlight) {
+            state.highlight = new Set(savedHighlight.names);
+            state.highlightNote = savedHighlight.note;
+            state.highlightSeen = savedHighlight.seen === true;
+            state.highlightPresent = false;
+            state.scope = 'recursive';
+            state.page = 1;
+        }
         const previousController = controllers.get(container);
         const restoreFocus = previousController ? previousController.dispose(true) : null;
         const previousWrap = container.querySelector('.zfsm-table-wrap');
@@ -53,15 +88,49 @@
         const malformed = loaded && !error && (incoming === null || incoming.some(snapshot =>
             !snapshot || typeof snapshot.name !== 'string' || snapshot.name === ''));
         const fresh = loaded && !error && !malformed;
-        const snapshots = (fresh ? incoming : state.snapshots || incoming || [])
-            .filter(snapshot => snapshot && typeof snapshot.name === 'string' && snapshot.name !== '');
+        const validSnapshots = list => (Array.isArray(list) ? list : []).filter(snapshot => snapshot && typeof snapshot.name === 'string' && snapshot.name !== '');
+        const scopeName = state.scope === 'recursive' ? 'recursive' : 'direct';
+        state.snapshotsByScope = state.snapshotsByScope || {};
+        const retained = Array.isArray(state.snapshotsByScope[scopeName]) ? state.snapshotsByScope[scopeName] : [];
+        const incomingList = incoming === null ? null : validSnapshots(incoming);
+        let snapshots;
+        if (fresh) snapshots = validSnapshots(incoming);
+        else {
+            const merged = new Map();
+            for (const snapshot of retained) merged.set(snapshot.name, snapshot);
+            for (const snapshot of incomingList || []) merged.set(snapshot.name, snapshot);
+            if (!merged.size && state.snapshots && state.snapshots.length && state.snapshotsScope === scopeName) for (const snapshot of validSnapshots(state.snapshots)) merged.set(snapshot.name, snapshot);
+            snapshots = [...merged.values()];
+        }
+        if (state.highlight && snapshots.some(snapshot => state.highlight.has(snapshot.name))) {
+            state.highlightSeen = true;
+            const active = activeHighlights.get(highlightKey);
+            if (active) active.seen = true;
+        }
+        const inventoryNames = snapshotInventoryNames(node);
+        for (const snapshot of snapshots) inventoryNames.add(snapshot.name);
+        const highlightInInventory = Boolean(state.highlight && [...inventoryNames].some(name => state.highlight.has(name)));
+        if (state.highlight && highlightInInventory) {
+            state.highlightSeen = true;
+            const active = activeHighlights.get(highlightKey);
+            if (active) active.seen = true;
+        }
         // A failed or incomplete refresh must not turn known snapshots into an empty list.
+        if (!fresh && snapshots.length) state.snapshotsByScope[scopeName] = snapshots.slice();
         if (fresh) {
             const guids=new Map(snapshots.map(snapshot=>[snapshot.name,String(snapshot.guid||'')]));
             if(state.datasetGuid!==null&&state.datasetGuid!==String(node.guid||'')){state.selected.clear();state.openSnapshot=null;}
             for(const name of state.selected)if(!guids.has(name)||!guids.get(name)||state.snapshotGuids.get(name)!==guids.get(name))state.selected.delete(name);
             if(state.openSnapshot&&state.snapshotGuids.get(state.openSnapshot)!==guids.get(state.openSnapshot))state.openSnapshot=null;
-            state.snapshotGuids=guids;state.datasetGuid=String(node.guid||'');state.snapshots = snapshots.slice();
+            state.snapshotGuids=guids;state.datasetGuid=String(node.guid||'');state.snapshots = snapshots.slice();state.snapshotsScope = scopeName;state.snapshotsByScope[scopeName] = snapshots.slice();
+            state.highlightPresent = highlightInInventory;
+            if (state.highlightPresent) {
+                state.highlightSeen = true;
+                const active = activeHighlights.get(highlightKey);
+                if (active) active.seen = true;
+            } else if (state.highlight) {
+                state.highlight = null;state.highlightNote = '';state.highlightSeen = false;state.highlightPresent = false;activeHighlights.delete(highlightKey);
+            }
             const names = new Set(snapshots.map(snapshot => snapshot.name));
             if (!names.has(state.openSnapshot)) state.openSnapshot = null;
         }
@@ -182,6 +251,13 @@
         else if (!loaded) notice('Loading snapshots…' + (snapshots.length ? ' Showing retained snapshot inventory; it may be stale.' : ''), false);
         else if (!snapshots.length) notice('No snapshots for this dataset.', false);
         if (!destructive) notice('Destructive Mode is disabled. Enable it in Settings to destroy snapshots or roll back.', false);
+        if (state.highlight && state.highlightSeen) {
+            const highlightedNotice = element('p', state.highlightNote || 'Highlighted snapshots are marked for removal.', 'zfsm-notice');
+            highlightedNotice.dataset.snapshotHighlight = 'true';
+            highlightedNotice.dataset.severity = 'warning';
+            highlightedNotice.setAttribute('role', 'status');
+            container.appendChild(highlightedNotice);
+        }
 
         const controls = element('div', undefined, 'zfsm-snapshot-controls');
         const scopeLabel=element('label','Scope','zfsm-snapshot-sort'),scope=element('select');scope.setAttribute('aria-label','Snapshot scope');for(const [value,label] of [['direct','Direct dataset'],['recursive','Dataset and descendants']]){const option=element('option',label);option.value=value;scope.append(option);}scope.value=state.scope||'direct';scope.addEventListener('change',()=>{state.scope=scope.value;state.page=1;zfsmRenderSnapshots(container,options);},{signal:events.signal});scopeLabel.append(scope);controls.append(scopeLabel);
@@ -280,6 +356,7 @@
                 }
                 return (state.direction === 'desc' ? -order : order) || left.name.localeCompare(right.name);
             });
+            if (state.highlight && state.highlight.size) filteredSnapshots.sort((left, right) => Number(state.highlight.has(right.name)) - Number(state.highlight.has(left.name)));
             const pages = Math.max(1, Math.ceil(filteredSnapshots.length / pageSize));
             state.page = Math.max(1, Math.min(state.page, pages));
             visibleSnapshots = filteredSnapshots.slice((state.page - 1) * pageSize, state.page * pageSize);
@@ -287,6 +364,8 @@
             page.textContent = 'Page ' + state.page + ' of ' + pages;
             for (const snapshot of visibleSnapshots) {
             const row = element('tr');
+            const highlighted = Boolean(state.highlight && state.highlight.has(snapshot.name));
+            if (highlighted) row.dataset.highlight = 'true';
             const selection = element('td');
             const check = element('input');
             check.type = 'checkbox';
@@ -311,6 +390,7 @@
                     const names = values => Array.isArray(values) && values.every(name => typeof name === 'string' && name !== '') ? values.length ? values.join(', ') : 'None' : 'Unknown';
                     cell.appendChild(element('small','Clone dependencies: '+names(snapshot.clone_dependencies)+' · Hold names: '+names(snapshot.hold_names),'zfsm-muted'));
                     cell.appendChild(element('small','Origin: '+(snapshot.provenance||'Unknown')+' · Retention: '+(snapshot.retention_policy||'Unknown')+' · Replication references: '+(snapshot.replication_refs?.length?snapshot.replication_refs.join(', '):'Unknown')+' · Last verified replication: '+(snapshot.last_verified_replication||'Unknown'),'zfsm-muted'));
+                    if (highlighted) cell.appendChild(element('small','Remove to unblock replication','zfsm-snapshot-highlight-label'));
                 }
                 row.appendChild(cell);
             }
