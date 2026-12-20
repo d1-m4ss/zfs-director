@@ -11,11 +11,11 @@
     "src/frontend/ZFSMInventory.js": "61d9741d4429f10c92fd6dfb02eda2440c35f8e94f880ff2585e17a94c8e15e0",
     "src/frontend/ZFSMOverview.js": "b08aa23115dd9037a81f4421ca73c0a42dcb2acbcc565efd5977878d883a2344",
     "src/frontend/ZFSMPoolView.js": "3e12f339d474213fcaed5642e01978be63c61380d92296c0e4c7c46050f3f22b",
-    "src/frontend/ZFSMProtection.css": "d5d5f876b29f5f68c287a58e9ede4059e5c69393560692d9deb58420379cba84",
-    "src/frontend/ZFSMProtection.js": "f4c06183af90ed4ff1e5981d349cc94b56247ebb49ea53bd2dee16f98946d9f2",
-    "src/frontend/ZFSMSnapshots.js": "29b6194f47546652aacb572378a727e8c293fce3c96e2bde59012c3f6ae3217d",
-    "src/frontend/ZFSMWorkspace.css": "3e586baa9dfbf5f1ff8f3eaf360958de7b415a9b837c1fcd3655d4cc181ba6d4",
-    "src/frontend/ZFSMWorkspace.js": "847068c898f2e6865315a6c3487f170d80bde941f65e2a22241ca517600b37ae",
+    "src/frontend/ZFSMProtection.css": "b62d0142c0d983830d211266444796e2a3b93b2a41ab8261faa30e39d83d57bb",
+    "src/frontend/ZFSMProtection.js": "79e8f9ef6386507ac460f2e8499c1990f8a3d8eba571bc44b6658bc3ab475578",
+    "src/frontend/ZFSMSnapshots.js": "7163c9f499f7e6023cd15dfdbd59ba6a1f5f5146abeed9ab3ff87184b6da02cc",
+    "src/frontend/ZFSMWorkspace.css": "099098d07d0acc3bf8a6f0a40dbc197b3a56ad093ce248dad6d1b656f4d39d6f",
+    "src/frontend/ZFSMWorkspace.js": "fd275a2401b4ef2e51328771fbecd5de7e1c0d686124b20a56af2634e113a5f4",
     "docs/preview/data.mjs": "86b3850d349451716ea3d78f0d50eca72d5b8518d9ceac47ef541aa8b99590fd",
     "docs/preview/server.mjs": "42b46c6e56e6cfa324b57bcf3050343611387b893c1367b5b1a072db197fab0e",
     "docs/preview/capture.mjs": "011bcbe0873a33878353c7afd2c414e39e69fc415a8211a69972302c2c7624d4"
@@ -59,8 +59,8 @@
     },
     {
       "file": "file-manager.png",
-      "sha256": "c2254f4c140bda8aeef42b2c16cfa0f9548695918eb69725df454a5621b0e58c",
-      "bytes": 129751,
+      "sha256": "9d6df3774085b28e9b8fb8d853fe6d3cddefe878a364fa11b778a32af77a890e",
+      "bytes": 129754,
       "viewport": {
         "width": 1440,
         "height": 980
