@@ -13,9 +13,9 @@
     "src/frontend/ZFSMPoolView.js": "3e12f339d474213fcaed5642e01978be63c61380d92296c0e4c7c46050f3f22b",
     "src/frontend/ZFSMProtection.css": "5497bda9ea2f9e4892df8d5f33ba5be96b9545eafbab08402bc931025d759c78",
     "src/frontend/ZFSMProtection.js": "4eccb69070a8df1288256b628cea874408f7781943d9d5136cba71754f5584e0",
-    "src/frontend/ZFSMSnapshots.js": "bdb846e18e8d3a9c03245f5738d168cd68b30244cec6172098510d37ad41acb2",
-    "src/frontend/ZFSMWorkspace.css": "057cf9856cc95d49d606c5815bde1a3cb22c80e14cc116bf1f5e5ebc80df2c93",
-    "src/frontend/ZFSMWorkspace.js": "3c9f3b14cd1282436ae62f00e8c218c38b710b107a285e8cf1e67063f393eeac",
+    "src/frontend/ZFSMSnapshots.js": "c9f964c700196e31fa6298e6e43c357ca058a8a9dc3fc45c4525e35b04807b85",
+    "src/frontend/ZFSMWorkspace.css": "6bdb81983f149f237673c6136c47661da573ae892b394cad953fef95a4421115",
+    "src/frontend/ZFSMWorkspace.js": "20e67fd609e82e2a8b9316e8a7246741ac46d2790ef08e1f729e3d8628cc2b90",
     "docs/preview/data.mjs": "86b3850d349451716ea3d78f0d50eca72d5b8518d9ceac47ef541aa8b99590fd",
     "docs/preview/server.mjs": "42b46c6e56e6cfa324b57bcf3050343611387b893c1367b5b1a072db197fab0e",
     "docs/preview/capture.mjs": "011bcbe0873a33878353c7afd2c414e39e69fc415a8211a69972302c2c7624d4"
@@ -41,8 +41,8 @@
     },
     {
       "file": "datasets.png",
-      "sha256": "2b976bf78befa5cc126b9d6b13a391d2dcefb9e6a08003cfb48071618a9121a9",
-      "bytes": 208650,
+      "sha256": "96cb02989cf668a7c95198716be07b92b1a57f4bc3a5d1b4e49c0aaf9482eaa1",
+      "bytes": 200764,
       "viewport": {
         "width": 1440,
         "height": 980
@@ -50,8 +50,8 @@
     },
     {
       "file": "snapshots.png",
-      "sha256": "dc6a1d365890cb81b725311782feae2d3513ad30150593941b3c654d1a25c8e3",
-      "bytes": 184236,
+      "sha256": "b3d0e29454cd5125231e051244aae84cc6a0f79e79337983b5605d630bd647a3",
+      "bytes": 178126,
       "viewport": {
         "width": 1440,
         "height": 980
@@ -59,8 +59,8 @@
     },
     {
       "file": "file-manager.png",
-      "sha256": "aec738a04cb1fa04e04f1f25ba62c6aead9d0984ffd61884090833a796344927",
-      "bytes": 143115,
+      "sha256": "e59714bf5d44d52b484b832c6d6ba6ac7fbc6004acfa798ac7776b83e2b62092",
+      "bytes": 139839,
       "viewport": {
         "width": 1440,
         "height": 980
@@ -68,8 +68,8 @@
     },
     {
       "file": "restore-review.png",
-      "sha256": "560a14a0b876048487cf7724b83417206607029459df58de991763c340b21440",
-      "bytes": 128003,
+      "sha256": "ac09d566297faf0225fb40f624301f2f248289814ac22c3405c7c4fc3b92c7a1",
+      "bytes": 125350,
       "viewport": {
         "width": 1440,
         "height": 980
@@ -77,8 +77,8 @@
     },
     {
       "file": "actions.png",
-      "sha256": "d84079e5f154703aefd97c091b5567044f891b19e938edefc0e29955bf2bb21f",
-      "bytes": 130995,
+      "sha256": "8203d68f137ccd2219a3ff8a45df074bb614c4e22cc4f89f094151d8f73c3049",
+      "bytes": 131482,
       "viewport": {
         "width": 1440,
         "height": 980
@@ -86,8 +86,8 @@
     },
     {
       "file": "deletion-review.png",
-      "sha256": "b9f59c760c15303e508378ca5b08ba8ecb2030fa81218fdc80579302c27db588",
-      "bytes": 102307,
+      "sha256": "8b8c5eb695004c087ca7d9c83364c42da8b8f42dfb6812dc0bef789ce7f1db2e",
+      "bytes": 104813,
       "viewport": {
         "width": 1440,
         "height": 980
