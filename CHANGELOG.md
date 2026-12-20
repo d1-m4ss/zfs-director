@@ -1,3 +1,11 @@
+### 2026.12.20.2
+
+The workspace interface has a new compact, dense design. It uses a neutral zinc palette with one token layer that all five themes override (Unraid auto, Black, Gray, White and Azure), 6 px and 8 px corner radii, Inter (or the system UI font when Inter is not installed) for text and a monospace face with tabular figures for technical values such as paths, GUIDs, sizes and timestamps. No fonts are bundled. The dataset Actions tab is a compact list of operations with destructive ones grouped in a Danger zone, and dialogs, tables, forms, Jobs, Snapshot Policies, Replication and Settings follow the same rules.
+
+Fixes made while reviewing the new design: action buttons keep their hover and danger states (a later style rule no longer overrides them), invalid negative margins were removed, the snapshot policy and replication dialogs fit narrow phone screens, the Unraid (auto) theme falls back to readable colours when the host page provides light colours, muted text meets 4.5:1 contrast on all surfaces of the built-in themes (Unraid auto depends on the host colours), and the Jobs toolbar controls are aligned on one line. Redundant overridden style rules were removed without changing the rendered result.
+
+ZFS Director: based on ZFS Master by Carlos Rodriguez (IkerSaint). GPL-2.0-or-later. Settings and recovery state retain their namespace. Background services start automatically after successful validation. Uninstall stops Director services and preserves settings, Jobs and recovery data.
+
 ### 2026.12.20.1
 
 A replication job left with the default name "Replication" no longer repeats itself in pool warnings, failed-run alerts or the run progress card: those alerts use the source and destination instead, for example `Replication "cache/immich → backup/immich": no verified copy for longer than expected (limit: 30 hours).` Explicitly named jobs keep their own names, and the progress card follows the same fallback.
