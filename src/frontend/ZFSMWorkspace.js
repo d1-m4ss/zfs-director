@@ -446,12 +446,12 @@ function zfsmCreateWorkspace(options) {
         const entry=node('div',undefined,'zfsm-file-entry'),label=node('label'),select=node('select'),empty=node('option','Choose snapshot');empty.value='';select.setAttribute('aria-label','Snapshot to browse');select.append(empty);
         const choices=subtreeSnapshots(item.node).filter(s=>/^[1-9][0-9]*$/.test(String(s.guid||'')));
         for(const snap of choices){const option=node('option',snap.name);option.value=snap.name;select.append(option);}
-        label.append(node('span','Snapshot'),select);const open=button('Open File Manager',()=>{const snap=choices.find(s=>s.name===select.value);if(snap&&snapshotsLoaded(item.node))openAction('browsesnapshot',{...context(item),snapshot:snap.name});},{'data-open-file-manager':'',class:'zfsm-primary'});open.disabled=true;
+        label.append(node('span','Snapshot'),select);const open=button('Open File Manager',()=>{const snap=choices.find(s=>s.name===select.value);if(snap&&snapshotsLoaded(item.node))openAction('browsesnapshot',{...context(item),snapshot:snap.name});},{'data-open-file-manager':''});open.disabled=true;
         select.disabled=!snapshotsLoaded(item.node);select.addEventListener('change',()=>{open.disabled=!select.value||!snapshotsLoaded(item.node);});entry.append(label,open);host.append(entry);
         if(!snapshotsLoaded(item.node))host.append(node('p',snapshotError(item.node)||'Refresh snapshot inventory before browsing.','zfsm-notice'));else if(!choices.length)host.append(node('p','No snapshots are available for this dataset. Create one from Snapshots or Actions.','zfsm-notice'));
     }
     function renderActions(host,item){
-        const bar=node('div',undefined,'zfsm-buttons zfsm-actions'),ctx=context(item),danger=Number(config.destructive_mode)===1;
+        const bar=node('div',undefined,'zfsm-actions'),standard=node('div',undefined,'zfsm-action-group'),destructive=node('div',undefined,'zfsm-action-group'),ctx=context(item),danger=Number(config.destructive_mode)===1;
         const icons={
             editacl:['M12 3l8 4v6c0 4-8 8-8 8s-8-4-8-8V7Z M9 12l2 2 4-4','Inspect supported exact mountpoint ACL editing, native masks and rollback.'],
             setquota:['M4 4h16v16H4Z M8 8h8 M8 12h8 M8 16h4','Review and change numeric POSIX user/group byte or object limits.'],
@@ -472,7 +472,7 @@ function zfsmCreateWorkspace(options) {
         function action(label,command,enabled=true,reason){
             const [drawing,help]=icons[command],control=button('',()=>openAction(command,ctx),{'aria-label':label,'aria-description':help,title:label+' — '+help,class:'zfsm-action-icon-button'});
             const svg=document.createElementNS('http://www.w3.org/2000/svg','svg'),path=document.createElementNS(svg.namespaceURI,'path');
-            svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');svg.setAttribute('focusable','false');path.setAttribute('d',drawing);svg.append(path);control.append(svg,node('span',label));control.classList.add('zfsm-action-label-button');
+            svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');svg.setAttribute('focusable','false');path.setAttribute('d',drawing);svg.append(path);control.append(svg,node('span',label,'zfsm-action-name'));control.dataset.description=help;control.classList.add('zfsm-action-label-button');
             if(['destroydataset','deletedirectory','cleanupmutation','lockdataset'].includes(command))control.classList.add('zfsm-danger');
             // Queued jobs (conversion) do not need the operation lock; every other action here does.
             const busy=operationNow&&command!=='convertdirectory'?'Wait: '+(operationNow.label||'another operation')+' is running':'';
@@ -485,7 +485,7 @@ function zfsmCreateWorkspace(options) {
                 if(message==='Needs Destructive Mode')note.append(' — ',button('Open Settings',()=>navigate('settings')));
                 wrapper.append(note);
             }
-            bar.append(wrapper);
+            (['destroydataset','deletedirectory','cleanupmutation'].includes(command)?destructive:standard).append(wrapper);
         }
         if(item.kind==='directory'){
             if(/^\.zfsm-mutation-[a-f0-9]{48}$/.test(item.name.split('/').pop()))action('Clean completed recovery','cleanupmutation',danger,'Needs Destructive Mode');
@@ -512,7 +512,9 @@ function zfsmCreateWorkspace(options) {
             const poolRoot=item.name===pool;
             action('Destroy dataset','destroydataset',danger&&!poolRoot,poolRoot?'Not available for the pool root dataset.':'Needs Destructive Mode');
         }
-        if(item.node.encryptionroot&&item.node.encryptionroot!=='none'&&item.node.encryptionroot!==item.name){const openRoot=node('div',undefined,'zfsm-action-item');openRoot.append(button('Open encryption root: '+item.node.encryptionroot,()=>{const row=flatten(pool,false).find(r=>r.name===item.node.encryptionroot);if(row)selectRow(row,'actions');}));bar.append(openRoot);}
+        if(item.node.encryptionroot&&item.node.encryptionroot!=='none'&&item.node.encryptionroot!==item.name){const openRoot=node('div',undefined,'zfsm-action-item');openRoot.append(button('Open encryption root: '+item.node.encryptionroot,()=>{const row=flatten(pool,false).find(r=>r.name===item.node.encryptionroot);if(row)selectRow(row,'actions');}));standard.append(openRoot);}
+        if(standard.childElementCount){const section=node('section',undefined,'zfsm-action-section');section.append(node('h3','Actions','zfsm-action-section-title'),standard);bar.append(section);}
+        if(destructive.childElementCount){const section=node('section',undefined,'zfsm-action-section zfsm-action-danger-section');section.append(node('h3','Danger zone','zfsm-action-section-title'),node('p','Destructive operations. Review the exact preview before confirming.','zfsm-action-section-note'),destructive);bar.append(section);}
         host.append(bar);if(!inventoryFresh){const notice=node('div',undefined,'zfsm-notice');notice.append(node('p','Stale data — last successful refresh '+(lastSuccessfulRefresh||'unknown')+'. Refresh before making changes.'),button('Refresh inventory',()=>inventory.refresh()));host.append(notice);}
     }
     function openForm(host,action,ctx,reveal=false){

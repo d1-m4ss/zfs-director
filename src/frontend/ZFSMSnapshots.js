@@ -386,7 +386,7 @@
             for (const [index, value] of fields.entries()) {
                 const cell = element('td', value); cell.dataset.label = labels[index];
                 if (index === 0) {
-                    cell.textContent = ''; cell.appendChild(element('span', value));
+                    cell.textContent = ''; const nameSpan = element('span'); const at = value.indexOf('@'); if (at > 0) nameSpan.append(element('span', value.slice(0, at + 1)), element('span', value.slice(at + 1))); else nameSpan.textContent = value; cell.appendChild(nameSpan);
                     const names = values => Array.isArray(values) && values.every(name => typeof name === 'string' && name !== '') ? values.length ? values.join(', ') : 'None' : 'Unknown';
                     cell.appendChild(element('small','Clone dependencies: '+names(snapshot.clone_dependencies)+' · Hold names: '+names(snapshot.hold_names),'zfsm-muted'));
                     cell.appendChild(element('small','Origin: '+(snapshot.provenance||'Unknown')+' · Retention: '+(snapshot.retention_policy||'Unknown')+' · Replication references: '+(snapshot.replication_refs?.length?snapshot.replication_refs.join(', '):'Unknown')+' · Last verified replication: '+(snapshot.last_verified_replication||'Unknown'),'zfsm-muted'));

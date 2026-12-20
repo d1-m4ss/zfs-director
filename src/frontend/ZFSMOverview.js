@@ -1,4 +1,17 @@
 /* Dataset scope only. Unavailable integrations stay explicitly unknown. */
+// Shared typography classifier: technical identifiers, measurements, dates, permissions and short
+// lowercase ZFS flags use the mono face; prose statuses use the UI face.
+function zfsmTechnicalValue(label,value){
+    const raw=String(value??'').trim();if(!raw)return false;
+    if(/^(Filesystem|Volume|Unlimited|None|Unknown|Yes|No|On|Off|Enabled|Disabled|Paused|External|Managed|Director Managed|Local|Remote SSH|No configured use found|Latest direct snapshot|No direct snapshots)$/.test(raw))return false;
+    if(label==='Name')return !raw.includes(' ');
+    if(['Mountpoint','Created','Last direct snapshot','Snapshot age','Unix permissions','Destination','Source','Dataset'].includes(label))return true;
+    if(/^-?\d[\d.,]*(?:\s*(?:B|KiB|MiB|GiB|TiB|PiB|EiB|x|%|days?|entries?|files?|folders?|s))?$/i.test(raw))return true;
+    if(/^\d{2,4}[-./]\d{1,2}[-./]\d{1,4}/.test(raw))return true;
+    if(/^\/[^\s]+$/.test(raw)||/^[A-Za-z0-9_.:@+-]+(?:\/[A-Za-z0-9_.:@+-]+)+$/.test(raw))return true;
+    if(/^[a-z0-9][a-z0-9._:-]{0,15}$/.test(raw)&&!['filesystem','unlimited','none','unknown','enabled','disabled','paused'].includes(raw))return true;
+    return false;
+}
 function zfsmRenderDatasetOverview(host, options) {
     const item=options.node,bytes=options.bytes,date=options.date,metadataLoaded=options.propertiesFresh===true,properties=metadataLoaded&&options.properties?options.properties:item;
     const known=value=>['number','string'].includes(typeof value)&&value!==null&&value!==undefined&&value!==''&&Number.isFinite(Number(value))&&Number(value)>=0;
@@ -7,7 +20,7 @@ function zfsmRenderDatasetOverview(host, options) {
     const numeric=(name,unlimited=false,source=item)=>!known(source[name])?'Unknown':unlimited&&Number(source[name])===0?'Unlimited':bytes(source[name]);
     const cards=text('div',undefined,'zfsm-overview-cards');
     function card(title,scope){const n=text('section',undefined,'zfsm-overview-card'),heading=text('header'),label=text('h3',title);if(typeof zfsmCreateIcon==='function')label.prepend(zfsmCreateIcon({'Details':'details','Space Management':'space','Data Protection':'shield','Usage & Permissions':'users','ZFS Encryption':'lock'}[title]));heading.append(label,text('small',scope,'zfsm-muted'));n.append(heading);cards.append(n);return n;}
-    function rows(parent,values){const list=text('dl',undefined,'zfsm-overview-values');for(const [label,value,help,source]of values){const key=text('dt',label),answer=text('dd',value??'Unknown');if(help){key.title=help;answer.title=help;}if(source&&source!=='Unknown')answer.append(text('small',' · Source: '+source,'zfsm-muted'));list.append(key,answer);}parent.append(list);}
+    function rows(parent,values){const list=text('dl',undefined,'zfsm-overview-values');for(const [label,value,help,source]of values){const key=text('dt',label),answer=text('dd',value??'Unknown');if(zfsmTechnicalValue(label,value))answer.classList.add('zfsm-value-technical');if(help){key.title=help;answer.title=help;}if(source&&source!=='Unknown')answer.append(text('small',' · Source: '+source,'zfsm-muted'));list.append(key,answer);}parent.append(list);}
     function link(parent,label,tab){parent.append(button(label,()=>options.onTab(tab)));}
     const volume=item.type==='volume',root=item.name===options.pool;
     const hero=text('section',undefined,'zfsm-dataset-hero'),labels=text('div',undefined,'zfsm-dataset-tags'),actions=text('div',undefined,'zfsm-buttons');
@@ -28,7 +41,7 @@ function zfsmRenderDatasetOverview(host, options) {
 
     const space=card('Space Management','Dataset statistics'),body=text('div',undefined,'zfsm-space-body');
     const total=known(item.used)&&known(item.available)?Number(item.used)+Number(item.available):0;
-    const parts=[['Dataset','usedbydataset','#18b9c8'],['Children','usedbychildren','#e9ab42'],['Snapshots','usedbysnapshots','#7f8ff2'],['Refreservation','usedbyrefreservation','#cb80c7']];
+    const parts=[['Dataset','usedbydataset','var(--chart-1)'],['Children','usedbychildren','var(--chart-2)'],['Snapshots','usedbysnapshots','var(--chart-3)'],['Refreservation','usedbyrefreservation','var(--chart-4)']];
     const complete=parts.every(([,key])=>known(item[key]))&&Math.abs(parts.reduce((sum,[,key])=>sum+Number(item[key]),0)-Number(item.used))<=1;
     if(total>0){
         const percent=Math.round(Number(item.used)/total*100),ring=text('div',undefined,'zfsm-space-ring');ring.setAttribute('role','img');ring.setAttribute('aria-label',percent+'% used of dataset used plus available space');

@@ -310,7 +310,11 @@
       const busy = answer.diagnostics?.blocked === true;
       // One verdict box: what holds the dataset and where to release it, or that it is free.
       const verdict = element('section', undefined, answer.can_destroy === true ? 'zfsm-destroy-verdict zfsm-destroy-ok' : 'zfsm-destroy-verdict zfsm-destroy-services');
-      if (answer.can_destroy === true) verdict.append(element('p', '✓ Not in use. Deleting can\'t be undone.', 'zfsm-success'));
+      if (answer.can_destroy === true) {
+        const safe = element('p', undefined, 'zfsm-destroy-safe');
+        safe.append(element('span', '✓ Not in use. ', 'zfsm-destroy-safe-fact'), element('span', 'Deleting can\'t be undone.', 'zfsm-destroy-warning'));
+        verdict.append(safe);
+      }
       const names = {smb:'SMB share',nfs:'NFS export',docker:'Docker container',vm:'VM',additional_mount:'Additional mount',nested_mount:'Nested mount'};
       const fixes = {smb:row => 'Open Shares → ' + row.name + ', set SMB Export to No', nfs:() => 'Open Shares and set NFS Export to No', docker:row => 'Stop Docker container "' + row.name + '" or remove this path from it', vm:row => 'Remove this disk from VM "' + row.name + '"', additional_mount:row => 'Unmount ' + row.path, nested_mount:row => 'Unmount ' + row.path};
       for (const row of services) {
@@ -369,7 +373,12 @@
       const summary = element('section', undefined, 'zfsm-destroy-summary');
       summary.append(element('p', answer.target + ' · ' + (answer.recursive ? 'with all contents' : 'only if empty'), 'zfsm-muted'));
       const verdict = element('section', undefined, answer.can_delete ? 'zfsm-destroy-verdict zfsm-destroy-ok' : 'zfsm-destroy-verdict zfsm-destroy-services');
-      if (answer.can_delete) { verdict.append(element('p', '✓ Not in use. Deleting can\'t be undone.', 'zfsm-success')); if (answer.note) verdict.append(element('p', answer.note)); }
+      if (answer.can_delete) {
+        const safe = element('p', undefined, 'zfsm-destroy-safe');
+        safe.append(element('span', '✓ Not in use. ', 'zfsm-destroy-safe-fact'), element('span', 'Deleting can\'t be undone.', 'zfsm-destroy-warning'));
+        verdict.append(safe);
+        if (answer.note) verdict.append(element('p', answer.note));
+      }
       for (const row of answer.blockers) { verdict.append(element('p', '⛔ ' + row.title, 'zfsm-error')); if (row.fix) verdict.append(element('p', row.fix, 'zfsm-error')); }
       const names = {smb:'SMB share',nfs:'NFS export',docker:'Docker container',vm:'VM',additional_mount:'Additional mount',nested_mount:'Nested mount'};
       for (const row of answer.service_blockers || []) {

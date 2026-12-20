@@ -104,12 +104,12 @@ await scenario('Pool and Scrub is discoverable from any section without starting
   await page.getByRole('button',{name:'Datasets',exact:true}).click();assert.equal(await page.locator('.zfsm-browser').isVisible(),true);assert.equal(mutationCalls('scrubpool').length,0);
  }
 });
-await scenario('supplied HTML palettes and compact tree match the visual reference',async()=>{
+await scenario('Modern Dense Infra theme palettes and compact tree match the design foundation',async()=>{
  await fresh({width:1920});await select('cache/photos','Overview');
- for(const [theme,bg,accent]of [['dark','rgb(15, 18, 22)','#4d97ff'],['gray','rgb(53, 58, 65)','#a9ceff'],['light','rgb(244, 247, 250)','#1969d2'],['azure','rgb(9, 28, 43)','#54baff']]){
+ for(const [theme,bg,accent]of [['dark','rgb(9, 9, 11)','#3b82f6'],['gray','rgb(17, 17, 20)','#3b82f6'],['light','rgb(250, 250, 250)','#2563eb'],['azure','rgb(8, 17, 31)','#3b82f6']]){
   await page.getByRole('combobox',{name:'Theme',exact:true}).selectOption(theme);
   const colors=await page.locator('#zfsm-workspace').evaluate(el=>({bg:getComputedStyle(el).backgroundColor,accent:getComputedStyle(el).getPropertyValue('--zfsm-accent').trim()}));
-  assert.deepEqual(colors,{bg,accent},theme+' must use the supplied HTML palette');await capture('concept-'+theme);
+  assert.deepEqual(colors,{bg,accent},theme+' must use the Modern Dense Infra palette');await capture('concept-'+theme);
  }
  const tree=await page.locator('.zfsm-browser').boundingBox();assert.ok(tree.width<=310,'Wide displays must retain the compact 300px reference tree');
  const ordinary=await page.locator('[data-node="cache/data"]').evaluate(el=>getComputedStyle(el).backgroundColor);assert.equal(ordinary,'rgba(0, 0, 0, 0)','Unselected tree rows must not look like individual boxed buttons');

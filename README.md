@@ -166,11 +166,11 @@ We compared **Sanoid/Syncoid 2.2.0 and ZnapZend 0.23.6** in an isolated VM with 
 
 ## A quieter workspace
 
-The dataset tree sits beside the selected object's details. A dataset has four tabs, **Overview, Properties, Snapshots and File Manager**; every other action is in one **Actions** menu. The selected tab is retained when navigating between compatible objects, making it easier to inspect snapshots across several datasets.
+The dataset tree sits beside the selected object's details. A dataset has five tabs, **Overview, Properties, Snapshots, File Manager and Actions**. The selected tab is retained when navigating between compatible objects, making it easier to inspect snapshots across several datasets.
 
 Overview starts with a **Status** card: pool health and any job that needs attention, with a link to it. While an operation holds the lock, a **Running now** bar on every screen names it, and actions that would wait for it say so.
 
-Themes include **Black, Gray, White and Azure**, plus **Unraid (auto)** to inherit the host theme. The interface adapts to narrow screens. Dialogs keep long reviews inside a bounded window rather than extending the entire page.
+The interface uses a dense, neutral zinc palette with consistent semantic colours and compact controls; technical values such as paths, GUIDs and timestamps use a monospace face. Themes include **Black, Gray, White and Azure**, plus **Unraid (auto)** to inherit the host theme. The interface adapts to narrow screens. Dialogs keep long reviews inside a bounded window rather than extending the entire page.
 
 ![Dataset workspace with synthetic projects and storage statistics](docs/images/datasets.png)
 
@@ -192,7 +192,7 @@ Themes include **Black, Gray, White and Azure**, plus **Unraid (auto)** to inher
 
 ![Dataset actions with generated data](docs/images/actions.png)
 
-Actions open a modal editor followed by a separate review step. The header and footer stay available while long content scrolls inside. **Back** returns to the editor; **Close** dismisses the window and returns focus. Closing a window does not undo a request already accepted by the backend.
+**Actions** is a compact list of operations with destructive ones separated into a **Danger zone**. Each action opens a modal editor followed by a separate review step. The header and footer stay available while long content scrolls inside. **Back** returns to the editor; **Close** dismisses the window and returns focus. Closing a window does not undo a request already accepted by the backend.
 
 ![Bounded review before a synthetic dataset deletion](docs/images/deletion-review.png)
 
