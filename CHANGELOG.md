@@ -1,3 +1,11 @@
+### 2026.12.20.3
+
+Pool warnings sent to Unraid notifications are quieter and more accurate. A replication that is queued or running is no longer reported as "last run not verified" or "no verified copy for longer than expected" while it is still working; a run stuck for longer than the alert limit is still reported. When the warning list of a pool changes several times within five minutes at the same severity, one notification is sent with the settled list after the five minutes instead of one per change; a change of severity is still sent immediately, and recovery clears the state without a notification. Destination snapshots that are newer than the newest common snapshot still block replication, because Director never rolls the destination back.
+
+The Snapshots tab no longer flashes a red "Inventory is stale" error (or a grey loading notice) during a background refresh: the rows stay in place, actions are disabled until the refresh finishes, and the red error appears only if the refresh fails or the inventory stays stale. In the large window, the pool selector rows share the same columns, so the status dot, health and capacity line up for pools with names of different lengths.
+
+ZFS Director: based on ZFS Master by Carlos Rodriguez (IkerSaint). GPL-2.0-or-later. Settings and recovery state retain their namespace. Background services start automatically after successful validation. Uninstall stops Director services and preserves settings, Jobs and recovery data.
+
 ### 2026.12.20.2
 
 The workspace interface has a new compact, dense design. It uses a neutral zinc palette with one token layer that all five themes override (Unraid auto, Black, Gray, White and Azure), 6 px and 8 px corner radii, Inter (or the system UI font when Inter is not installed) for text and a monospace face with tabular figures for technical values such as paths, GUIDs, sizes and timestamps. No fonts are bundled. The dataset Actions tab is a compact list of operations with destructive ones grouped in a Danger zone, and dialogs, tables, forms, Jobs, Snapshot Policies, Replication and Settings follow the same rules.

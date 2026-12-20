@@ -67,7 +67,15 @@ function zfsmProtectionLagAlerts($pool,$store,$jobs,$hours,$now=null,$withLinks=
     if($hours<=0)return [];$now=$now??time();$alerts=[];
     foreach($store['replications']??[] as $id=>$definition){if(empty($definition['enabled'])||($definition['missed_alert']??true)===false||explode('/',$definition['source']??'',2)[0]!==$pool)continue;$latest=null;
         foreach($jobs as $job)if(($job['definition_id']??null)===(string)$id&&($job['type']??'')==='replication'&&($job['schema']??null)===4){if($latest===null||strcmp($job['created']??'',$latest['created']??'')>0)$latest=$job;}
-        if(!$latest)continue;$verification=zfsmProtectionCurrentVerification($latest['verification']??[],$now);
+        if(!$latest)continue;
+        // A queued or running run is a transient state only while it is young: its verification is still being
+        // computed, so the previous blocked/lag state is not reported while it runs. An older stuck active job
+        // falls through to normal evaluation so a hung run cannot hide the lag warning forever.
+        if(in_array($latest['state']??'',['queued','running'],true)||in_array($latest['verified_outcome']??'',['queued','running'],true)){
+            $activeAt=null;foreach([$latest['started_at']??null,$latest['created']??null]as$stamp)if(is_string($stamp)&&($t=strtotime($stamp))!==false)$activeAt=max($activeAt??$t,$t);
+            if($activeAt!==null&&$activeAt>$now-$hours*3600)continue;
+        }
+        $verification=zfsmProtectionCurrentVerification($latest['verification']??[],$now);
         // A missed run is measured from when the last verified run finished, not from snapshot creation: a recursive job
         // whose child has no new snapshot, or a run that had nothing new to send, still counts as a run on time.
         $verifiedAt=null;foreach($jobs as $job)if(($job['definition_id']??null)===(string)$id&&($job['type']??'')==='replication'&&($job['schema']??null)===4&&in_array($job['verified_outcome']??'',['completed','up_to_date'],true)&&($job['verification']['verified']??false)===true&&is_string($job['finished_at']??null)&&($t=strtotime($job['finished_at']))!==false)$verifiedAt=max($verifiedAt??$t,$t);

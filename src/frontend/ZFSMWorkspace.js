@@ -30,7 +30,7 @@ function zfsmCreateWorkspace(options) {
     window.addEventListener('wheel',modalScrollGuard,{passive:false,capture:true});
     window.addEventListener('touchmove',modalScrollGuard,{passive:false,capture:true});
     const inventoryJobs=new Set();
-    let stopped=false,config=Object.assign({},options.config),data=null,lastInventory=null,inventoryFresh=false,lastSuccessfulRefresh='',section='datasets',tab='overview',pool='',selection='';
+    let stopped=false,config=Object.assign({},options.config),data=null,lastInventory=null,inventoryFresh=false,inventoryRefreshing=false,lastSuccessfulRefresh='',section='datasets',tab='overview',pool='',selection='';
     let layout='tree',theme='auto',viewGeneration=0,activeForm=null,snapshotHost=null,snapshotFocus=null,detailBody=null,browserHost=null,detailHeading=null;
     let jobsPage=1,jobsPageSize=10,jobsFilter='all',jobsType='all',jobsSort='newest',jobsView='all',jobsEverything=false,jobsNotice='',jobsDeleteError='',jobsVisibilityBusy=false;const jobsExpanded=new Set(),jobsDiagnosticsExpanded=new Set();let jobs={jobs:[],worker_running:false},jobsError='',jobsBusy=false,jobsPending=false,jobsScope='',jobsTimer=null,jobsHost=null;
     let diagnosticBusy=false,diagnosticPending=false,inventoryError='',datasetTab='overview',showRecoveryFiles=false,explorer=null,explorerDialog=null,actionDialog=null;
@@ -433,7 +433,7 @@ function zfsmCreateWorkspace(options) {
         if(explorer){explorer.setAvailable(snapshotsLoaded(item.node)&&subtreeSnapshots(item.node).some(s=>s.name===explorer.snapshot));return;}
         const host=snapshotHost,selectedPool=pool,datasets=flatten(pool,false).filter(row=>row.kind==='dataset'&&(row.name===pool||row.name.startsWith(pool+'/')));
         const focus=snapshotFocus&&snapshotFocus.dataset===item.node.name?snapshotFocus:null;if(focus)snapshotFocus=null;
-        zfsmRenderSnapshots(host,{node:item.node,pool,config,highlight:focus?{names:focus.names,note:'Highlighted snapshots are outside the replication source lineage. Destroy them here, then inspect the replication again.'}:null,loaded:snapshotsLoaded(item.node),snapshotError:snapshotError(item.node)||(!inventoryFresh?'Inventory is stale; refresh before acting.':''),datasets:datasets.map(row=>row.name),onDataset:name=>{
+        zfsmRenderSnapshots(host,{node:item.node,pool,config,highlight:focus?{names:focus.names,note:'Highlighted snapshots are outside the replication source lineage. Destroy them here, then inspect the replication again.'}:null,loaded:snapshotsLoaded(item.node),snapshotError:snapshotError(item.node)||(!inventoryFresh&&!inventoryRefreshing?'Inventory is stale; refresh before acting.':''),datasets:datasets.map(row=>row.name),onDataset:name=>{
             if(stopped||section!=='datasets'||tab!=='snapshots'||pool!==selectedPool||snapshotHost!==host)return;
             const row=flatten(pool,false).find(row=>row.kind==='dataset'&&row.name===name&&(name===pool||name.startsWith(pool+'/')));
             if(row)selectRow(row,'snapshots');
@@ -815,7 +815,7 @@ function zfsmCreateWorkspace(options) {
     function cleanCache(value){if(Array.isArray(value))return value.map(cleanCache);if(value&&typeof value==='object')return Object.fromEntries(Object.entries(value).filter(([key])=>!/(passphrase|password|secret|private.?key|keymaterial)/i.test(key)).map(([key,item])=>[key,cleanCache(item)]));return value;}
     function cacheInventory(){const cache={time:new Date().toISOString(),data:cleanCache(data)};try{const encoded=JSON.stringify(cache);if(encoded.length<1000000)localStorage.setItem(cacheKey,encoded);}catch(_){/* Cache is optional. */}}
     function applyInventory(next,complete){
-        const newCycle=next!==lastInventory,previousPool=pool,previousSelection=selection;lastInventory=next;data=next;inventoryFresh=complete&&!Object.keys(next.errors||{}).length;inventoryError='';if(inventoryFresh)lastSuccessfulRefresh=date(new Date());
+        const newCycle=next!==lastInventory,previousPool=pool,previousSelection=selection;if(complete)inventoryRefreshing=false;lastInventory=next;data=next;inventoryFresh=complete&&!Object.keys(next.errors||{}).length;inventoryError='';if(inventoryFresh)lastSuccessfulRefresh=date(new Date());
         if(!data.pools[pool]){pool=Object.keys(data.pools)[0]||'';selection=pool;}
         if(pool&&!selected())selection=pool;
         const changedTarget=previousPool!==pool||previousSelection!==selection;if(changedTarget||!selectionIdentity)selectionIdentity=selectionFingerprint();else if(selectionIdentity!==selectionFingerprint())selectionChanged=true;
@@ -830,14 +830,14 @@ function zfsmCreateWorkspace(options) {
     function inventoryStatus(message,error,title){
         setStatus(error?'Stale data — last successful refresh '+(lastSuccessfulRefresh||'unknown')+'. '+message:message,error,title);
         if(error||message.startsWith('Reading ZFS')){
-            inventoryFresh=false;inventoryError=message;
-            for(const name of Object.keys(data&&data.pools||{})){const previous=diagnostics.get(name)||{};diagnostics.set(name,Object.assign({},previous,{pool:name,severity:knownDiagnosticError(previous)?'error':'unknown',stale:true,reasons:[...new Set([...(previous.reasons||[]),'Inventory refresh failed; retained diagnostics may be stale.'])]}));}
+            inventoryFresh=false;inventoryRefreshing=!error;inventoryError=error?message:'';
+            if(error)for(const name of Object.keys(data&&data.pools||{})){const previous=diagnostics.get(name)||{};diagnostics.set(name,Object.assign({},previous,{pool:name,severity:knownDiagnosticError(previous)?'error':'unknown',stale:true,reasons:[...new Set([...(previous.reasons||[]),'Inventory refresh failed; retained diagnostics may be stale.'])]}));}
             renderPools();renderBrowser();if(section==='overview')renderSection();
             if(section==='datasets'&&detailBody){if(tab==='snapshots')renderSnapshots();else if(tab==='files'){renderFiles(detailBody,selected());}else if(['status','information'].includes(tab))renderCurrentPoolTab();else if(tab==='devices'){renderCurrentPoolTab();}else if(['overview','details','actions'].includes(tab)&&!activeForm){detailBody.replaceChildren();const item=selected();if(item)(tab==='details'?renderDatasetInformation:tab==='actions'?renderActions:renderOverview)(detailBody,item);}}
             if(activeForm)forms.render(activeForm.host,activeForm.action,activeForm.context);
         }
     }
-    const inventory=createZFSMInventoryController({url:options.url,csrf:options.csrf,config,request,status:inventoryStatus,spinner:active=>{refreshButton.disabled=active;refreshButton.setAttribute('aria-busy',String(active));refreshButton.title=active?'Refreshing…':'Refresh';},configChanged:next=>{config=next;},render:applyInventory});
+    const inventory=createZFSMInventoryController({url:options.url,csrf:options.csrf,config,request,status:inventoryStatus,spinner:active=>{inventoryRefreshing=Boolean(active);refreshButton.disabled=active;refreshButton.setAttribute('aria-busy',String(active));refreshButton.title=active?'Refreshing…':'Refresh';},configChanged:next=>{config=next;},render:applyInventory});
     const query=new URLSearchParams(window.location.search);
     if(['overview','datasets','protection','replication','jobs','settings','create'].includes(query.get('section')))section=query.get('section');
     if(query.get('pool'))pool=query.get('pool');if(query.get('dataset'))selection=query.get('dataset');if(query.get('tab')==='snapshots')tab=datasetTab='snapshots';

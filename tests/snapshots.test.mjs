@@ -138,3 +138,14 @@ test('refresh preserves page and focused popover action for the same snapshot id
         x.w.document.activeElement.click();assert.equal(x.calls[0].ctx.snapshot,name);
     }finally{x.close();}
 });
+
+test('initial snapshot load shows the loading notice while a background refresh with retained rows renders none',()=>{
+ const x=fixture([]);try{
+  x.render([],{loaded:false});assert.match(x.root.textContent,/Loading snapshots/);
+  x.render([{name:'cache/data@snap-0000',guid:'1',creation:1}],{loaded:true});
+  x.render(undefined,{loaded:false});
+  assert.equal(x.root.textContent.includes('Loading snapshots'),false);
+  assert.doesNotMatch(x.root.textContent,/Showing retained snapshot inventory/);
+  assert.equal([...x.root.querySelectorAll('button')].find(b=>b.textContent==='Take snapshot').disabled,true);
+ }finally{x.close();}
+});

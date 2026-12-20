@@ -13,18 +13,29 @@ function zfsmSendPoolNotification($pool, $severity, $reasons) {
     return ($result['code'] ?? 1) === 0;
 }
 
+// Changed warning lists for the same pool are debounced: same-severity content changes within the window
+// are delivered once; a severity change is delivered immediately. A transient refresh diagnostic never notifies.
+function zfsmMonitorNotifyWindowSeconds(): int { return 300; }
+function zfsmMonitorTransientDiagnostic(array $diagnostic): bool {
+    if (($diagnostic['severity'] ?? 'unknown') !== 'unknown') return false;
+    $reasons = array_values(array_filter(array_map('strval', $diagnostic['reasons'] ?? []), static fn($reason) => $reason !== ''));
+    if (!$reasons) return false;
+    foreach ($reasons as $reason) if (!str_contains($reason, 'refresh to collect a consistent result')) return false;
+    return true;
+}
 // Persist only transitions, not every poll. The lock also prevents two
 // overlapping monitor processes from sending the same warning.
-function zfsmMonitorTransition($directory, $diagnostic, $send = null) {
+function zfsmMonitorTransition($directory, $diagnostic, $send = null, $now = null) {
     $pool = $diagnostic['pool'] ?? '';
     if (!zfsmValidPoolName($pool)) throw new InvalidArgumentException('Invalid monitored pool');
+    $now = $now ?? time();
     zfsmJobDirectory($directory);
-    $file = $directory.'/health.json'; $lockfile = $directory.'/health.lock';
-    if (is_link($file) || is_link($lockfile)) throw new RuntimeException('Monitor state cannot be a symlink');
+    $file = $directory.'/health.json'; $notifyfile = $directory.'/notify.json'; $lockfile = $directory.'/health.lock';
+    if (is_link($file) || is_link($lockfile) || is_link($notifyfile)) throw new RuntimeException('Monitor state cannot be a symlink');
     $lock = fopen($lockfile, 'c');
     if (!$lock || !flock($lock, LOCK_EX)) throw new RuntimeException('Unable to lock monitor state');
     try {
-        $state = [];
+        $state = []; $resetNotifications = false;
         if (is_file($file)) {
             try {
                 if (filesize($file)>1048576) throw new RuntimeException('Monitor state is too large');
@@ -36,8 +47,25 @@ function zfsmMonitorTransition($directory, $diagnostic, $send = null) {
                 // Preserve its exact bytes, then rebuild transitions from fresh diagnostics.
                 $retained=$file.'.corrupt-'.gmdate('Ymd-His').'-'.bin2hex(random_bytes(6));
                 if (!@rename($file,$retained)) throw new RuntimeException('Unable to preserve damaged monitor state');
-                zfsmAuditSyncDirectory($directory); $state=[];
+                zfsmAuditSyncDirectory($directory); $state=[]; $resetNotifications=true;
             }
+        }
+        $notifications = [];
+        if (!$resetNotifications && is_file($notifyfile)) {
+            try {
+                if (filesize($notifyfile)>262144) throw new RuntimeException('Monitor notification state is too large');
+                $notifications = json_decode(file_get_contents($notifyfile), true, 32, JSON_THROW_ON_ERROR);
+                if (!is_array($notifications)) throw new RuntimeException('Invalid monitor notification state');
+                foreach ($notifications as $name=>$entry) if (!zfsmValidPoolName($name) || !is_array($entry) || !is_int($entry['time'] ?? null) || !in_array($entry['severity'] ?? null,['unknown','warning','error'],true)) throw new RuntimeException('Invalid monitor notification state');
+            } catch (Throwable $error) {
+                $retained=$notifyfile.'.corrupt-'.gmdate('Ymd-His').'-'.bin2hex(random_bytes(6));
+                if (!@rename($notifyfile,$retained)) throw new RuntimeException('Unable to preserve damaged monitor notification state');
+                zfsmAuditSyncDirectory($directory); $notifications=[];
+            }
+        } elseif ($resetNotifications && is_file($notifyfile)) {
+            $retained=$notifyfile.'.discarded-'.gmdate('Ymd-His').'-'.bin2hex(random_bytes(6));
+            if (!@rename($notifyfile,$retained)) throw new RuntimeException('Unable to discard damaged monitor notification state');
+            zfsmAuditSyncDirectory($directory);
         }
         $severity = $diagnostic['severity'] ?? 'unknown';
         // A partial diagnostic must not downgrade an already observed fault.
@@ -48,15 +76,28 @@ function zfsmMonitorTransition($directory, $diagnostic, $send = null) {
             }
             if (preg_match('/Permanent errors|\b[1-9][0-9]*\s+(?:data\s+)?errors?\b/i', $diagnostic['status']['errors'] ?? '')) $severity='error';
         }
+        // Two zpool reads that disagreed during a refresh are retried on the next poll; never notify or change state.
+        if (zfsmMonitorTransientDiagnostic(['severity'=>$severity,'reasons'=>$diagnostic['reasons'] ?? []])) return false;
         $reasons = array_values(array_unique(array_map('strval', $diagnostic['reasons'] ?? []))); sort($reasons, SORT_STRING);
         $fingerprint = $severity === 'ok' ? null : hash('sha256', json_encode([$severity,$diagnostic['health'] ?? 'UNKNOWN',$reasons], JSON_THROW_ON_ERROR));
         if (($state[$pool] ?? null) === $fingerprint) return false;
         $deliver = $send ?? static function($pool,$severity,$reasons) { return zfsmSendPoolNotification($pool,$severity,$reasons); };
-        if ($fingerprint !== null && !$deliver($pool,$severity,$reasons)) return false;
+        $delivered = false;
+        if ($fingerprint !== null) {
+            $last = $notifications[$pool] ?? null;
+            $recent = is_array($last) && $now >= (int)$last['time'] && $now - (int)$last['time'] < zfsmMonitorNotifyWindowSeconds();
+            // Trailing debounce: a same-severity change within the window is not stored or delivered yet, so the
+            // first poll after the window delivers the latest settled warning list exactly once.
+            if ($recent && ($last['severity'] ?? null) === $severity) return false;
+            if (!$deliver($pool,$severity,$reasons)) return false;
+            $notifications[$pool] = ['time'=>$now,'severity'=>$severity];
+            zfsmJobAtomicWrite($notifyfile,$notifications);
+            $delivered = true;
+        }
         if ($fingerprint === null) unset($state[$pool]); else $state[$pool] = $fingerprint;
         zfsmJobAtomicWrite($file,$state);
         try{zfsmRecordMaintenanceTransition($directory,$diagnostic,$severity,$reasons);}catch(Throwable $error){error_log('ZFS Director maintenance history could not be persisted; health dedup remains intact.');}
-        return $fingerprint !== null;
+        return $delivered;
     } finally { flock($lock, LOCK_UN); fclose($lock); }
 }
 

@@ -6,14 +6,14 @@ import {JSDOM} from 'jsdom';
 
 const tick=async()=>{for(let n=0;n<40;n++)await Promise.resolve();};
 const click=(root,label)=>{const b=[...root.querySelectorAll('button')].find(b=>b.getAttribute('aria-label')===label||b.dataset.node===label||b.textContent===label);assert.ok(b,label);b.click();return b;};
-async function setup({cached=false,refreshInterval=cached?0:30,guid='2',initialHold=false,initialFail=false,initialProgressive=false,initialSnapshotHold=false}={}){
+async function setup({cached=false,refreshInterval=cached?0:30,guid='2',initialHold=false,initialFail=false,initialProgressive=false,initialSnapshotHold=false,initialSnapshots=[]}={}){
  const dom=new JSDOM('<main id="root"></main>',{url:'http://fixture.local/',runScripts:'outside-only',pretendToBeVisual:true}),w=dom.window,root=w.document.querySelector('main');
  const timers=new Map();let timerSequence=0;w.setTimeout=(fn,ms)=>{timers.set(++timerSequence,{fn,ms});return timerSequence;};w.clearTimeout=id=>timers.delete(id);
  w.matchMedia=()=>({matches:false,addEventListener(){},removeEventListener(){}});w.scrollTo=()=>{};w.ResizeObserver=class{observe(){}disconnect(){}};w.zfsmFormatDateTime=x=>String(x);
  installDialogs(w);
  for(const f of ['ZFSMInventory.js','ZFSMForms.js','ZFSMSnapshots.js','ZFSMExplorer.js','ZFSMPoolView.js','ZFSMOverview.js','ZFSMWorkspace.js'])w.eval(readFileSync('src/frontend/'+f,'utf8'));
  let fail=initialFail,hold=initialHold,release,progressive=initialProgressive,snapshotRelease;const calls=[];
- const child={name:'cache/data',type:'filesystem',guid,encryption:'off',keystatus:'none',mountpoint:'/mnt/cache/data',child:{},snapshots:[],directories:[]};
+ const child={name:'cache/data',type:'filesystem',guid,encryption:'off',keystatus:'none',mountpoint:'/mnt/cache/data',child:{},snapshots:initialSnapshots,directories:[]};
  const data={pools:{cache:{Health:'ONLINE',Size:1000,Used:100,Snapshots:0}},datasets:{cache:{name:'cache',type:'filesystem',guid:'1',child:{'cache/data':child},snapshots:[],directories:[]}},devices:{cache:''},errors:{}};
  if(cached)w.localStorage.setItem('zfsm-workspace-inventory-v1',JSON.stringify({time:'2026-01-01T00:00:00Z',data}));
  const config={refresh_interval:refreshInterval,destructive_mode:1};
@@ -22,7 +22,7 @@ async function setup({cached=false,refreshInterval=cached?0:30,guid='2',initialH
   if(fields.cmd==='inventorysnapshots'){if(initialSnapshotHold)await new Promise(r=>snapshotRelease=r);const copy=structuredClone(data);if(!initialProgressive)copy.datasets.cache.child['cache/data'].guid='888';return {op:'getAll',data:copy};}
   if(fields.cmd==='pooldiagnostics')throw Error('unavailable');if(fields.cmd==='renamedataset')return {succeeded:{'cache/new':'Renamed'},failed:{}};throw Error('Unexpected '+fields.cmd);
  }});await tick();click(root,'cache/data');click(root,'Actions');await tick();
- return {w,root,app,calls,data,child,timers,config,replaceDuringSnapshots:()=>progressive=true,fail:()=>fail=true,recover:()=>fail=false,hold:()=>hold=true,release:()=>release?.(),releaseSnapshots:()=>snapshotRelease?.(),close(){app.stop();w.close();}};
+ return {w,root,app,calls,data,child,timers,config,replaceDuringSnapshots:()=>progressive=true,fail:()=>fail=true,recover:()=>fail=false,hold:()=>hold=true,release:()=>{hold=false;release?.();},releaseSnapshots:()=>snapshotRelease?.(),close(){app.stop();w.close();}};
 }
 for(const scenario of ['cached','failed','missing GUID'])test('all dataset mutations blocked: '+scenario,async()=>{
  const x=await setup({cached:scenario==='cached',initialHold:scenario==='cached',guid:scenario==='missing GUID'?'':'2'});try{
@@ -79,4 +79,32 @@ test('same-name dataset replacement requires explicit review before a new mutati
 });
 test('progressive snapshot loading cannot silently rebind selected dataset identity',async()=>{
  const x=await setup();try{x.replaceDuringSnapshots();x.app.refresh();await tick();assert.ok(x.root.querySelectorAll('button').length);assert.match(x.root.textContent,/Selected object identity changed/);assert.equal([...x.root.querySelectorAll('button')].find(b=>b.getAttribute('aria-label')==='Take snapshot').disabled,true);}finally{x.close();}
+});
+
+test('background refresh keeps retained snapshot rows without a red stale error while actions stay guarded',async()=>{
+ const x=await setup({refreshInterval:30,initialSnapshots:[{name:'cache/data@base',guid:'10',creation:1}]});
+ try{
+  click(x.root,'cache/data');click(x.root,'Snapshots');await tick();
+  assert.equal(x.root.querySelectorAll('.zfsm-snapshot-table tbody tr').length,1);
+  assert.equal(x.root.querySelector('.zfsm-notice.zfsm-error'),null);
+  const take=()=>[...x.root.querySelectorAll('button')].find(b=>b.textContent==='Take snapshot');
+  assert.equal(take().disabled,false);
+  x.hold();x.app.refresh();await tick();
+  assert.equal(x.root.querySelectorAll('.zfsm-snapshot-table tbody tr').length,1,'rows stay visible while refreshing');
+  assert.equal(x.root.querySelector('.zfsm-notice.zfsm-error'),null,'refreshing is not an error');
+  assert.equal(x.root.querySelector('[role=alert]'),null);
+  const snapshotHost=()=>x.root.querySelector('.zfsm-snapshot-table').parentElement.parentElement;
+  assert.equal(snapshotHost().querySelectorAll('.zfsm-notice').length,0,'no notice box flashes during background refresh');
+  assert.doesNotMatch(snapshotHost().textContent,/Loading snapshots/);
+  assert.equal(take().disabled,true,'Take snapshot stays guarded during refresh');
+  assert.equal(x.root.querySelector('.zfsm-snapshot-table tbody input[type=checkbox]').disabled,true,'snapshot selection stays guarded during refresh');
+  x.release();await tick();
+  assert.equal(x.root.querySelector('.zfsm-notice.zfsm-error'),null);
+  assert.equal(take().disabled,false);
+  x.fail();x.app.refresh();await tick();
+  const alert=[...x.root.querySelectorAll('[role=alert]')].find(n=>/Unable to load snapshots:/.test(n.textContent));
+  assert.ok(alert,'a failed refresh still shows the red error notice');
+  assert.match(alert.textContent,/Unable to load snapshots: ZFS inventory request failed: simulated timeout/);
+  assert.equal(take().disabled,true);
+ }finally{x.close();}
 });

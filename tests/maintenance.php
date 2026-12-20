@@ -4,6 +4,41 @@ function maintenanceDiagnostic($alloc){return ['pool'=>'cache','health'=>'ONLINE
 check('capacity thresholds use verified pool allocation without downgrading native errors',function(){ $c=['space_warning_percent'=>80,'space_critical_percent'=>90];$a=zfsmMaintenanceEvaluate(maintenanceDiagnostic(810),$c);same('warning',$a['severity']);same(81.0,$a['capacity']['percent']);$b=zfsmMaintenanceEvaluate(maintenanceDiagnostic(850),$c);same($a['reasons'],$b['reasons']);same('error',zfsmMaintenanceEvaluate(maintenanceDiagnostic(910),$c)['severity']);$d=maintenanceDiagnostic(100);$d['severity']='error';same('error',zfsmMaintenanceEvaluate($d,$c)['severity']);$d['information']['rows']=[];same('unknown',zfsmMaintenanceEvaluate($d,$c)['capacity']['status']);});
 check('lag is recomputed from verified checkpoint creation and stays unknown without evidence',function(){ $v=['verified'=>true,'checkpoints'=>[''=>['creation'=>100,'guid'=>'11']],'lag_seconds'=>0];same(900,zfsmProtectionCurrentVerification($v,1000)['lag_seconds']);same(null,zfsmProtectionCurrentVerification(['verified'=>false,'lag_seconds'=>0],1000)['lag_seconds']);});
 check('maintenance history records transitions rather than every poll and includes recovery',function(){ $dir='/maintenance-state';$sent=0;$send=function()use(&$sent){$sent++;return true;};$c=['space_warning_percent'=>80,'space_critical_percent'=>90];foreach([810,820,910,920,100] as $alloc)zfsmMonitorTransition($dir,zfsmMaintenanceEvaluate(maintenanceDiagnostic($alloc),$c),$send);same(2,$sent);$history=zfsmReadMaintenanceHistory($dir,'cache');same('known',$history['status']);same(['ok','error','warning'],array_column($history['entries'],'severity'));});
+check('changed warnings use trailing debounce: suppressed inside the window then delivered once after it',function(){
+ $dir='/monitor-debounce';$sent=[];$send=function($pool,$severity,$reasons)use(&$sent){$sent[]=$reasons;return true;};
+ $d=['pool'=>'cache','health'=>'ONLINE','severity'=>'warning','reasons'=>['Replication "AppData backup": last run not verified. Destination has a snapshot outside the source lineage: 2026-12-19-161012 — backup_zfs/cache_backup/appdata.']];
+ same(true,zfsmMonitorTransition($dir,$d,$send,1000));same(1,count($sent));
+ $d['reasons']=['Replication "AppData backup": last run not verified. Destination has a snapshot outside the source lineage: 2026-12-19-161012 — backup_zfs/cache_backup/appdata.','Replication "Immich backup": last run not verified. Destination has snapshots outside the source lineage: 2026-12-19-161012 — backup_zfs/cache_backup/immich and 6 child datasets.'];
+ same(false,zfsmMonitorTransition($dir,$d,$send,1060));same(1,count($sent));
+ $d['reasons']=['Replication "Immich backup": no verified copy for longer than expected (limit: 30 hours).'];
+ same(false,zfsmMonitorTransition($dir,$d,$send,1120));same(1,count($sent));
+ same(false,zfsmMonitorTransition($dir,$d,$send,1121));same(1,count($sent));
+ // Same state after the window sends exactly once, with the latest settled reason set.
+ same(true,zfsmMonitorTransition($dir,$d,$send,1301));same(2,count($sent));
+ same(['Replication "Immich backup": no verified copy for longer than expected (limit: 30 hours).'],$sent[1]);
+ same(false,zfsmMonitorTransition($dir,$d,$send,1302));same(2,count($sent));
+ // A genuinely new warning during a window is suppressed now and delivered after the window.
+ $d['reasons']=['Pool capacity is at or above the warning threshold (80%).'];
+ same(false,zfsmMonitorTransition($dir,$d,$send,1400));same(2,count($sent));
+ same(false,zfsmMonitorTransition($dir,$d,$send,1599));same(2,count($sent));
+ same(true,zfsmMonitorTransition($dir,$d,$send,1602));same(3,count($sent));
+ same(['Pool capacity is at or above the warning threshold (80%).'],$sent[2]);
+ // A severity increase is delivered immediately even inside the window.
+ $d['severity']='error';$d['reasons']=['disk1 has CKSUM errors: 7'];
+ same(true,zfsmMonitorTransition($dir,$d,$send,1660));same(4,count($sent));
+ // A refresh disagreement between two zpool reads changes no state and sends nothing.
+ $d['severity']='unknown';$d['reasons']=['Pool status and information device inventories disagree; refresh to collect a consistent result'];
+ same(false,zfsmMonitorTransition($dir,$d,$send,1700));same(4,count($sent));
+ $d['severity']='error';$d['reasons']=['disk1 has CKSUM errors: 7'];
+ same(false,zfsmMonitorTransition($dir,$d,$send,1760));same(4,count($sent));
+ // Recovery clears state immediately without a notification; a warning in the window waits, then delivers once.
+ $d['severity']='ok';$d['health']='ONLINE';$d['reasons']=[];
+ same(false,zfsmMonitorTransition($dir,$d,$send,1800));same(4,count($sent));
+ $d['severity']='error';$d['reasons']=['disk1 has CKSUM errors: 7'];
+ same(false,zfsmMonitorTransition($dir,$d,$send,1860));same(4,count($sent));
+ same(false,zfsmMonitorTransition($dir,$d,$send,1950));same(4,count($sent));
+ same(true,zfsmMonitorTransition($dir,$d,$send,2001));same(5,count($sent));
+});
 check('threshold settings validate ordering while preserving old clients',function(){ $base=['refresh_interval'=>'30','lazy_load'=>'0','sanoid_integration'=>'0','destructive_mode'=>'0','exclusion'=>'','directory_listing'=>'','snap_max_days_alert'=>'30','snap_pattern'=>'Y-m-d-His','snap_prefix'=>'auto-'];same(true,zfsmValidateSettings($base)['valid']);same(false,zfsmValidateSettings($base+['space_warning_percent'=>'95','space_critical_percent'=>'90'])['valid']);same(true,zfsmValidateSettings($base+['space_warning_percent'=>'80','space_critical_percent'=>'95','replication_lag_hours'=>'24'])['valid']);});
 check('capacity alert cannot turn incomplete diagnostics into actionable known health',function(){$d=maintenanceDiagnostic(950);$d['severity']='unknown';same('unknown',zfsmMaintenanceEvaluate($d,[])['severity']);});
 check('partial checkpoint metadata cannot masquerade as a verified current lag',function(){same(null,zfsmProtectionCurrentVerification(['verified'=>true,'checkpoints'=>[['guid'=>'1','creation'=>100],['guid'=>'2']]],1000)['lag_seconds']);});
@@ -97,6 +132,21 @@ check('a generic default replication name is described by source and destination
  same(['Replication "Immich backup": no verified copy for longer than expected (limit: 30 hours).'],$alerts($base+['name'=>'Immich backup']));
  $failed=['schema'=>4,'type'=>'replication','definition_id'=>'d1','created'=>'2026-11-19T00:00:00Z','verified_outcome'=>'failed','verification'=>['verified'=>false,'reason'=>'Native transfer failed (exit 2).']];
  same(['Replication "cache/immich → backup/immich": last run not verified. Native transfer failed (exit 2).'],zfsmProtectionLagAlerts('cache',['replications'=>['d1'=>$base+['name'=>'Replication']]],[$failed],24,$now));
+});
+check('a successful verified run after destroying old source history is not reported as not verified',function(){
+ $now=strtotime('2026-12-20T22:20:00Z');
+ $definition=['enabled'=>true,'name'=>'Immich backup','source'=>'cache/immich','target'=>'backup/immich','schedule'=>'0 3 * * *'];
+ $blocked=['schema'=>4,'type'=>'replication','definition_id'=>'d1','created'=>'2026-12-19T22:00:00Z','finished_at'=>'2026-12-19T22:00:05Z','verified_outcome'=>'blocked','verification'=>['verified'=>false,'exit_code'=>null,'reason'=>'Destination has a snapshot outside source lineage: @2026-12-19-161012']];
+ $verified=['schema'=>4,'type'=>'replication','definition_id'=>'d1','created'=>'2026-12-20T22:10:00Z','finished_at'=>'2026-12-20T22:10:20Z','state'=>'completed','verified_outcome'=>'completed','verification'=>['verified'=>true,'checkpoints'=>[''=>['guid'=>'1','creation'=>$now-600]]]];
+ same([],zfsmProtectionLagAlerts('cache',['replications'=>['d1'=>$definition]],[$blocked,$verified],24,$now),'a newer verified run supersedes an older blocked lineage warning');
+ // A queued or running run is a transient state: neither the old blocked state nor the old verified age alerts.
+ $running=['schema'=>4,'type'=>'replication','definition_id'=>'d1','created'=>'2026-12-20T22:12:00Z','state'=>'running','verified_outcome'=>'running','verification'=>[]];
+ $oldVerified=['schema'=>4,'type'=>'replication','definition_id'=>'d1','created'=>'2026-12-18T22:00:00Z','finished_at'=>'2026-12-18T22:00:20Z','state'=>'completed','verified_outcome'=>'completed','verification'=>['verified'=>true,'checkpoints'=>[''=>['guid'=>'1','creation'=>$now-60*3600]]]];
+ same([],zfsmProtectionLagAlerts('cache',['replications'=>['d1'=>$definition]],[$blocked,$running],24,$now),'old blocked state is ignored while a new run is active');
+ same([],zfsmProtectionLagAlerts('cache',['replications'=>['d1'=>$definition]],[$oldVerified,$running],24,$now),'no verified copy alert is not sent while a new run is active');
+ // An older stuck active job is not young any more and falls through to normal evaluation.
+ $stuck=$running;$stuck['created']='2026-12-19T20:00:00Z';
+ same(['Replication "Immich backup": no verified copy for longer than expected (limit: 30 hours).'],zfsmProtectionLagAlerts('cache',['replications'=>['d1'=>$definition]],[$oldVerified,$stuck],24,$now),'a stuck running job older than the active window no longer hides the lag warning');
 });
 check('legacy blocked replication reasons are regrouped in alerts',function(){
  $now=strtotime('2026-11-19T23:06:00Z');

@@ -1137,3 +1137,11 @@ html:has(#zfsm-workspace dialog[open]), html:has(#zfsm-workspace dialog[open]) b
 /* Danger buttons keep a danger-tinted pressed state */
 #zfsm-workspace button.zfsm-danger:active:enabled {background:var(--danger-bg);color:var(--danger-text);border-color:var(--danger-border)}
 #zfsm-workspace .zfsm-action-footer button[data-confirm-operation].zfsm-danger:active:enabled {background:var(--danger-fill);border-color:var(--danger-fill);color:var(--on-danger);filter:brightness(.9)}
+/* Large view pool selector: every pool button is one aligned row sharing the same three columns
+   (pool name, health with its status dot, capacity). The name column is as wide as the longest pool
+   name, so the status dot and capacity start on the same x in every row and all buttons have the same
+   width. Compact/mobile keep their content-sized pills. */
+@container(min-width:901px){
+  #zfsm-workspace .zfsm-topbar>.zfsm-pools {display:grid;grid-template-columns:max-content max-content max-content;justify-content:start;align-items:center;row-gap:var(--space-3);column-gap:var(--space-4)}
+  #zfsm-workspace .zfsm-topbar>.zfsm-pools>.zfsm-pool-button {display:grid;grid-template-columns:subgrid;grid-column:1/-1;align-items:center;justify-content:start}
+}
