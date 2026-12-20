@@ -1,3 +1,13 @@
+### 2026.12.20.1
+
+A replication job left with the default name "Replication" no longer repeats itself in pool warnings, failed-run alerts or the run progress card: those alerts use the source and destination instead, for example `Replication "cache/immich → backup/immich": no verified copy for longer than expected (limit: 30 hours).` Explicitly named jobs keep their own names, and the progress card follows the same fallback.
+
+When "Inspect before running" is blocked by destination snapshots outside the source lineage, the dialog now groups them by snapshot name and shows the destination root and child datasets instead of repeating one line per dataset. It explains that the listed snapshots must be removed on the destination, keeps the existing snapshot table and no-rollback warning, and adds an "Open destination Snapshots" button for local destinations. The button opens the destination dataset's Snapshots tab with the "Dataset and descendants" scope and highlights the blocking rows, labelled "Remove to unblock replication", without selecting them. The highlight follows scope, tab and dataset switches and stale refreshes, and clears once the snapshots are gone. Remote destinations show the guidance without the local button; if a local destination is no longer available in the Datasets view, the dialog reports it and suggests refreshing.
+
+The Replication table now wraps long destination paths and last-verified dates inside their columns on Unraid so they no longer overlap, while outcome badges remain on one line.
+
+ZFS Director: based on ZFS Master by Carlos Rodriguez (IkerSaint). GPL-2.0-or-later. Settings and recovery state retain their namespace. Background services start automatically after successful validation. Uninstall stops Director services and preserves settings, Jobs and recovery data.
+
 ### 2026.12.19.1
 
 Unraid's flash drive does not store POSIX file permissions, so plugin manifests in /boot/config/plugins can be reported as writable by group and others (0666). ZFS Director's manifest trust check refused such manifests, so with the andrebrait Sanoid plugin Integration Settings could show the plugin as not installed with "Not detected", and after fixing that file the Director's own plugin manifest could stop scheduled jobs with "Director cron plugin namespace is missing or ambiguous; schedules remain unchanged." Root-owned regular .plg plugin manifests placed directly in /boot/config/plugins are now accepted whatever their group and other write bits say; their folders must still be owned by root and not writable by group or others, and every other path ZFS Director trusts (Sanoid and Syncoid programs, update_cron, /bin/bash, credentials, /etc and /usr paths) keeps the strict permission check.
