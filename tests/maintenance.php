@@ -98,6 +98,12 @@ check('a generic default replication name is described by source and destination
  $failed=['schema'=>4,'type'=>'replication','definition_id'=>'d1','created'=>'2026-11-19T00:00:00Z','verified_outcome'=>'failed','verification'=>['verified'=>false,'reason'=>'Native transfer failed (exit 2).']];
  same(['Replication "cache/immich → backup/immich": last run not verified. Native transfer failed (exit 2).'],zfsmProtectionLagAlerts('cache',['replications'=>['d1'=>$base+['name'=>'Replication']]],[$failed],24,$now));
 });
+check('legacy blocked replication reasons are regrouped in alerts',function(){
+ $now=strtotime('2026-11-19T23:06:00Z');
+ $definition=['enabled'=>true,'name'=>'Immich backup','source'=>'cache/immich','target'=>'backup/immich','schedule'=>'0 3 * * *'];
+ $job=['schema'=>4,'type'=>'replication','definition_id'=>'d1','created'=>'2026-11-19T23:00:00Z','finished_at'=>'2026-11-19T23:00:20Z','verified_outcome'=>'blocked','verification'=>['verified'=>false,'exit_code'=>null,'reason'=>'Destination has a snapshot outside source lineage: @2026-12-19-161012 Destination has a snapshot outside source lineage: /backups@2026-12-19-161012']];
+ same(['Replication "Immich backup": last run not verified. Destination has snapshots outside the source lineage: 2026-12-19-161012 — backup/immich and 1 child dataset (backups).'],zfsmProtectionLagAlerts('cache',['replications'=>['d1'=>$definition]],[$job],24,$now));
+});
 check('retention keeps only what a replication still needs: its last verified base and anything newer',function(){
  // Real layout from the user's server: daily autosnaps plus syncoid's own sync snapshot as the confirmed base.
  $store=['replications'=>['81e7'=>['source'=>'cache/immich','target'=>'backup/immich','recursive'=>true]]];$policy=['dataset'=>'cache/immich'];

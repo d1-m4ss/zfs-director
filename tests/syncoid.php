@@ -117,4 +117,34 @@ check('scenario: no run argument can delete, roll back or overwrite the destinat
   same(false,in_array('--force-delete',$a,true));same(true,in_array('--no-rollback',$a,true));same(true,in_array('--recvoptions=u',$a,true));
  }
 });
+check('blocked replication reasons group destination snapshots and normalize older raw reasons',function(){
+ $outside=[['dataset'=>'backup/a','snapshot'=>'2026-12-19-161012'],['dataset'=>'backup/a/child','snapshot'=>'2026-12-19-161012']];
+ same('Destination has snapshots outside the source lineage: 2026-12-19-161012 — backup/a and 1 child dataset (child).',zfsmSyncoidOutsideLineageReason($outside,'backup/a'));
+ same('Destination has a snapshot outside the source lineage: old — backup/a.',zfsmSyncoidOutsideLineageReason([['dataset'=>'backup/a','snapshot'=>'old']],'backup/a'));
+ same('Destination has a snapshot outside the source lineage: old — backup/a/child.',zfsmSyncoidOutsideLineageReason([['dataset'=>'backup/a/child','snapshot'=>'old']],'backup/a'));
+ same('Destination has snapshots outside the source lineage: 2026-12-19-161012 — backup/a and 1 child dataset (child).',zfsmSyncoidLegacyLineageReason('Destination has a snapshot outside source lineage: @2026-12-19-161012 Destination has a snapshot outside source lineage: /child@2026-12-19-161012','backup/a'));
+ same('Destination has a snapshot outside the source lineage: old — backup/a.',zfsmSyncoidLegacyLineageReason('Destination has a snapshot outside source lineage: @old','backup/a'));
+ same('Native transfer failed (exit 2).',zfsmSyncoidLegacyLineageReason('Native transfer failed (exit 2).','backup/a'));
+});
+check('live blocked state rechecks only lineage blockers and groups the current reason',function()use($sourceFull){
+ $list=['list','-H','-p','-r','-t','filesystem,volume,snapshot','-o','name,type,guid,creation,createtxg'];
+ $definition=zfsmSyncoidJob(['name'=>'R','source'=>'cache/a','target'=>'backup/a','recursive'=>true]);
+ $reason='Destination has a snapshot outside source lineage: @local';
+ $dst="backup/a\tfilesystem\t200\t2\t2\nbackup/a@s1\tsnapshot\t11\t10\t5\nbackup/a/child\tfilesystem\t201\t2\t3\nbackup/a/child@s1\tsnapshot\t21\t10\t5\n";
+ expectProcess('zfs',array_merge($list,['cache/a']),$sourceFull);
+ expectProcess('zfs',array_merge($list,['backup/a']),$dst);
+ expectProcess('zfs',['get','-H','-r','-o','name,value','receive_resume_token','backup/a'],"backup/a\t-\n");
+ $live=zfsmSyncoidLiveBlockedState($definition,['verified_outcome'=>'blocked','verification'=>['reason'=>$reason]]);
+ same([],$live['blockers']);same('',$live['reason']);
+ $diverged="backup/a\tfilesystem\t200\t2\t2\nbackup/a@s1\tsnapshot\t11\t10\t5\nbackup/a@local\tsnapshot\t99\t15\t9\nbackup/a/child\tfilesystem\t201\t2\t3\nbackup/a/child@s1\tsnapshot\t21\t10\t5\n";
+ expectProcess('zfs',array_merge($list,['cache/a']),$sourceFull);
+ expectProcess('zfs',array_merge($list,['backup/a']),$diverged);
+ expectProcess('zfs',['get','-H','-r','-o','name,value','receive_resume_token','backup/a'],"backup/a\t-\n");
+ $live=zfsmSyncoidLiveBlockedState($definition,['verified_outcome'=>'blocked','verification'=>['reason'=>$reason]]);
+ same(['Destination has a snapshot outside source lineage: @local'],$live['blockers']);
+ same('Destination has a snapshot outside the source lineage: local — backup/a.',$live['reason']);
+ $GLOBALS['test_calls']=[];
+ same(null,zfsmSyncoidLiveBlockedState($definition,['verified_outcome'=>'blocked','verification'=>['reason'=>'Native transfer failed (exit 2).']]));
+ same([],$GLOBALS['test_calls']);
+});
 finishTests();

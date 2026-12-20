@@ -15,7 +15,7 @@
 #zfsm-workspace .zfsm-protection-table th,#zfsm-workspace .zfsm-protection-table td { padding:9px 10px; vertical-align:top; text-align:left; border-bottom:1px solid var(--zfsm-border); min-width:110px; max-width:380px; white-space:normal; overflow-wrap:anywhere; word-break:normal; }
 #zfsm-workspace .zfsm-protection-table th { background:var(--zfsm-bg); color:var(--zfsm-muted); font-size:11px; text-transform:uppercase; letter-spacing:.04em; }
 #zfsm-workspace .zfsm-protection-badge { display:inline-block; padding:3px 8px; border-radius:5px; font-size:11px; font-weight:650; color:var(--zfsm-muted); background:var(--zfsm-track); white-space:nowrap; }
-#zfsm-workspace .zfsm-protection-badge:is([data-outcome=completed],[data-outcome=up_to_date]) { color:var(--zfsm-good); background:var(--zfsm-good-bg); }
+#zfsm-workspace .zfsm-protection-badge:is([data-outcome=completed],[data-outcome=up_to_date],[data-outcome=ready]) { color:var(--zfsm-good); background:var(--zfsm-good-bg); }
 #zfsm-workspace .zfsm-protection-badge:is([data-outcome=completed_with_warnings],[data-outcome=blocked],[data-outcome=interrupted],[data-outcome=recovery_required],[data-outcome=unknown]) { color:var(--zfsm-warning); background:var(--zfsm-warning-bg); }
 #zfsm-workspace .zfsm-protection-badge[data-outcome=completed_with_warnings] { white-space:normal; }
 #zfsm-workspace .zfsm-protection-badge[data-outcome=failed] { color:var(--zfsm-error); background:var(--zfsm-error-bg); }

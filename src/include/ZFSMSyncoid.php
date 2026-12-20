@@ -161,6 +161,54 @@ function zfsmSyncoidInspect(array $j): array {
     foreach($target as$rel=>$row)if(isset($source[$rel])&&!$row['snapshots']&&empty($row['resume'])&&(!empty($source[$rel]['snapshots'])||empty($j['no_sync_snap'])))$hazards[]='Destination dataset '.$j['target'].$rel.' already exists but has no snapshots, so syncoid cannot receive into it and this part will fail. If it is an empty dataset you created, remove it (first check that it has no child data you need); otherwise use a destination that does not exist yet.';
     return ['source'=>$source,'target'=>$target,'expected'=>zfsmSyncoidExpected($source),'blockers'=>$blocked,'outside_lineage'=>$outside,'hazards'=>$hazards];
 }
+// Group destination-only snapshots by name for job reasons and alerts, matching the run dialog wording.
+function zfsmSyncoidOutsideLineageReason(array $outside,string $target): string {
+    $groups=[];$count=0;
+    foreach($outside as $entry){if(!is_array($entry))continue;$dataset=$entry['dataset']??null;$snapshot=$entry['snapshot']??null;if(!is_string($dataset)||!is_string($snapshot)||$dataset===''||$snapshot==='')continue;$count++;if(!isset($groups[$snapshot]))$groups[$snapshot]=[];if(!in_array($dataset,$groups[$snapshot],true))$groups[$snapshot][]=$dataset;}
+    if(!$groups)return '';
+    $items=[];
+    foreach($groups as $snapshot=>$datasets){
+        $children=array_values(array_filter($datasets,fn($name)=>$name!==$target));
+        $childNames=array_map(fn($name)=>$target!==''&&str_starts_with($name,$target.'/')?substr($name,strlen($target)+1):$name,$children);
+        if($children&&in_array($target,$datasets,true))$place=$target.' and '.count($children).' child dataset'.(count($children)===1?'':'s').($childNames?' ('.implode(', ',$childNames).')':'');
+        elseif($children)$place=implode(', ',$datasets);
+        else $place=implode(', ',$datasets);
+        $items[]=$snapshot.' — '.$place;
+    }
+    return 'Destination has '.($count===1?'a snapshot':'snapshots').' outside the source lineage: '.implode('; ',$items).'.';
+}
+// Older blocked jobs stored one raw sentence per dataset; regroup them for display and alerts.
+function zfsmSyncoidLegacyLineageReason(string $reason,string $target=''): string {
+    $marker='Destination has a snapshot outside source lineage: ';
+    if(!str_contains($reason,$marker))return $reason;
+    $parts=explode($marker,$reason);$prefix=array_shift($parts);$outside=[];$other=[];
+    foreach($parts as $part){
+        $part=trim($part);if($part==='')continue;
+        $cut=strpos($part,'Foreign destination dataset ');
+        if($cut!==false){$other[]=trim(substr($part,$cut));$part=trim(substr($part,0,$cut));}
+        $at=strrpos($part,'@');if($at===false){if($part!=='')$other[]=$part;continue;}
+        $rel=substr($part,0,$at);$snapshot=trim(substr($part,$at+1));if($snapshot==='')continue;
+        $dataset=$rel===''?($target!==''?$target:'(root dataset)'):($target!==''?$target.(str_starts_with($rel,'/')?$rel:'/'.$rel):$rel);
+        $outside[]=['dataset'=>$dataset,'snapshot'=>$snapshot];
+    }
+    $text=zfsmSyncoidOutsideLineageReason($outside,$target);
+    if($text==='')return $reason;
+    $extras=array_values(array_filter([trim($prefix),implode(' ',$other)],fn($value)=>$value!==''));
+    return $extras?$text.' '.implode(' ',$extras):$text;
+}
+// Only destination-lineage blocked runs get a live recheck; other blocked reasons (queue preflight,
+// integration disabled, overlapping jobs) keep their recorded outcome.
+function zfsmSyncoidLiveBlockedState(array $definition, ?array $lastJob): ?array {
+    if(($lastJob['verified_outcome']??null)!=='blocked')return null;
+    $reason=$lastJob['verification']['reason']??null;if(!is_string($reason))return null;
+    if(!str_contains($reason,'outside source lineage:')&&!str_contains($reason,'outside the source lineage:')&&!str_contains($reason,'Foreign destination dataset '))return null;
+    try{$inspection=zfsmSyncoidInspect($definition);}catch(Throwable $error){return null;}
+    $blockers=array_values(array_map('strval',$inspection['blockers']??[]));
+    $text=zfsmSyncoidOutsideLineageReason($inspection['outside_lineage']??[],(string)($definition['target']??''));
+    $other=[];foreach($inspection['blockers']??[]as$message)if(is_string($message)&&!str_starts_with($message,'Destination has a snapshot outside source lineage:'))$other[]=$message;
+    $current=$text===''?implode(' ',$other):($other?$text.' '.implode(' ',$other):$text);
+    return ['blockers'=>$blockers,'reason'=>$current];
+}
 function zfsmSyncoidPreview(array $input,string $secret): array {
     $d=zfsmProtectionRequire();$j=zfsmSyncoidJob($input);$inspection=zfsmSyncoidInspect($j);$j['source_guid']=$inspection['source']['']['guid'];$j['target_guid']=$inspection['target']['']['guid']??null;
     if($j['enabled'])zfsmProtectionCheckDefinitionSchedules('replication',$j,zfsmProtectionSchedules());
@@ -180,7 +228,7 @@ function zfsmSyncoidRememberTarget(array &$definition,array $target): void {
 }
 function zfsmSyncoidExecute(array $job): array {
     $d=zfsmProtectionRequireExecution();$s=zfsmProtectionReadStore();$j=$s['replications'][$job['definition_id']]??null;if(!$j)throw new RuntimeException('Replication definition was removed.');if(!$j['enabled'])return ['outcome'=>'skipped','reason'=>'Replication is disabled.','exit_code'=>null];
-    $before=zfsmSyncoidInspect($j);if($before['source']['']['guid']!==$j['source_guid']||(($before['target']['']['guid']??null)!==$j['target_guid']))throw new RuntimeException('Source or destination identity changed; fresh review required.');if($before['blockers'])return ['outcome'=>'blocked','exit_code'=>null,'reason'=>implode(' ',$before['blockers']),'verified'=>false];
+    $before=zfsmSyncoidInspect($j);if($before['source']['']['guid']!==$j['source_guid']||(($before['target']['']['guid']??null)!==$j['target_guid']))throw new RuntimeException('Source or destination identity changed; fresh review required.');if($before['blockers']){$reason=zfsmSyncoidOutsideLineageReason($before['outside_lineage']??[],(string)$j['target']);$other=[];foreach($before['blockers']as$message)if(is_string($message)&&!str_starts_with($message,'Destination has a snapshot outside source lineage:'))$other[]=$message;if($reason==='')$reason=implode(' ',$before['blockers']);elseif($other)$reason.=' '.implode(' ',$other);return ['outcome'=>'blocked','exit_code'=>null,'reason'=>$reason,'verified'=>false];}
     if(isset($job['id'])&&is_array($before['source']))zfsmJobUpdate($job['id'],['datasets_total'=>count($before['source'])]);
     $argv=zfsmSyncoidArgv($j,zfsmSyncoidCapabilities($j,$d));
     $lastProbe=0;$observe=function()use(&$j,&$lastProbe){if($j['target_guid']!==null||microtime(true)-$lastProbe<2)return;$lastProbe=microtime(true);try{$target=zfsmSyncoidInventory($j,true);}catch(Throwable$e){return;}if(isset($target['']['guid']))zfsmSyncoidRememberTarget($j,$target);};
