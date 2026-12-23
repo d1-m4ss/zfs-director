@@ -185,17 +185,8 @@ sub remove_owned_empty {
     $parent->sync or file_error('Unable to flush temporary metadata cleanup');
 }
 sub emit { print $json->encode($_[0])."\n" or file_error('Progress channel closed'); STDOUT->flush; }
-sub rsync_copy {
-    my ($source,$data,$container,$plan,$verify)=@_;
-    my $list=anchor($container).'/selection.list';
-    if (!$verify) {
-        sysopen(my $fh,$list,O_WRONLY|O_CREAT|O_EXCL,0600) or file_error('Unable to create copy manifest'); binmode($fh);
-        print $fh ".\0" or file_error('Unable to write source root metadata');
-        for my $row (@{$plan->{entries}}) { print $fh utfpath($row->{path})."\0" or file_error('Unable to write copy manifest'); }
-        $fh->flush && $fh->sync or file_error('Unable to flush copy manifest; current files were not replaced');
-        close($fh) or file_error('Unable to close copy manifest; current files were not replaced');
-    }
-    my @cmd=('/usr/bin/rsync','-aHAXS','--numeric-ids','--no-recursive','--dirs','--relative','--no-implied-dirs','--one-file-system','--from0','--files-from='.$list,'--info=progress2','--out-format=%i',($verify?('--dry-run','--checksum'):()),'--',anchor($source).'/',anchor($data).'/');
+sub rsync_run {
+    my ($verify,@cmd)=@_;
     open(my $pipe,'-|',@cmd) or file_error('Unable to start file copy'); my $buffer=''; my $changed=0;
     while (read($pipe,my $chunk,8192)) {
         $buffer.=$chunk;
@@ -206,6 +197,22 @@ sub rsync_copy {
         file_error('Unexpected copy output') if length($buffer)>65536;
     }
     close($pipe) or file_error($verify?'Copied files could not be verified':'Copy failed; current files were not replaced');
+    return $changed;
+}
+sub rsync_copy {
+    my ($source,$data,$container,$plan,$verify)=@_;
+    my $list=anchor($container).'/selection.list';
+    if (!$verify) {
+        sysopen(my $fh,$list,O_WRONLY|O_CREAT|O_EXCL,0600) or file_error('Unable to create copy manifest'); binmode($fh);
+        for my $row (@{$plan->{entries}}) { print $fh utfpath($row->{path})."\0" or file_error('Unable to write copy manifest'); }
+        $fh->flush && $fh->sync or file_error('Unable to flush copy manifest; current files were not replaced');
+        close($fh) or file_error('Unable to close copy manifest; current files were not replaced');
+    }
+    my @check=$verify?('--dry-run','--checksum'):();
+    my $changed=rsync_run($verify,'/usr/bin/rsync','-aHAXS','--numeric-ids','--no-recursive','--dirs','--relative','--no-implied-dirs','--one-file-system','--from0','--files-from='.$list,'--info=progress2','--out-format=%i',@check,'--',anchor($source).'/',anchor($data).'/');
+    # rsync --dirs copies everything directly inside "." once it is listed, so the
+    # root metadata gets a call of its own that excludes every entry.
+    $changed=rsync_run($verify,'/usr/bin/rsync','-aAX','--numeric-ids','--no-recursive','--dirs','--one-file-system','--exclude=*','--out-format=%i',@check,'--',anchor($source).'/',anchor($data).'/') || $changed;
     # One filesystem flush replaces an fsync per copied file (rsync --fsync).
     if (!$verify) { system('/bin/sync','-f',anchor($data))==0 or system('/bin/sync')==0 or file_error('Unable to flush copied files; current files were not replaced'); }
     file_error('Copied files differ from the snapshot; current files were not replaced') if $changed;

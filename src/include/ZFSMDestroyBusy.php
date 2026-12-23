@@ -103,11 +103,17 @@ function zfsmProtectedProcessNames() {
     return ['init','systemd','php','php-fpm','php-fpm8','emhttpd','nginx','zfs','zpool','shfs','dockerd','containerd','containerd-shim','containerd-shim-runc-v2','libvirtd','virtlogd','qemu-system-x86','smbd','nmbd','winbindd','nfsd','rpc.mountd','rpc.statd','rpcbind','sshd','crond','cron','udevd','mover'];
 }
 
+// Samba renames its children after the client, service or domain (smbd[10.0.0.5],
+// smbd-notifyd, wb[DOMAIN], wb-idmap, "wb: check cache"); comm is cut to 15 characters.
+function zfsmIsProtectedProcess($command) {
+    return in_array($command,zfsmProtectedProcessNames(),true)||preg_match('~^(?:smbd|wb)[\[:-]~',$command)===1;
+}
+
 function zfsmDestroyStoppableBlockers($diagnostics) {
     $self=getmypid();$parent=function_exists('posix_getppid')?posix_getppid():0;$rows=[];
     foreach($diagnostics['blockers']??[]as$row){
         if(!in_array($row['kind']??null,['cwd','open_file'],true)||($row['container']??null)!==null||!is_int($row['pid']??null)||$row['pid']<=1||in_array($row['pid'],[$self,$parent],true))continue;
-        if(!is_string($row['start']??null)||in_array($row['command']??'',zfsmProtectedProcessNames(),true))continue;
+        if(!is_string($row['start']??null)||zfsmIsProtectedProcess((string)($row['command']??'')))continue;
         $rows[$row['pid'].':'.$row['start']]=['pid'=>$row['pid'],'start'=>$row['start'],'command'=>(string)$row['command']];
     }
     return $rows;
