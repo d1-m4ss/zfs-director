@@ -1,10 +1,12 @@
 <?xml version='1.0' encoding='utf-8'?>
-<PLUGIN name="zfs.master.ui" author="d1-m4ss" version="2026.12.20.3" min="7.3.3" icon="database" launch="Main/ZFSDirector" pluginURL="https://raw.githubusercontent.com/d1-m4ss/zfs-director/main/plugin/zfs.master.ui.plg" support="https://forums.unraid.net/topic/200986-plugin-zfs-director/">
-  <CHANGES>### 2026.12.20.3
+<PLUGIN name="zfs.master.ui" author="d1-m4ss" version="2026.12.23.1" min="7.3.3" icon="database" launch="Main/ZFSDirector" pluginURL="https://raw.githubusercontent.com/d1-m4ss/zfs-director/main/plugin/zfs.master.ui.plg" support="https://forums.unraid.net/topic/200986-plugin-zfs-director/">
+  <CHANGES>### 2026.12.23.1
 
-Pool warnings sent to Unraid notifications are quieter and more accurate. A replication that is queued or running is no longer reported as "last run not verified" or "no verified copy for longer than expected" while it is still working; a run stuck for longer than the alert limit is still reported. When the warning list of a pool changes several times within five minutes at the same severity, one notification is sent with the settled list after the five minutes instead of one per change; a change of severity is still sent immediately, and recovery clears the state without a notification. Destination snapshots that are newer than the newest common snapshot still block replication, because Director never rolls the destination back.
+A replication job of a large dataset tree, once queued, no longer stops before the transfer because reading the snapshot lists took longer than 15 seconds, which could happen on slow or busy disks when the ZFS metadata was not cached. A running job now allows up to 90 seconds for each source and destination snapshot list and up to 45 seconds for the interrupted-receive check, for local and SSH destinations. The interrupted-receive check reads only filesystems and volumes instead of every snapshot. "Inspect before running" and the replication review keep the 15-second limit per check, so on a cold cache a manual start may need a second try once the first check has warmed it.
 
-The Snapshots tab no longer flashes a red "Inventory is stale" error (or a grey loading notice) during a background refresh: the rows stay in place, actions are disabled until the refresh finishes, and the red error appears only if the refresh fails or the inventory stays stale. In the large window, the pool selector rows share the same columns, so the status dot, health and capacity line up for pools with names of different lengths.
+If one of these checks still times out, the message names it, for example `ZFS inventory timed out while running zfs (destination snapshot inventory)`. Snapshot selection, lineage checks and the transfer itself are unchanged.
+
+A replication that fails before Syncoid is started, for example because such a check timed out, is now shown in Jobs as Failed with its reason instead of "Interrupted: check the destination", because nothing was sent; a changed source or destination identity and any failure after Syncoid was started still ask for an inspection, and the identity case is now labelled "Needs review: source or destination changed".
 
 ZFS Director: based on ZFS Master by Carlos Rodriguez (IkerSaint). GPL-2.0-or-later. Settings and recovery state retain their namespace. Background services start automatically after successful validation. Uninstall stops Director services and preserves settings, Jobs and recovery data.</CHANGES>
   <FILE Run="/bin/bash">
@@ -13,13 +15,13 @@ ZFS Director: based on ZFS Master by Carlos Rodriguez (IkerSaint). GPL-2.0-or-la
 exec 2&gt;&amp;1
 trap 'status=$?; echo "ZFS Director was NOT updated (exit $status). Nothing was changed: your settings, schedules and data are intact. The reason is shown above."; exit "$status"' ERR
 umask 077
-archive=/boot/config/plugins/zfs.master.ui/zfs-director-2026.12.20.3.tgz
+archive=/boot/config/plugins/zfs.master.ui/zfs-director-2026.12.23.1.tgz
 live=/usr/local/emhttp/plugins/zfs.master.ui
-stage=/usr/local/emhttp/plugins/.zfs-director-stage-2026.12.20.3-$$
-previous=/usr/local/emhttp/plugins/.zfs-director-previous-2026.12.20.3-$$
+stage=/usr/local/emhttp/plugins/.zfs-director-stage-2026.12.23.1-$$
+previous=/usr/local/emhttp/plugins/.zfs-director-previous-2026.12.23.1-$$
 # Legacy migration guard. Inspect now; cleanup runs after package validation.
 registration=zfs.master.ui.plg
-legacy_backup=/boot/config/plugins-removed/zfs-director-2026.12.20.3-$(date -u +%Y%m%dT%H%M%SZ)-$$
+legacy_backup=/boot/config/plugins-removed/zfs-director-2026.12.23.1-$(date -u +%Y%m%dT%H%M%SZ)-$$
 legacy_cleanup() {
   /usr/bin/php -r '
 // Embedded in the PLG: only known plugin code/registrations are replaced.
@@ -237,7 +239,7 @@ restore_accepted=0
 hold_recovery=0
 old_receipt=
 if [[ -f "$installed" ]]; then old_receipt=$(cat "$installed"); fi
-if [[ ! -e "$live" &amp;&amp; -f "$installed" &amp;&amp; "$(cat "$installed")" == '60762b4a153cb349b3f4e591899d41baa1621d0a177e89f6a91c905307904cb2' ]]; then restore_accepted=1; fi
+if [[ ! -e "$live" &amp;&amp; -f "$installed" &amp;&amp; "$(cat "$installed")" == 'ee1b33a1aaf1e45f943019aa0909861f338c4d9c9b9333b155834525864e4fc1' ]]; then restore_accepted=1; fi
 preflight() {
   local status=0 mode=install
   if [[ "$restore_accepted" == 1 ]]; then mode=accepted-boot; fi
@@ -741,9 +743,9 @@ early_failure() { local result=$?; if [[ "$result" != 0 ]]; then resume_runtime;
 trap early_failure EXIT
 </INLINE>
   </FILE>
-  <FILE Name="/boot/config/plugins/zfs.master.ui/zfs-director-2026.12.20.3.tgz">
-    <URL>https://github.com/d1-m4ss/zfs-director/releases/download/2026.12.20.3/zfs-director-2026.12.20.3.tgz</URL>
-    <MD5>0d74ef6476b2088379158f8ec87a577a</MD5>
+  <FILE Name="/boot/config/plugins/zfs.master.ui/zfs-director-2026.12.23.1.tgz">
+    <URL>https://github.com/d1-m4ss/zfs-director/releases/download/2026.12.23.1/zfs-director-2026.12.23.1.tgz</URL>
+    <MD5>9d0d563b6e56ef7893a5169b9be0d402</MD5>
   </FILE>
   <FILE Run="/bin/bash">
     <INLINE>set -euo pipefail
@@ -751,14 +753,14 @@ trap early_failure EXIT
 exec 2&gt;&amp;1
 trap 'status=$?; echo "ZFS Director was NOT updated (exit $status). Nothing was changed: your settings, schedules and data are intact. The reason is shown above."; exit "$status"' ERR
 umask 077
-archive=/boot/config/plugins/zfs.master.ui/zfs-director-2026.12.20.3.tgz
+archive=/boot/config/plugins/zfs.master.ui/zfs-director-2026.12.23.1.tgz
 live=/usr/local/emhttp/plugins/zfs.master.ui
-stage=/usr/local/emhttp/plugins/.zfs-director-stage-2026.12.20.3-$$
-previous=/usr/local/emhttp/plugins/.zfs-director-previous-2026.12.20.3-$$
-printf '%s  %s\n' '60762b4a153cb349b3f4e591899d41baa1621d0a177e89f6a91c905307904cb2' "$archive" | sha256sum -c --quiet -
+stage=/usr/local/emhttp/plugins/.zfs-director-stage-2026.12.23.1-$$
+previous=/usr/local/emhttp/plugins/.zfs-director-previous-2026.12.23.1-$$
+printf '%s  %s\n' 'ee1b33a1aaf1e45f943019aa0909861f338c4d9c9b9333b155834525864e4fc1' "$archive" | sha256sum -c --quiet -
 # Legacy migration guard. Inspect now; cleanup runs after package validation.
 registration=zfs.master.ui.plg
-legacy_backup=/boot/config/plugins-removed/zfs-director-2026.12.20.3-$(date -u +%Y%m%dT%H%M%SZ)-$$
+legacy_backup=/boot/config/plugins-removed/zfs-director-2026.12.23.1-$(date -u +%Y%m%dT%H%M%SZ)-$$
 legacy_cleanup() {
   /usr/bin/php -r '
 // Embedded in the PLG: only known plugin code/registrations are replaced.
@@ -976,7 +978,7 @@ restore_accepted=0
 hold_recovery=0
 old_receipt=
 if [[ -f "$installed" ]]; then old_receipt=$(cat "$installed"); fi
-if [[ ! -e "$live" &amp;&amp; -f "$installed" &amp;&amp; "$(cat "$installed")" == '60762b4a153cb349b3f4e591899d41baa1621d0a177e89f6a91c905307904cb2' ]]; then restore_accepted=1; fi
+if [[ ! -e "$live" &amp;&amp; -f "$installed" &amp;&amp; "$(cat "$installed")" == 'ee1b33a1aaf1e45f943019aa0909861f338c4d9c9b9333b155834525864e4fc1' ]]; then restore_accepted=1; fi
 preflight() {
   local status=0 mode=install
   if [[ "$restore_accepted" == 1 ]]; then mode=accepted-boot; fi
@@ -1532,7 +1534,7 @@ legacy_cleanup apply
 # Automatic installation receipt distinguishes boot from an unrelated upgrade.
 if [[ "$hold_recovery" == 0 ]]; then
   receipt=$(mktemp "$installed.XXXXXX")
-  printf '%s\n' '60762b4a153cb349b3f4e591899d41baa1621d0a177e89f6a91c905307904cb2' &gt; "$receipt"
+  printf '%s\n' 'ee1b33a1aaf1e45f943019aa0909861f338c4d9c9b9333b155834525864e4fc1' &gt; "$receipt"
   mv -T -- "$receipt" "$installed"
 fi
 # Startup must follow Plugin Manager registration, not precede it.
@@ -1547,7 +1549,7 @@ chmod 0755 "$hook"
   $json=json_encode(["registration"=&gt;$argv[1],"sha256"=&gt;$argv[2],"hold_recovery"=&gt;$argv[3]==="1"],JSON_THROW_ON_ERROR);
   $temporary=tempnam(dirname($path),".install-");
   if($temporary===false||file_put_contents($temporary,$json)!==strlen($json)||!rename($temporary,$path))exit(1);
-' -- "$registration" '60762b4a153cb349b3f4e591899d41baa1621d0a177e89f6a91c905307904cb2' "$hold_recovery"
+' -- "$registration" 'ee1b33a1aaf1e45f943019aa0909861f338c4d9c9b9333b155834525864e4fc1' "$hold_recovery"
 # No child service inherits the installer's operation/protection locks.
 flock -u 6
 flock -u 7
@@ -1555,7 +1557,7 @@ exec 6&gt;&amp;- 7&gt;&amp;-
 flock -u 9
 exec 9&gt;&amp;-
 trap - EXIT
-echo 'ZFS Director 2026.12.20.3 code installed; Plugin Manager will verify registration and start background services next.'
+echo 'ZFS Director 2026.12.23.1 code installed; Plugin Manager will verify registration and start background services next.'
 
 </INLINE>
   </FILE>
