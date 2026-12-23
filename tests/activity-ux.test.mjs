@@ -81,6 +81,7 @@ test('Jobs says in one short line how long finished jobs are kept',async()=>{
 test('every job card names the process, where it went and how it ended, in words',async()=>{
  const base=n=>({id:'20261114-1300'+String(n).padStart(2,'0')+'-00000000000'+n,created:'2026-11-14T13:00:00Z',actions:{}});
  const rep=(n,state,stage,extra={})=>({...base(n),schema:4,type:'replication',definition_id:'a1',definition_name:'immich-daily',trigger:'manual',source:'cache/immich',target:'backup/immich',destination:'backup/immich',state,stage,verified_outcome:state==='completed'?'completed':state,...extra});
+ const identityReason='Source or destination identity changed; fresh review required.';
  const jobs=[
   rep(1,'running','transferring'),
   rep(2,'failed','finished',{trigger:'schedule',error:'Both trusted Sanoid and Syncoid executables are required.'}),
@@ -94,6 +95,11 @@ test('every job card names the process, where it went and how it ended, in words
   {...base(10),schema:4,type:'replication',definition_id:'a1',source:'cache/immich',destination:'backup/immich',state:'recovery_required',stage:'invalid_journal',diagnostics:{issue:'invalid_journal'}},
   {...base(11),schema:9,type:'unknown',state:'recovery_required',stage:'unsupported_schema',source:'journal.json',diagnostics:{issue:'unsupported_schema'}},
   rep(12,'running','inspecting',{trigger:undefined,definition_name:undefined}),
+  rep(13,'failed','finished',{trigger:'schedule',error:'ZFS inventory timed out while running zfs (destination snapshot inventory)'}),
+  rep(14,'recovery_required','finished',{error:identityReason,verification:{outcome:'recovery_required',reason:identityReason,exit_code:null,error_code:'identity_changed'}}),
+  rep(15,'recovery_required','finished',{error:identityReason,verification:{outcome:'recovery_required',reason:identityReason,exit_code:null}}),
+  rep(16,'recovery_required','finished',{verified_outcome:'interrupted',verification:{outcome:'interrupted',verified:false,error_code:'native_failure'}}),
+  {...base(17),schema:4,type:'policy',definition_id:'b2',source:'cache/immich',target:null,state:'recovery_required',stage:'finished',verified_outcome:'recovery_required'},
  ];
  const x=await workspace(jobs);
  try{
@@ -109,6 +115,10 @@ test('every job card names the process, where it went and how it ended, in words
   assert.equal(card(2).querySelector('[role=alert]').textContent,'Both trusted Sanoid and Syncoid executables are required.','the cause is shown without an Error prefix');
   assert.deepEqual([5,6,7].map(status),['Running: copying files','Running: copying files','✓ Completed'],'conversion, restore and ZIP cards state the status in words');
   assert.equal(status(9),'Failed');
+  assert.equal(status(13),'Failed','nothing was sent: no claim about an interrupted transfer');assert.doesNotMatch(card(13).textContent,/Interrupted|check the destination/);
+  assert.equal(card(13).querySelector('[role=alert]').textContent,'ZFS inventory timed out while running zfs (destination snapshot inventory)');
+  assert.equal(status(14),'Needs review: source or destination changed','the identity check failed before the transfer');assert.equal(card(14).querySelector('[role=alert]').textContent,identityReason);
+  assert.deepEqual([15,16,17].map(status),['Interrupted: check the destination','Interrupted: check the destination','Interrupted: check the snapshots'],'a job recorded before the field existed, a stopped transfer and a policy keep the old text');
   for(const n of [5,6,7,9])assert.doesNotMatch(card(n).querySelector('summary').textContent,/_|running ·|failed ·|completed ·/);
   for(const n of [1,2,3,4])assert.doesNotMatch(card(n).querySelector('summary').textContent,/recovery_required|finished|failed ·|running ·|transferring|inspecting|invalid_journal/);
  }finally{x.close();}

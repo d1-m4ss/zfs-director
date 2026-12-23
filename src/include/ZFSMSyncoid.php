@@ -78,12 +78,12 @@ function zfsmSyncoidSsh(array $j,array $zfsArgs): array {
     foreach($zfsArgs as$a)if(!is_string($a)||str_contains($a,"\0"))throw new InvalidArgumentException('Invalid remote ZFS argument.');
     return ['binary'=>'/usr/bin/ssh','args'=>['-T','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','IdentitiesOnly=yes','-o','ConnectTimeout=15','-o','ServerAliveInterval=15','-o','ServerAliveCountMax=2','-o','UserKnownHostsFile='.$c['known_hosts'],'-i',$c['keyfile'],'-p',$j['port'],$j['user'].'@'.$j['host'],'zfs '.implode(' ',array_map('escapeshellarg',$zfsArgs))]];
 }
-function zfsmSyncoidCall(array $j,bool $remote,array $args): array {
-    if(!$remote)return zfsmProtectionProbe('zfs',$args);
-    $ssh=zfsmSyncoidSsh($j,$args);return zfsmProtectionProbe($ssh['binary'],$ssh['args']);
+function zfsmSyncoidCall(array $j,bool $remote,array $args,int $seconds=15,string $name=''): array {
+    if(!$remote)return zfsmProtectionProbe('zfs',$args,$seconds,$name);
+    $ssh=zfsmSyncoidSsh($j,$args);return zfsmProtectionProbe($ssh['binary'],$ssh['args'],$seconds,$name);
 }
 function zfsmSyncoidCapabilities(array $j,array $d): array {
-    $receive=zfsmSyncoidCall($j,$j['mode']==='remote',['receive']);$send=zfsmSyncoidCall($j,false,['send']);
+    $receive=zfsmSyncoidCall($j,$j['mode']==='remote',['receive'],15,'destination receive capability');$send=zfsmSyncoidCall($j,false,['send'],15,'source send capability');
     $resume=preg_match('/\[-[A-Za-z]*s[A-Za-z]*\]/',$receive['output']??'')===1&&preg_match('/(?:^|\s)-t(?:\s|$)/',$send['output']??'')===1;
     return ['flags'=>$d['syncoid']['capabilities'],'resume'=>$resume,'compressions'=>$d['syncoid']['compressions']??['none']];
 }
@@ -101,8 +101,11 @@ function zfsmSyncoidArgv(array $j,array $caps): array {
     if($j['mode']==='remote'){$c=zfsmSyncoidCredential($j['credential']);foreach(['--sshkey','--sshport']as$f)if(!in_array($f,$flags,true))throw new RuntimeException('Required SSH credential option is unsupported.');$args[]='--sshkey='.$c['keyfile'];$args[]='--sshport='.$j['port'];$args[]='--sshoption=IdentitiesOnly=yes';$args[]='--sshoption=UserKnownHostsFile='.$c['known_hosts'];}
     $args[]=$j['source'];$args[]=$j['mode']==='remote'?$j['user'].'@'.$j['host'].':'.$j['target']:$j['target'];return $args;
 }
-function zfsmSyncoidInventory(array $j,bool $target): array {
-    $root=$j[$target?'target':'source'];$r=zfsmSyncoidCall($j,$target&&$j['mode']==='remote',['list','-H','-p','-r','-t','filesystem,volume,snapshot','-o','name,type,guid,creation,createtxg',$root]);
+// The recursive listing reads metadata of every snapshot, which takes far longer than usual on slow or
+// busy disks with a cold cache. Only the background worker waits for that ($worker); interactive
+// inspection, status rechecks and polling during a transfer keep the short budget per probe.
+function zfsmSyncoidInventory(array $j,bool $target,bool $worker=false): array {
+    $root=$j[$target?'target':'source'];$r=zfsmSyncoidCall($j,$target&&$j['mode']==='remote',['list','-H','-p','-r','-t','filesystem,volume,snapshot','-o','name,type,guid,creation,createtxg',$root],$worker?90:15,($target?'destination':'source').' snapshot inventory');
     if(($r['code']??1)!==0){
         // The dataset may legitimately be new, but transport/permission errors
         // must not be reinterpreted as a missing destination.
@@ -115,7 +118,8 @@ function zfsmSyncoidInventory(array $j,bool $target): array {
         elseif(in_array($type,['filesystem','volume'],true)&&zfsmValidDatasetName($name)&&!isset($tree[$rel]))$tree[$rel]=['guid'=>$guid,'snapshots'=>[],'resume'=>false];else throw new RuntimeException('Malformed dataset identity.');
     }
     if(!isset($tree['']))throw new RuntimeException('Replication root identity is missing.');foreach($snaps as$rel=>$rows){if(!isset($tree[$rel]))throw new RuntimeException('Snapshot owner is missing.');uasort($rows,fn($a,$b)=>strlen($a['txg'])<=>strlen($b['txg'])?:strcmp($a['txg'],$b['txg']));$tree[$rel]['snapshots']=$rows;}
-    if($target){$tokens=zfsmSyncoidCall($j,$j['mode']==='remote',['get','-H','-r','-o','name,value','receive_resume_token',$root]);if(($tokens['code']??1)!==0)throw new RuntimeException('Unable to inspect receiver resume state.');foreach(preg_split('/\r?\n/',trim($tokens['output']),-1,PREG_SPLIT_NO_EMPTY)as$line){$v=explode("\t",$line);if(count($v)!==2)throw new RuntimeException('Malformed receiver resume state.');$rel=substr($v[0],strlen($root));if(isset($tree[$rel]))$tree[$rel]['resume']=$v[1]!=='-';}}
+    // Only filesystems and volumes hold a resume token; without -t every snapshot is read as well.
+    if($target){$tokens=zfsmSyncoidCall($j,$j['mode']==='remote',['get','-H','-r','-t','filesystem,volume','-o','name,value','receive_resume_token',$root],$worker?45:15,'destination resume-state query');if(($tokens['code']??1)!==0)throw new RuntimeException('Unable to inspect receiver resume state.');foreach(preg_split('/\r?\n/',trim($tokens['output']),-1,PREG_SPLIT_NO_EMPTY)as$line){$v=explode("\t",$line);if(count($v)!==2)throw new RuntimeException('Malformed receiver resume state.');$rel=substr($v[0],strlen($root));if(isset($tree[$rel]))$tree[$rel]['resume']=$v[1]!=='-';}}
     return $tree;
 }
 function zfsmSyncoidExpected(array $source): array {
@@ -147,8 +151,8 @@ function zfsmSyncoidVerify(array $before,array $after,int $exit): array {
     }
     return array_replace($r,['outcome'=>$advanced?'completed':'up_to_date','verified'=>true,'lag_seconds'=>$lag,'reason'=>$advanced?'Expected snapshot GUIDs confirmed across the complete scope.':'Expected snapshot GUIDs were already present.']);
 }
-function zfsmSyncoidInspect(array $j): array {
-    $source=zfsmSyncoidInventory($j,false);$target=zfsmSyncoidInventory($j,true);$blocked=[];$outside=[];
+function zfsmSyncoidInspect(array $j,bool $worker=false): array {
+    $source=zfsmSyncoidInventory($j,false,$worker);$target=zfsmSyncoidInventory($j,true,$worker);$blocked=[];$outside=[];
     if(isset($target['']['guid'])&&$target['']['guid']===$source['']['guid'])throw new RuntimeException('Source and destination have the same dataset identity.');
     // Destination-only snapshots older than the newest common one are history the source has since deleted
     // (its retention ran); syncoid sends from the newest common snapshot, so only later ones break lineage.
@@ -226,19 +230,24 @@ function zfsmSyncoidRememberTarget(array &$definition,array $target): void {
         if($guid!==null&&$definition['target_guid']===null){$next=$definition;$next['target_guid']=$guid;$s['replications'][$next['id']]=$next;zfsmProtectionWriteStore($s);$definition=$next;}
     });
 }
-function zfsmSyncoidExecute(array $job): array {
+// The identity check before a transfer failed; the job records it as error_code identity_changed.
+class ZFSMReplicationIdentityChanged extends RuntimeException {}
+// $unsent tells the caller how to record an exception: true while Syncoid has not been launched, so the
+// destination is untouched and this is an ordinary failed run. A changed identity still needs a review.
+function zfsmSyncoidExecute(array $job,bool &$unsent=false): array {
     $d=zfsmProtectionRequireExecution();$s=zfsmProtectionReadStore();$j=$s['replications'][$job['definition_id']]??null;if(!$j)throw new RuntimeException('Replication definition was removed.');if(!$j['enabled'])return ['outcome'=>'skipped','reason'=>'Replication is disabled.','exit_code'=>null];
-    $before=zfsmSyncoidInspect($j);if($before['source']['']['guid']!==$j['source_guid']||(($before['target']['']['guid']??null)!==$j['target_guid']))throw new RuntimeException('Source or destination identity changed; fresh review required.');if($before['blockers']){$reason=zfsmSyncoidOutsideLineageReason($before['outside_lineage']??[],(string)$j['target']);$other=[];foreach($before['blockers']as$message)if(is_string($message)&&!str_starts_with($message,'Destination has a snapshot outside source lineage:'))$other[]=$message;if($reason==='')$reason=implode(' ',$before['blockers']);elseif($other)$reason.=' '.implode(' ',$other);return ['outcome'=>'blocked','exit_code'=>null,'reason'=>$reason,'verified'=>false];}
+    $before=zfsmSyncoidInspect($j,true);if($before['source']['']['guid']!==$j['source_guid']||(($before['target']['']['guid']??null)!==$j['target_guid'])){$unsent=false;throw new ZFSMReplicationIdentityChanged('Source or destination identity changed; fresh review required.');}if($before['blockers']){$reason=zfsmSyncoidOutsideLineageReason($before['outside_lineage']??[],(string)$j['target']);$other=[];foreach($before['blockers']as$message)if(is_string($message)&&!str_starts_with($message,'Destination has a snapshot outside source lineage:'))$other[]=$message;if($reason==='')$reason=implode(' ',$before['blockers']);elseif($other)$reason.=' '.implode(' ',$other);return ['outcome'=>'blocked','exit_code'=>null,'reason'=>$reason,'verified'=>false];}
     if(isset($job['id'])&&is_array($before['source']))zfsmJobUpdate($job['id'],['datasets_total'=>count($before['source'])]);
     $argv=zfsmSyncoidArgv($j,zfsmSyncoidCapabilities($j,$d));
     $lastProbe=0;$observe=function()use(&$j,&$lastProbe){if($j['target_guid']!==null||microtime(true)-$lastProbe<2)return;$lastProbe=microtime(true);try{$target=zfsmSyncoidInventory($j,true);}catch(Throwable$e){return;}if(isset($target['']['guid']))zfsmSyncoidRememberTarget($j,$target);};
+    $unsent=false;
     $result=function_exists('zfsmProtectionStream')?zfsmProtectionStream($job,$d['syncoid']['path'],$argv,$observe):runProcess($d['syncoid']['path'],$argv);
-    try{$target=zfsmSyncoidInventory($j,true);}catch(Throwable$e){return ['outcome'=>'unknown','exit_code'=>$result['code']??1,'verified'=>false,'reason'=>'Process ended, but receiver readback failed. Any unbound receiver requires a fresh ownership review.'];}
+    try{$target=zfsmSyncoidInventory($j,true,true);}catch(Throwable$e){return ['outcome'=>'unknown','exit_code'=>$result['code']??1,'verified'=>false,'reason'=>'Process ended, but receiver readback failed. Any unbound receiver requires a fresh ownership review.'];}
     // Persist a discovered initial receiver even after cancellation or partial
     // failure. A crash before observation leaves target_guid null and a later
     // appearing receiver requires a new signed ownership review.
     zfsmSyncoidRememberTarget($j,$target);
-    try{$after=['source'=>zfsmSyncoidInventory($j,false),'target'=>$target];}catch(Throwable$e){return ['outcome'=>'unknown','exit_code'=>$result['code']??1,'verified'=>false,'reason'=>'Process ended, but source readback failed. Receiver identity retained; inspect before retrying.'];}
+    try{$after=['source'=>zfsmSyncoidInventory($j,false,true),'target'=>$target];}catch(Throwable$e){return ['outcome'=>'unknown','exit_code'=>$result['code']??1,'verified'=>false,'reason'=>'Process ended, but source readback failed. Receiver identity retained; inspect before retrying.'];}
     if(!$j['no_sync_snap']){
         // Native Syncoid creates its sync checkpoint after invocation. Select
         // only this job's identifier namespace, while proving source identities

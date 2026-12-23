@@ -52,7 +52,7 @@ function inspectScenario($sourceLines,$destinationLines,$tokens=null,$target='ba
  $list=['list','-H','-p','-r','-t','filesystem,volume,snapshot','-o','name,type,guid,creation,createtxg'];
  expectProcess('zfs',array_merge($list,['cache/a']),$sourceLines);
  expectProcess('zfs',array_merge($list,[$target]),$destinationLines===null?'cannot open \''.$target.'\': dataset does not exist':$destinationLines,$destinationLines===null?1:0);
- if($destinationLines!==null)expectProcess('zfs',['get','-H','-r','-o','name,value','receive_resume_token',$target],$tokens??($target."\t-\n"));
+ if($destinationLines!==null)expectProcess('zfs',['get','-H','-r','-t','filesystem,volume','-o','name,value','receive_resume_token',$target],$tokens??($target."\t-\n"));
  return zfsmSyncoidInspect($j);
 }
 $sourceFull="cache/a\tfilesystem\t100\t1\t1\ncache/a@s1\tsnapshot\t11\t10\t5\ncache/a@s2\tsnapshot\t12\t20\t6\ncache/a/child\tfilesystem\t101\t1\t2\ncache/a/child@s1\tsnapshot\t21\t10\t5\n";
@@ -134,18 +134,52 @@ check('live blocked state rechecks only lineage blockers and groups the current 
  $dst="backup/a\tfilesystem\t200\t2\t2\nbackup/a@s1\tsnapshot\t11\t10\t5\nbackup/a/child\tfilesystem\t201\t2\t3\nbackup/a/child@s1\tsnapshot\t21\t10\t5\n";
  expectProcess('zfs',array_merge($list,['cache/a']),$sourceFull);
  expectProcess('zfs',array_merge($list,['backup/a']),$dst);
- expectProcess('zfs',['get','-H','-r','-o','name,value','receive_resume_token','backup/a'],"backup/a\t-\n");
+ expectProcess('zfs',['get','-H','-r','-t','filesystem,volume','-o','name,value','receive_resume_token','backup/a'],"backup/a\t-\n");
  $live=zfsmSyncoidLiveBlockedState($definition,['verified_outcome'=>'blocked','verification'=>['reason'=>$reason]]);
  same([],$live['blockers']);same('',$live['reason']);
  $diverged="backup/a\tfilesystem\t200\t2\t2\nbackup/a@s1\tsnapshot\t11\t10\t5\nbackup/a@local\tsnapshot\t99\t15\t9\nbackup/a/child\tfilesystem\t201\t2\t3\nbackup/a/child@s1\tsnapshot\t21\t10\t5\n";
  expectProcess('zfs',array_merge($list,['cache/a']),$sourceFull);
  expectProcess('zfs',array_merge($list,['backup/a']),$diverged);
- expectProcess('zfs',['get','-H','-r','-o','name,value','receive_resume_token','backup/a'],"backup/a\t-\n");
+ expectProcess('zfs',['get','-H','-r','-t','filesystem,volume','-o','name,value','receive_resume_token','backup/a'],"backup/a\t-\n");
  $live=zfsmSyncoidLiveBlockedState($definition,['verified_outcome'=>'blocked','verification'=>['reason'=>$reason]]);
  same(['Destination has a snapshot outside source lineage: @local'],$live['blockers']);
  same('Destination has a snapshot outside the source lineage: local — backup/a.',$live['reason']);
  $GLOBALS['test_calls']=[];
  same(null,zfsmSyncoidLiveBlockedState($definition,['verified_outcome'=>'blocked','verification'=>['reason'=>'Native transfer failed (exit 2).']]));
  same([],$GLOBALS['test_calls']);
+});
+// Issue #7: a large tree on slow or busy disks needs more than the interactive 15 s per probe.
+function inventoryProbes(){
+ $list=['list','-H','-p','-r','-t','filesystem,volume,snapshot','-o','name,type,guid,creation,createtxg'];
+ return [
+  'source snapshot inventory'=>[array_merge($list,['cache/a']),"cache/a\tfilesystem\t100\t1\t1\ncache/a@s1\tsnapshot\t11\t10\t5\n"],
+  'destination snapshot inventory'=>[array_merge($list,['backup/a']),"backup/a\tfilesystem\t200\t2\t2\nbackup/a@s1\tsnapshot\t11\t10\t5\n"],
+  'destination resume-state query'=>[['get','-H','-r','-t','filesystem,volume','-o','name,value','receive_resume_token','backup/a'],"backup/a\t1-SECRETTOKEN\n"],
+ ];
+}
+function budgetsNear($want){same(count($want),count($GLOBALS['test_budgets']));foreach($want as$k=>$seconds){$got=$GLOBALS['test_budgets'][$k];if($got===null||$got>$seconds||$got<$seconds-5)throw new RuntimeException('Probe '.$k.' budget '.json_encode($got).', expected about '.$seconds);}}
+check('worker inventory probes get their own bounded budgets while interactive inspection keeps the short one',function(){
+ $j=zfsmSyncoidJob(['source'=>'cache/a','target'=>'backup/a','recursive'=>true]);
+ foreach([[true,[90,90,45]],[false,[15,15,15]]]as[$worker,$want]){$GLOBALS['test_budgets']=[];foreach(inventoryProbes()as[$args,$output])expectProcess('zfs',$args,$output);$r=zfsmSyncoidInspect($j,$worker);same(true,$r['target']['']['resume']);same([],$r['blockers']);budgetsNear($want);}
+ same(false,isset($GLOBALS['zfsm_inventory_deadline']));
+});
+check('a tighter outer deadline still limits every worker probe and is restored',function(){
+ $j=zfsmSyncoidJob(['source'=>'cache/a','target'=>'backup/a','recursive'=>true]);$outer=microtime(true)+7;$GLOBALS['zfsm_inventory_deadline']=$outer;$GLOBALS['test_budgets']=[];
+ try{foreach(inventoryProbes()as[$args,$output])expectProcess('zfs',$args,$output);zfsmSyncoidInspect($j,true);budgetsNear([7,7,7]);same($outer,$GLOBALS['zfsm_inventory_deadline']);}finally{unset($GLOBALS['zfsm_inventory_deadline']);}
+});
+check('an inventory timeout names the failing probe and never a token value',function(){
+ $j=zfsmSyncoidJob(['source'=>'cache/a','target'=>'backup/a','recursive'=>true]);$probes=inventoryProbes();
+ foreach(array_keys($probes)as$failing)foreach(['ZFS inventory timed out while running zfs','ZFS inventory timed out']as$native){
+  foreach($probes as$name=>[$args,$output]){if($name===$failing){$GLOBALS['test_responses'][]=['zfs',$args,new RuntimeException($native)];break;}expectProcess('zfs',$args,$output);}
+  $message=null;try{zfsmSyncoidInspect($j,true);}catch(RuntimeException$e){$message=$e->getMessage();}
+  same($native.' ('.$failing.')',$message);same(false,isset($GLOBALS['zfsm_inventory_deadline']));
+ }
+});
+check('a failed resume-state query does not expose the token value',function(){
+ $j=zfsmSyncoidJob(['source'=>'cache/a','target'=>'backup/a','recursive'=>true]);
+ foreach([["1-SECRETTOKEN permission denied",1],["backup/a\t1-SECRETTOKEN\textra",0]]as[$output,$code]){
+  foreach(inventoryProbes()as$name=>[$args,$good])expectProcess('zfs',$args,$name==='destination resume-state query'?$output:$good,$name==='destination resume-state query'?$code:0);
+  $message='';try{zfsmSyncoidInspect($j,true);}catch(RuntimeException$e){$message=$e->getMessage();}same(true,$message!=='');same(false,str_contains($message,'SECRETTOKEN'));
+ }
 });
 finishTests();

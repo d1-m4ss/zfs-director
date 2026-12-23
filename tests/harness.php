@@ -8,8 +8,10 @@ $GLOBALS['test_calls'] = [];
 $GLOBALS['test_responses'] = [];
 function zfsmTestProcess($command, $args) {
     $GLOBALS['test_calls'][] = [$command, $args];
+    $GLOBALS['test_budgets'][] = isset($GLOBALS['zfsm_inventory_deadline']) ? $GLOBALS['zfsm_inventory_deadline'] - microtime(true) : null;
     $next = array_shift($GLOBALS['test_responses']);
     if (!$next || $next[0] !== $command || $next[1] !== $args) throw new RuntimeException('Unexpected simulated process: '.json_encode([$command,$args]));
+    if ($next[2] instanceof Throwable) throw $next[2];
     return $next[2];
 }
 function expectProcess($command, $args, $output = '', $code = 0) {

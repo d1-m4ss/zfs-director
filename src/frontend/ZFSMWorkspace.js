@@ -684,6 +684,7 @@ function zfsmCreateWorkspace(options) {
         if(job.state==='completed')return '✓ Done';
         if(job.state==='failed')return 'Failed';
         if(job.state==='cancelled')return 'Cancelled';
+        if(job.state==='recovery_required'&&job.type==='replication'&&job.verification?.error_code==='identity_changed')return 'Needs review: source or destination changed';
         if(job.state==='recovery_required')return 'Interrupted: check the '+(job.type==='replication'?'destination':'snapshots');
         return String(job.state);
     }

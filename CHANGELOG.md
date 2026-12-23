@@ -1,3 +1,13 @@
+### 2026.12.23.1
+
+A replication job of a large dataset tree, once queued, no longer stops before the transfer because reading the snapshot lists took longer than 15 seconds, which could happen on slow or busy disks when the ZFS metadata was not cached. A running job now allows up to 90 seconds for each source and destination snapshot list and up to 45 seconds for the interrupted-receive check, for local and SSH destinations. The interrupted-receive check reads only filesystems and volumes instead of every snapshot. "Inspect before running" and the replication review keep the 15-second limit per check, so on a cold cache a manual start may need a second try once the first check has warmed it.
+
+If one of these checks still times out, the message names it, for example `ZFS inventory timed out while running zfs (destination snapshot inventory)`. Snapshot selection, lineage checks and the transfer itself are unchanged.
+
+A replication that fails before Syncoid is started, for example because such a check timed out, is now shown in Jobs as Failed with its reason instead of "Interrupted: check the destination", because nothing was sent; a changed source or destination identity and any failure after Syncoid was started still ask for an inspection, and the identity case is now labelled "Needs review: source or destination changed".
+
+ZFS Director: based on ZFS Master by Carlos Rodriguez (IkerSaint). GPL-2.0-or-later. Settings and recovery state retain their namespace. Background services start automatically after successful validation. Uninstall stops Director services and preserves settings, Jobs and recovery data.
+
 ### 2026.12.20.3
 
 Pool warnings sent to Unraid notifications are quieter and more accurate. A replication that is queued or running is no longer reported as "last run not verified" or "no verified copy for longer than expected" while it is still working; a run stuck for longer than the alert limit is still reported. When the warning list of a pool changes several times within five minutes at the same severity, one notification is sent with the settled list after the five minutes instead of one per change; a change of severity is still sent immediately, and recovery clears the state without a notification. Destination snapshots that are newer than the newest common snapshot still block replication, because Director never rolls the destination back.

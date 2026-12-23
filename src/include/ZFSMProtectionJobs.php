@@ -335,10 +335,12 @@ function zfsmProtectionSweepRuntimeQueue(): void {
 function zfsmRunProtectionJob(array $job): void {
     $job=zfsmReadJob($job['id']);if(zfsmJobProblem($job)||!in_array($job['state'],['queued','running'],true))return;
     $locks=zfsmProtectionExecutionLocks(zfsmJobLane($job));if($locks===null)return;[$lock,$laneLock]=$locks;
-    $mutation=null;$audit=null;$out=null;
+    $mutation=null;$audit=null;$out=null;$unsent=false;
     // Known before anything can throw, so the compensating audit below always has its fields.
     $quiet=$job['type']==='policy'&&($job['trigger']??'')==='schedule';$auditFields=['job_id'=>$job['id'],'source'=>$job['source'],'target'=>$job['target']];
     try{if(!zfsmProtectionRecoverJob($job))return;
+        // From here until Syncoid is launched a replication has sent nothing (zfsmSyncoidExecute clears this).
+        $unsent=$job['type']==='replication';
         // Administrative requests take mutation then config locks. Publish the
         // running reservation under that same order before releasing mutation.
         $mutation=zfsmAcquireOperationLock($GLOBALS['plugin_lock'],true);if($mutation===null)return;
@@ -356,7 +358,7 @@ function zfsmRunProtectionJob(array $job): void {
         // run is listed in Jobs, so only it gets an "Open in Jobs" link.
         if($job['type']==='policy')zfsmOperationLockDescribe('Snapshot policy',$job['source'],($job['trigger']??'')==='manual'?$job['id']:null);
         if($job['type']==='replication'){flock($mutation,LOCK_UN);fclose($mutation);$mutation=null;}
-        $out=$job['type']==='policy'?zfsmSanoidExecute($job):zfsmSyncoidExecute($job);
+        $out=$job['type']==='policy'?zfsmSanoidExecute($job):zfsmSyncoidExecute($job,$unsent);
         // A scheduled check's outcome is only known now; promote before recording anything
         // non-idle, so Finish below writes straight to the durable journal (REL-002). A cancel
         // requested meanwhile also keeps the job visible even if sanoid still reports idle.
@@ -370,8 +372,8 @@ function zfsmRunProtectionJob(array $job): void {
         // silently discarding it behind a generic "recovery_required". It still ends up in the
         // tmpfs copy, not durable, but stays inspectable and protected from the idle sweep.
         if($out!==null){try{zfsmProtectionFinish($job['id'],$out);}catch(Throwable$finishError){}}
-        else{try{zfsmProtectionPromoteJob($job['id']);}catch(Throwable$promoteError){}zfsmProtectionFinish($job['id'],['outcome'=>'recovery_required','reason'=>$e->getMessage(),'exit_code'=>null]);}
-        if($audit===null&&!empty($quiet)){$audit=zfsmAuditBegin('protectionexecute',$auditFields);}if($audit!==null)zfsmAuditFinish($audit,['status'=>'recovery_required','reason'=>'Protection execution requires inspection.']);
+        else{try{zfsmProtectionPromoteJob($job['id']);}catch(Throwable$promoteError){}zfsmProtectionFinish($job['id'],['outcome'=>$unsent?'failed':'recovery_required','reason'=>$e->getMessage(),'exit_code'=>null]+($e instanceof ZFSMReplicationIdentityChanged?['error_code'=>'identity_changed']:[]));}
+        if($audit===null&&!empty($quiet)){$audit=zfsmAuditBegin('protectionexecute',$auditFields);}if($audit!==null)zfsmAuditFinish($audit,$unsent?['status'=>'failed','reason'=>$e->getMessage()]:['status'=>'recovery_required','reason'=>'Protection execution requires inspection.']);
     }
     finally{unset($GLOBALS['zfsm_operation_lock_handle']);if(is_resource($mutation)){zfsmOperationLockForget();flock($mutation,LOCK_UN);fclose($mutation);}flock($laneLock,LOCK_UN);fclose($laneLock);flock($lock,LOCK_UN);fclose($lock);}
 }
