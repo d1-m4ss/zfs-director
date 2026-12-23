@@ -15,7 +15,7 @@
     "src/frontend/ZFSMProtection.js": "4eccb69070a8df1288256b628cea874408f7781943d9d5136cba71754f5584e0",
     "src/frontend/ZFSMSnapshots.js": "c9f964c700196e31fa6298e6e43c357ca058a8a9dc3fc45c4525e35b04807b85",
     "src/frontend/ZFSMWorkspace.css": "6bdb81983f149f237673c6136c47661da573ae892b394cad953fef95a4421115",
-    "src/frontend/ZFSMWorkspace.js": "20e67fd609e82e2a8b9316e8a7246741ac46d2790ef08e1f729e3d8628cc2b90",
+    "src/frontend/ZFSMWorkspace.js": "6fa4230b73416d4b7556c287bd75b272e8c59b0e793d1c65647cab89feec24de",
     "docs/preview/data.mjs": "86b3850d349451716ea3d78f0d50eca72d5b8518d9ceac47ef541aa8b99590fd",
     "docs/preview/server.mjs": "42b46c6e56e6cfa324b57bcf3050343611387b893c1367b5b1a072db197fab0e",
     "docs/preview/capture.mjs": "011bcbe0873a33878353c7afd2c414e39e69fc415a8211a69972302c2c7624d4"
