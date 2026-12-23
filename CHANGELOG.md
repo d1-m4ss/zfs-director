@@ -1,3 +1,11 @@
+### 2026.12.23.2
+
+Restoring files from a snapshot copies only the selected files and folders. Before, a restore also brought along the other files, hidden files and folders lying directly in the snapshot root (folders without their contents): restoring one `notes.txt` into a new folder could add its neighbours as well. When restoring to the original location or an existing folder, the extra entries were not placed among the current files but could be left in the `.zfsm-restore-<id>` folder. The restored folder still takes the owner, permissions and times of the snapshot root, and the copy check before publication still compares them.
+
+The "Stop processes" button in the destroy review no longer offers to stop Samba client connections and helpers. Samba renames its child processes after the client address, service or domain (for example `smbd[10.0.0.5]`, `smbd-notifyd`, `wb[WORKGROUP]`, `wb-idmap`), and these names were not matched against the protected list; they are now protected like `smbd` itself.
+
+ZFS Director: based on ZFS Master by Carlos Rodriguez (IkerSaint). GPL-2.0-or-later. Settings and recovery state retain their namespace. Background services start automatically after successful validation. Uninstall stops Director services and preserves settings, Jobs and recovery data.
+
 ### 2026.12.23.1
 
 A replication job of a large dataset tree, once queued, no longer stops before the transfer because reading the snapshot lists took longer than 15 seconds, which could happen on slow or busy disks when the ZFS metadata was not cached. A running job now allows up to 90 seconds for each source and destination snapshot list and up to 45 seconds for the interrupted-receive check, for local and SSH destinations. The interrupted-receive check reads only filesystems and volumes instead of every snapshot. "Inspect before running" and the replication review keep the 15-second limit per check, so on a cold cache a manual start may need a second try once the first check has warmed it.
