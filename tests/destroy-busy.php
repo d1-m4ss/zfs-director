@@ -57,5 +57,8 @@ check('signalling refuses processes absent from the fresh scan, with a changed s
     foreach(['dockerd','containerd-shim','smbd','sshd','libvirtd','emhttpd']as$name)same(true,in_array($name,zfsmProtectedProcessNames(),true),$name);
     $row=['dataset'=>'cache/data','kind'=>'open_file','mountpoint'=>'/mnt/cache/data','namespace'=>'host','pid'=>600,'start'=>'5','command'=>'dockerd','container'=>null];
     same([],zfsmDestroyStoppableBlockers(['blockers'=>[$row]]));
+    // Samba renames its children after the client address, the service or the domain.
+    foreach(['smbd[10.0.0.5]','smbd[10.0.0.15','smbd-notifyd','smbd-cleanupd','wb[WORKGROUP]','wb-idmap','wb: check cache']as$name)same([],zfsmDestroyStoppableBlockers(['blockers'=>[array_replace($row,['command'=>$name])]]),$name);
+    foreach(['smbdog','wbtool','bash']as$name)same(['600:5'],array_keys(zfsmDestroyStoppableBlockers(['blockers'=>[array_replace($row,['command'=>$name])]])),$name);
 });
 finishTests();

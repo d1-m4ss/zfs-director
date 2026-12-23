@@ -46,6 +46,21 @@ def new_restore():
     r,_=run(a|{'op':'restore','plan':p});assert r[-1]['phase']=='completed'
     assert sha(t/'restored'/'notes.txt')==sha(s/'notes.txt');assert sha(t/'restored'/'folder'/'Привет мир.txt')==sha(s/'folder'/'Привет мир.txt');st=(t/'restored'/'notes.txt').stat();assert (st.st_uid,st.st_gid,st.st_mode&0o777)==(99,100,0o640)
     assert not (t/('.zfsm-restore-'+a['id'])).exists()
+def tree(p):return sorted(str(x.relative_to(p)) for x in pathlib.Path(p).rglob('*'))
+def only_selection():
+    # A selection of one entry must not bring its neighbours from the snapshot root along.
+    def fill(s):
+        (s/'other.txt').write_text('NOT SELECTED');(s/'.hidden').write_text('NOT SELECTED');(s/'другая папка').mkdir();(s/'folder'/'sub dir').mkdir();(s/'folder'/'sub dir'/'deep.txt').write_text('deep')
+        os.chown(s,99,100);s.chmod(0o750);os.utime(s,(1700000000,1700000000))
+    for selection,expected in [(['notes.txt'],['notes.txt']),(['folder/Привет мир.txt'],['folder','folder/Привет мир.txt']),(['folder/sub dir'],['folder','folder/sub dir','folder/sub dir/deep.txt']),(['empty'],['empty'])]:
+        d,s,t,a=fixture();fill(s);p=run(a|{'op':'plan','selection':selection,'mode':'new','target':'restored'})[0][0]
+        r,_=run(a|{'op':'restore','plan':p});assert r[-1]['phase']=='completed';assert tree(t/'restored')==expected,(selection,tree(t/'restored'))
+        st=(t/'restored').stat();assert (st.st_uid,st.st_gid,st.st_mode&0o777,int(st.st_mtime))==(99,100,0o750,1700000000),st
+        copied=[x['percent'] for x in r];assert copied==sorted(copied),copied
+        shutil.rmtree(d)
+    d,s,t,a=fixture();fill(s);dest=t/'live';dest.mkdir();(dest/'notes.txt').write_text('ORIGINAL');(dest/'other.txt').write_text('KEEP')
+    p=run(a|{'op':'plan','selection':['notes.txt'],'mode':'overwrite','target':'live'})[0][0];r,_=run(a|{'op':'restore','plan':p});assert r[-1]['phase']=='completed'
+    assert tree(dest)==['notes.txt','other.txt'] and (dest/'other.txt').read_text()=='KEEP';kept=t/('.zfsm-restore-'+a['id']);assert tree(kept/'data')==[],tree(kept/'data');assert tree(kept/'replaced')==['notes.txt']
 def overwrite():
     d,s,t,a=fixture();dest=t/'live';dest.mkdir();(dest/'notes.txt').write_text('ORIGINAL');(dest/'unrelated').write_text('KEEP');before=sha(dest/'notes.txt')
     p=run(a|{'op':'plan','selection':['folder','notes.txt'],'mode':'overwrite','target':'live'})[0][0];r,_=run(a|{'op':'restore','plan':p});assert r[-1]['phase']=='completed';assert sha(dest/'notes.txt')==sha(s/'notes.txt');assert (dest/'unrelated').read_text()=='KEEP';assert sha(t/('.zfsm-restore-'+a['id'])/'replaced'/'notes.txt')==before
@@ -232,6 +247,7 @@ def main():
     test('Perl openat2 real files, symlinks and traversal refusal',native_open)
     test('real ZIP contents SHA-256 streaming ownership token and cleanup',archive)
     test('real new restore SHA-256 Unicode permissions ownership and cleanup',new_restore)
+    test('restore copies only the selected entries and the metadata of the snapshot root',only_selection)
     test('overwrite keeps originals and unrelated files; no implicit retry',overwrite)
     test('changed conflicts and destination symlinks fail before publication',conflict_change)
     test('replaced filesystem root is rejected by inode identity',root_replaced)
