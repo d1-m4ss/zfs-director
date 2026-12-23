@@ -61,6 +61,15 @@ def only_selection():
     d,s,t,a=fixture();fill(s);dest=t/'live';dest.mkdir();(dest/'notes.txt').write_text('ORIGINAL');(dest/'other.txt').write_text('KEEP')
     p=run(a|{'op':'plan','selection':['notes.txt'],'mode':'overwrite','target':'live'})[0][0];r,_=run(a|{'op':'restore','plan':p});assert r[-1]['phase']=='completed'
     assert tree(dest)==['notes.txt','other.txt'] and (dest/'other.txt').read_text()=='KEEP';kept=t/('.zfsm-restore-'+a['id']);assert tree(kept/'data')==[],tree(kept/'data');assert tree(kept/'replaced')==['notes.txt']
+def root_drift_detected():
+    # The check before publication compares the staged root with the snapshot root, not only the selected entries.
+    missed=[]
+    for name,drift in [('mtime',lambda x:os.utime(x,(1600000000,1600000000))),('mode',lambda x:x.chmod(0o711)),('owner',lambda x:os.chown(x,98,98))]:
+        d,s,t,a=fixture();s.chmod(0o755);os.utime(s,(1700000000,1700000000));p=run(a|{'op':'plan','selection':['notes.txt'],'mode':'new','target':'restored'})[0][0]
+        h,event=wrapper(a|{'op':'restore','plan':p},phase='verifying');data=t/('.zfsm-restore-'+a['id'])/'data';drift(data);os.kill(h.pid,signal.SIGCONT);h.wait(timeout=10);out,err=h.stdout.read(),h.stderr.read()
+        if not (h.returncode!=0 and b'Copied files differ from the snapshot' in out+err and not (t/'restored').exists() and data.exists()):missed.append(name)
+        shutil.rmtree(d)
+    assert not missed,missed
 def overwrite():
     d,s,t,a=fixture();dest=t/'live';dest.mkdir();(dest/'notes.txt').write_text('ORIGINAL');(dest/'unrelated').write_text('KEEP');before=sha(dest/'notes.txt')
     p=run(a|{'op':'plan','selection':['folder','notes.txt'],'mode':'overwrite','target':'live'})[0][0];r,_=run(a|{'op':'restore','plan':p});assert r[-1]['phase']=='completed';assert sha(dest/'notes.txt')==sha(s/'notes.txt');assert (dest/'unrelated').read_text()=='KEEP';assert sha(t/('.zfsm-restore-'+a['id'])/'replaced'/'notes.txt')==before
@@ -248,6 +257,7 @@ def main():
     test('real ZIP contents SHA-256 streaming ownership token and cleanup',archive)
     test('real new restore SHA-256 Unicode permissions ownership and cleanup',new_restore)
     test('restore copies only the selected entries and the metadata of the snapshot root',only_selection)
+    test('a changed root of the staged copy fails the check before publication',root_drift_detected)
     test('overwrite keeps originals and unrelated files; no implicit retry',overwrite)
     test('changed conflicts and destination symlinks fail before publication',conflict_change)
     test('replaced filesystem root is rejected by inode identity',root_replaced)
