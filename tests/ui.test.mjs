@@ -62,6 +62,47 @@ test('scan text is rendered as text, never executable HTML', () => {
     try {assert.equal(root.querySelector('img'),null);assert.ok(root.textContent.includes('<img'));}
     finally {instance.window.close();}
 });
+test('pool status table keeps vdev groups labelled instead of flattening them', () => {
+    const d=diagnostic();
+    d.status.rows=[
+        {name:'cache',state:'ONLINE',read:'0',write:'0',cksum:'0',depth:0,section:'data'},
+        {name:'mirror-0',state:'ONLINE',read:'0',write:'0',cksum:'0',depth:1,section:'data'},
+        {name:'disk1',state:'ONLINE',read:'0',write:'0',cksum:'0',depth:2,section:'data'},
+        {name:'nvme-log',state:'ONLINE',read:'0',write:'0',cksum:'0',depth:1,section:'logs'},
+        {name:'nvme-cache',state:'ONLINE',read:'0',write:'0',cksum:'0',depth:1,section:'cache'},
+        {name:'spare1',state:'AVAIL',read:'0',write:'0',cksum:'0',depth:1,section:'spares'},
+        {name:'special-mirror',state:'ONLINE',read:'0',write:'0',cksum:'0',depth:1,section:'special'},
+        {name:'special1',state:'ONLINE',read:'0',write:'0',cksum:'0',depth:2,section:'special'},
+        {name:'dedup1',state:'ONLINE',read:'0',write:'0',cksum:'0',depth:1,section:'dedup'}
+    ];
+    const {instance,root}=view(d);
+    try {
+        const body=root.querySelector('.zfsm-status-table tbody');
+        const kinds=[...body.children].map(tr=>tr.classList.contains('zfsm-vdev-section')
+            ? '['+tr.querySelector('th').textContent+']'
+            : tr.dataset.vdevSection+':'+tr.querySelector('td').textContent);
+        assert.deepEqual(kinds,['data:cache','data:mirror-0','data:disk1','[logs]','logs:nvme-log','[cache]','cache:nvme-cache','[spares]','spares:spare1','[special]','special:special-mirror','special:special1','[dedup]','dedup:dedup1']);
+        const headings=root.querySelectorAll('.zfsm-vdev-section th');
+        assert.equal(headings.length,5);
+        for(const th of headings){assert.equal(th.getAttribute('scope'),'colgroup');assert.equal(th.colSpan,5);}
+        const specialMirror=[...body.querySelectorAll('tr')].find(tr=>tr.dataset.vdevSection==='special'&&!tr.classList.contains('zfsm-vdev-section'));
+        assert.equal(specialMirror.querySelector('td').style.paddingLeft,'24px');
+    } finally {instance.window.close();}
+});
+test('pool status leaves plain data pools unchanged and renders section text safely', () => {
+    const plain=view(diagnostic());
+    try {
+        assert.equal(plain.root.querySelectorAll('.zfsm-vdev-section').length,0);
+        assert.equal(plain.root.querySelectorAll('.zfsm-status-table tbody tr').length,2);
+    } finally {plain.instance.window.close();}
+    const d=diagnostic();
+    d.status.rows=[{name:'cache',state:'ONLINE',read:'0',write:'0',cksum:'0',depth:0,section:'data'},{name:'odd',state:'ONLINE',read:'0',write:'0',cksum:'0',depth:1,section:'<img src=x>'}];
+    const hostile=view(d);
+    try {
+        assert.equal(hostile.root.querySelector('img'),null);
+        assert.equal(hostile.root.querySelector('.zfsm-vdev-section th').textContent,'<img src=x>');
+    } finally {hostile.instance.window.close();}
+});
 
 async function workspace(initial = diagnostic()) {
     const instance=dom(),w=instance.window,root=w.document.getElementById('root'),timers=new Map(),calls=[];

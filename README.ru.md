@@ -174,6 +174,10 @@ Overview начинается с карточки **Status**: здоровье p
 
 ![Workspace с полностью сгенерированными datasets](docs/images/datasets.png)
 
+Таблица статуса **Pool & Scrub** сохраняет секции vdev отдельно: устройства `logs`, `cache`, `spares`, `special` и `dedup` показываются под подписанными строками секций, а не на отступе устройств данных; исходный текст `zpool status` по-прежнему доступен под таблицей.
+
+![Статус пула с подписанными секциями vdev](docs/images/pool-status.png)
+
 <details>
 <summary>Другие темы и узкий экран</summary>
 

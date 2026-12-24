@@ -174,6 +174,10 @@ The interface uses a dense, neutral zinc palette with consistent semantic colour
 
 ![Dataset workspace with synthetic projects and storage statistics](docs/images/datasets.png)
 
+The **Pool & Scrub** status table keeps native vdev groups separate: devices in `logs`, `cache`, `spares`, `special` and `dedup` appear under labelled section rows instead of the data-vdev indentation, and the raw `zpool status` output stays available below the table.
+
+![Pool status with labelled vdev sections](docs/images/pool-status.png)
+
 <details>
 <summary>Other themes and a narrow screen</summary>
 

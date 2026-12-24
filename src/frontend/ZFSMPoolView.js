@@ -69,10 +69,18 @@ function zfsmRenderPoolDiagnostics(container, diagnostic, type, options = {}) {
         container.append(list);
     }
     const columns=type==='status'?['NAME','STATE','READ','WRITE','CKSUM']:['NAME','SIZE','ALLOC','FREE','CKPOINT','EXPANDSZ','FRAG','CAP','DEDUP','HEALTH','ALTROOT'];
-    const wrap=node('div',undefined,'zfsm-table-wrap'),table=node('table',undefined,'zfsm-table zfsm-readable-table '+(type==='status'?'zfsm-status-table':'zfsm-pool-information-table')),head=node('thead'),hr=node('tr'),body=node('tbody');
+    const wrap=node('div',undefined,'zfsm-table-wrap'),table=node('table',undefined,'zfsm-table zfsm-readable-table '+(type==='status'?'zfsm-status-table':'zfsm-pool-information-table')),head=node('thead'),hr=node('tr'),body=node('tbody');let seenSection=null;
     for(const label of columns){const th=node('th',label);th.scope='col';hr.append(th);}head.append(hr);table.append(head,body);wrap.append(table);container.append(wrap);
     for(const row of Array.isArray(part.rows)?part.rows:[]) {
-        const tr=node('tr');
+        const section=typeof row.section==='string'&&row.section!==''?row.section:'data';
+        if(type==='status'&&section!==seenSection){
+            if(seenSection!==null||section!=='data'){
+                const heading=node('tr',undefined,'zfsm-vdev-section');heading.dataset.section=section;
+                const cell=node('th',section);cell.scope='colgroup';cell.colSpan=columns.length;heading.append(cell);body.append(heading);
+            }
+            seenSection=section;
+        }
+        const tr=node('tr');tr.dataset.vdevSection=section;
         const badCounters=['read','write','cksum'].some(key=>parseFloat(row[key])>0);
         const state=String(type==='status'?row.state:row.health||'');
         const badState=state!==''&&state!=='-'&&!['ONLINE','AVAIL','AVAILABLE','INUSE'].includes(state);

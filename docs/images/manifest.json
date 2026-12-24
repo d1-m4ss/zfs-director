@@ -10,15 +10,15 @@
     "src/frontend/ZFSMForms.js": "3ea3651a212fcfd57394fe4bcfae4e1130cf9ce531b4ee470641f2636c968f8d",
     "src/frontend/ZFSMInventory.js": "61d9741d4429f10c92fd6dfb02eda2440c35f8e94f880ff2585e17a94c8e15e0",
     "src/frontend/ZFSMOverview.js": "fdefc078916aa3deae7ef9798ae814866c4f6a2969d200f684d2a27bc8457349",
-    "src/frontend/ZFSMPoolView.js": "3e12f339d474213fcaed5642e01978be63c61380d92296c0e4c7c46050f3f22b",
+    "src/frontend/ZFSMPoolView.js": "8152391cebdc2c7f7256c8edf7069693f7613012f6c17752c34ac3a95ffc5adb",
     "src/frontend/ZFSMProtection.css": "5497bda9ea2f9e4892df8d5f33ba5be96b9545eafbab08402bc931025d759c78",
     "src/frontend/ZFSMProtection.js": "4eccb69070a8df1288256b628cea874408f7781943d9d5136cba71754f5584e0",
     "src/frontend/ZFSMSnapshots.js": "c9f964c700196e31fa6298e6e43c357ca058a8a9dc3fc45c4525e35b04807b85",
-    "src/frontend/ZFSMWorkspace.css": "6bdb81983f149f237673c6136c47661da573ae892b394cad953fef95a4421115",
+    "src/frontend/ZFSMWorkspace.css": "8605fbe8a58b2c3d4109771e8d52fbf028214319cb44655b939b6c1edb67e12f",
     "src/frontend/ZFSMWorkspace.js": "6fa4230b73416d4b7556c287bd75b272e8c59b0e793d1c65647cab89feec24de",
-    "docs/preview/data.mjs": "86b3850d349451716ea3d78f0d50eca72d5b8518d9ceac47ef541aa8b99590fd",
+    "docs/preview/data.mjs": "270e862162281a236f322171e2902a60957e58e526ef7d6e6aaa59b787cc9a6a",
     "docs/preview/server.mjs": "42b46c6e56e6cfa324b57bcf3050343611387b893c1367b5b1a072db197fab0e",
-    "docs/preview/capture.mjs": "011bcbe0873a33878353c7afd2c414e39e69fc415a8211a69972302c2c7624d4"
+    "docs/preview/capture.mjs": "55a57f0101c02c891b862e628b84b828621ad547a764641e8188ab3398e6c506"
   },
   "capture": {
     "platform": "darwin",
@@ -148,9 +148,18 @@
       }
     },
     {
+      "file": "pool-status.png",
+      "sha256": "3cd7260ac85ea743a3fb6b0b9c26649e0daa340d3f392278307dce7bbf3e7ed2",
+      "bytes": 92543,
+      "viewport": {
+        "width": 1440,
+        "height": 980
+      }
+    },
+    {
       "file": "theme-gray.png",
-      "sha256": "f89289b19c74cddba0b4df0bb79cd6d0fa672c85c67ded8ab7161e454485b333",
-      "bytes": 70632,
+      "sha256": "6b6c289cac3d887e235a06d9024239a3937d0f30e6567ca6ac9b5c5a83cd486a",
+      "bytes": 70630,
       "viewport": {
         "width": 1440,
         "height": 980
