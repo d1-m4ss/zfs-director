@@ -381,6 +381,57 @@ function zfsmAuditSyncDirectory(string $directory): void {
     } finally { fclose($handle); }
 }
 
+// Audit files are daily JSONL logs in persistent plugin state. The background
+// service removes daily files older than the retention window once a day.
+// Only exact daily names, regular single-link files inside the verified audit
+// directory are removed; anything else is left untouched and counted.
+function zfsmAuditRetentionDays(): int { return 90; }
+function zfsmAuditRetentionSweep($now = null, $days = null): array {
+    $now = $now ?? time(); $days = $days ?? zfsmAuditRetentionDays();
+    if (!is_int($now) || $now <= 0 || !is_int($days) || $days < 1) throw new InvalidArgumentException('Invalid audit retention request');
+    $report = ['status'=>'ok','checked_at'=>$now,'days'=>$days,'cutoff'=>gmdate('Y-m-d', $now - $days * 86400),'removed'=>0,'bytes'=>0,'kept'=>0,'skipped'=>0,'failed'=>0];
+    $directory = zfsmAuditStorage(false);
+    if ($directory === null) { $report['status']='missing'; return $report; }
+    $lock = zfsmAuditLock($directory, LOCK_EX);
+    try {
+        $names = @scandir($directory);
+        if ($names === false) { $report['status']='unavailable'; return $report; }
+        $cutoff = $report['cutoff'].'.jsonl'; $seen = 0;
+        foreach ($names as $name) {
+            if ($name === '.' || $name === '..' || $name === '.lock') continue;
+            if (++$seen > 4096) { $report['skipped']++; break; }
+            if (preg_match('/^(\d{4})-(\d{2})-(\d{2})\.jsonl$/D', $name, $match) !== 1 || !checkdate((int)$match[2], (int)$match[3], (int)$match[1])) continue;
+            $path = $directory.'/'.$name; clearstatcache(true, $path); $stat = @lstat($path);
+            if (!$stat || is_link($path) || ($stat['mode'] & 0170000) !== 0100000 || $stat['nlink'] !== 1) { $report['skipped']++; continue; }
+            if (strcmp($name, $cutoff) >= 0) { $report['kept']++; continue; }
+            // Recheck the directory chain and the file identity immediately before
+            // unlinking: a replaced path must not redirect cleanup outside the log.
+            if (zfsmAuditStorage(false) !== $directory) { $report['skipped']++; continue; }
+            clearstatcache(true, $path); $again = @lstat($path);
+            if (!$again || is_link($path) || ($again['mode'] & 0170000) !== 0100000 || $again['nlink'] !== 1 || $again['dev'] !== $stat['dev'] || $again['ino'] !== $stat['ino']) { $report['skipped']++; continue; }
+            if (@unlink($path)) { $report['removed']++; $report['bytes'] += (int)$stat['size']; }
+            else $report['failed']++;
+        }
+        if ($report['failed'] || $report['skipped']) $report['status']='partial';
+    } finally { flock($lock, LOCK_UN); fclose($lock); }
+    if ($report['removed'] > 0) try { zfsmAuditSyncDirectory($directory); } catch (Throwable $error) {}
+    return $report;
+}
+// Runs at most once a day per runtime marker; the marker stays in tmpfs.
+function zfsmAuditRetentionRun($now = null, $days = null): array {
+    $now = $now ?? time(); $days = $days ?? zfsmAuditRetentionDays();
+    if (!is_int($now) || $now <= 0 || !is_int($days) || $days < 1) throw new InvalidArgumentException('Invalid audit retention request');
+    $runtime = is_string($GLOBALS['plugin_runtime'] ?? null) && $GLOBALS['plugin_runtime'] !== '' ? $GLOBALS['plugin_runtime'] : null;
+    $marker = $runtime === null ? null : rtrim($runtime, '/').'/audit-retention.json';
+    if ($marker !== null && !is_link($marker) && is_file($marker) && filesize($marker) <= 4096) {
+        $last = json_decode((string)@file_get_contents($marker), true, 4);
+        if (is_array($last) && ($last['version'] ?? null) === 1 && ($last['days'] ?? null) === $days && is_int($last['checked_at'] ?? null) && $now >= $last['checked_at'] && $now - $last['checked_at'] < 86400) return ['status'=>'skipped','checked_at'=>$last['checked_at'],'days'=>$days,'cutoff'=>$last['cutoff'] ?? null,'removed'=>0,'bytes'=>0,'kept'=>0,'skipped'=>0,'failed'=>0,'skipped_due'=>true];
+    }
+    $report = zfsmAuditRetentionSweep($now, $days);
+    if ($marker !== null && $report['status'] !== 'unavailable') { try { zfsmJobAtomicWrite($marker, ['version'=>1] + $report); } catch (Throwable $error) {} }
+    return $report;
+}
+
 function zfsmAuditAppend(array $entry): void {
     $line = json_encode($entry, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)."\n";
     if (strlen($line) > 65536) throw new \RuntimeException('Audit entry too large');
