@@ -64,7 +64,7 @@ function integrationProcess($command,$args,$stdin=null) {
     if($command==='zpool') {
         if($args[0]==='status')return $ok($m['status']);
         if(in_array($args,[['get','-H','-o','value','guid','cache'],['get','-H','-p','-o','value','guid','cache']],true))return $ok($m['pool_guid']??'54321');
-        if($args[0]==='list')return in_array('-v',$args,true)?$ok($m['pool_list']):$ok("cache\t5992338374656\t4518984179712\t1473354194944\tONLINE");
+        if($args[0]==='list')return in_array('-v',$args,true)?$ok($m['pool_list']):$ok("cache\t5992338374656\t4518984179712\t1473354194944\tONLINE\t".($m['pool_guid']??'54321'));
         if($args[0]==='scrub'){$m['scrub_requests']=($m['scrub_requests']??0)+1;integrationSave($m);return $ok();}
     }
     if($command==='zfs') {

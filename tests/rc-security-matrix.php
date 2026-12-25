@@ -64,6 +64,6 @@ check('legacy exclusion spelling loads without losing old snapshot defaults',fun
     $loaded=loadConfig(['general'=>['exclussion'=>'^cache/legacy','snap_pattern'=>'','directory_listing'=>"cache/data\ncache/secure"]]);same('^cache/legacy',$loaded['dataset_exclusion']);same('Y-m-d-His',$loaded['snap_pattern']);same(['cache/data','cache/secure'],$loaded['directory_listing']);same(0,$loaded['destructive_mode']);same([],$GLOBALS['test_calls']);
 });
 check('explicit exclusion overrides legacy spelling and absent configuration defaults safely',function(){
-    same('new',loadConfig(['general'=>['exclussion'=>'old','exclusion'=>'new']])['dataset_exclusion']);$loaded=loadConfig(null);same(30,$loaded['refresh_interval']);same(0,$loaded['destructive_mode']);same([],$loaded['directory_listing']);same([],$GLOBALS['test_calls']);
+    same('new',loadConfig(['general'=>['exclussion'=>'old','exclusion'=>'new']])['dataset_exclusion']);$loaded=loadConfig(null);same(0,$loaded['refresh_hdd']);same(30,$loaded['refresh_ssd']);same(0,$loaded['destructive_mode']);same([],$loaded['directory_listing']);same([],$GLOBALS['test_calls']);
 });
 finishTests();

@@ -12,12 +12,15 @@ function zfsmSettingsKeepIntegration($settings) {
         $file=$GLOBALS['plugin_config']??null;$stored=is_string($file)&&is_file($file)?@parse_ini_file($file,true,INI_SCANNER_NORMAL):null;
         $settings['directory_listing']=is_array($stored)&&is_string($stored['general']['directory_listing']??null)?$stored['general']['directory_listing']:'';
     }
-    if (!is_array($settings) || array_key_exists('sanoid_integration',$settings)) return $settings;
+    // A form from before the per-disk-type intervals sends only refresh_interval: the stored values are kept.
+    $absent=is_array($settings)?array_diff(['sanoid_integration','refresh_hdd','refresh_ssd'],array_keys($settings)):[];
+    if (!$absent) return $settings;
     // Same source zfsmSaveSettings merges into: the stored .cfg, else Unraid's defaults.
     $file=$GLOBALS['plugin_config']??null;$stored=is_string($file)&&is_file($file)?@parse_ini_file($file,true,INI_SCANNER_NORMAL):null;
     $config=is_array($stored)?$stored:(function_exists('parse_plugin_cfg')?parse_plugin_cfg($GLOBALS['plugin'],true):[]);
-    $current=loadConfig(is_array($config)?$config:[])['sanoid_integration']??'0';
-    $settings['sanoid_integration']=(string)$current==='1'?'1':'0';
+    $current=loadConfig(is_array($config)?$config:[]);
+    foreach($absent as$key)$settings[$key]=(string)($current[$key]??'0');
+    if(in_array('sanoid_integration',$absent,true))$settings['sanoid_integration']=$settings['sanoid_integration']==='1'?'1':'0';
     return $settings;
 }
 function zfsmValidateSettings($settings) {
@@ -25,7 +28,8 @@ function zfsmValidateSettings($settings) {
     $errors=[]; $preview=''; $schema=zfsmSettingsSchema(); $allowed=array_keys($schema);
     $optional=array_keys(array_filter($schema,fn($spec)=>!empty($spec['optional'])));
     if (!is_array($settings)) return ['valid'=>false,'errors'=>['settings'=>'Settings must be an object.'],'snapshot_preview'=>''];
-    if (array_diff(array_keys($settings),$allowed)) $errors['settings']='Unknown settings field.';
+    // refresh_interval is no longer a setting; an older page may still send it.
+    if (array_diff(array_keys($settings),$allowed,['refresh_interval'])) $errors['settings']='Unknown settings field.';
     foreach (array_diff($allowed,$optional) as $key) if (!is_string($settings[$key]??null)) $errors[$key]='A text value is required.';
     foreach($optional as $key){
         if(!isset($settings[$key]))continue;
@@ -38,7 +42,7 @@ function zfsmValidateSettings($settings) {
     if(isset($settings['job_retention_days'])&&!in_array($settings['job_retention_days'],['0','1','7','30'],true))$errors['job_retention_days']='Choose 1 day, 7 days, 30 days or Always.';
     if((int)($settings['replication_lag_hours']??24)>8760)$errors['replication_lag_hours']='Use 0–8760 hours; 0 disables replication age alerts.';
     if ($errors) return ['valid'=>false,'errors'=>$errors,'snapshot_preview'=>''];
-    if (!in_array($settings['refresh_interval'],['0','30','60','120','300','900','1800'],true)) $errors['refresh_interval']='Choose a supported refresh interval, for example 30 seconds.';
+    foreach (['refresh_hdd','refresh_ssd','refresh_interval'] as $key) if (array_key_exists($key,$settings)&&!in_array($settings[$key],['0','30','60','120','300','900','1800'],true)) $errors[$key]='Choose a supported refresh interval, for example 30 seconds.';
     foreach (['lazy_load','sanoid_integration','destructive_mode'] as $key) if (!in_array($settings[$key],['0','1'],true)) $errors[$key]='Choose Yes (1) or No (0).';
     if (!ctype_digit($settings['snap_max_days_alert']) || strlen($settings['snap_max_days_alert'])>5 || (int)$settings['snap_max_days_alert']>36500) $errors['snap_max_days_alert']='Use a whole number from 0 to 36500, for example 30.';
     foreach (['exclusion'=>1024,'directory_listing'=>16384,'snap_pattern'=>128,'snap_prefix'=>128] as $key=>$max) {

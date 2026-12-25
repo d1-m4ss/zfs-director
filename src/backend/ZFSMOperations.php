@@ -15,6 +15,7 @@ require_once __ROOT__."/include/ZFSMIdentity.php";
 require_once __ROOT__."/include/ZFSMDestroy.php";
 require_once __ROOT__."/include/ZFSMJobProcess.php";
 require_once __ROOT__."/include/ZFSMJobs.php";
+require_once __ROOT__."/include/ZFSMInventoryStore.php";
 require_once __ROOT__."/include/ZFSMRequestJobs.php";
 require_once __ROOT__."/include/ZFSMDeletionJobs.php";
 require_once __ROOT__."/include/ZFSMJobRunner.php";
@@ -353,7 +354,7 @@ function removeFromDirectoryListing($zdataset) {
 
 function getZFSPools($strict = false) {
 	$ret_pools = array();
-	$result = runProcess('zpool', array('list', '-H', '-p', '-o', 'name,size,alloc,free,health'));
+	$result = runProcess('zpool', array('list', '-H', '-p', '-o', 'name,size,alloc,free,health,guid'));
 	if (($result['code'] ?? 1) !== 0) {
 		if (stripos($result['output'] ?? '', 'no pools available') === false) {
 			$error = 'ZFS Director pool inventory failed: '.($result['output'] ?? 'unknown error');
@@ -365,33 +366,47 @@ function getZFSPools($strict = false) {
 	foreach (preg_split('/\r\n|\r|\n/', trim($result['output'] ?? ''), -1, PREG_SPLIT_NO_EMPTY) ?: array() as $line) {
 		$parts = explode("\t", $line);
 		if (count($parts) < 5 || !zfsmValidPoolName($parts[0])) continue;
-		$ret_pools[$parts[0]] = array('Pool' => $parts[0], 'Health' => $parts[4], 'Name' => '', 'Size' => $parts[1], 'MountPoint' => '', 'Refer' => '', 'Used' => $parts[2], 'Free' => $parts[3], 'Snapshots' => 0, 'Origin' => '');
+		$ret_pools[$parts[0]] = array('Pool' => $parts[0], 'Health' => $parts[4], 'Name' => '', 'Size' => $parts[1], 'MountPoint' => '', 'Refer' => '', 'Used' => $parts[2], 'Free' => $parts[3], 'Snapshots' => 0, 'Origin' => '', 'Guid' => $parts[5] ?? '');
 	}
 	return $ret_pools;
 }
 
 // HTTP inventory must not depend on a running daemon or Unraid's publish flag.
-// The optional pool limits the second, progressive snapshot-loading phase.
-function zfsmReadInventory($config, $include_snapshots = true, $pool = '') {
+// The optional pool limits the second, progressive snapshot-loading phase; $only limits a refresh to named pools.
+function zfsmReadInventory($config, $include_snapshots = true, $pool = '', $only = null) {
+	return zfsmWithInventoryDeadline(fn() => zfsmCollectInventory($config, $include_snapshots, $pool, $only));
+}
+
+function zfsmWithInventoryDeadline(callable $read) {
 	$previous_deadline = $GLOBALS['zfsm_inventory_deadline'] ?? null;
 	$GLOBALS['zfsm_inventory_deadline'] = microtime(true) + 45;
 	try {
-		return zfsmCollectInventory($config, $include_snapshots, $pool);
+		return $read();
 	} finally {
 		if ($previous_deadline === null) unset($GLOBALS['zfsm_inventory_deadline']);
 		else $GLOBALS['zfsm_inventory_deadline'] = $previous_deadline;
 	}
 }
 
-function zfsmCollectInventory($config, $include_snapshots, $pool) {
-	if ($pool !== '' && !zfsmValidPoolName($pool)) throw new InvalidArgumentException('Invalid pool name');
+// The strict pool list is the proof that a record belongs to a pool that is gone.
+function zfsmImportedPools() {
 	$pools = getZFSPools(true);
+	zfsmPruneStoredInventory(array_column($pools, 'Guid'));
+	return $pools;
+}
+
+function zfsmCollectInventory($config, $include_snapshots, $pool, $only = null) {
+	if ($pool !== '' && !zfsmValidPoolName($pool)) throw new InvalidArgumentException('Invalid pool name');
+	$imported = $pools = zfsmImportedPools();
 	if ($pool !== '') {
 		if (!isset($pools[$pool])) throw new RuntimeException('Pool is no longer imported: '.$pool);
 		$pools = array($pool => $pools[$pool]);
+	} elseif ($only !== null) {
+		$pools = array_intersect_key($pools, array_flip($only));
 	}
 	$data = array('pools' => $pools, 'devices' => array(), 'datasets' => array(), 'errors' => array());
 	foreach ($pools as $name => $info) {
+		$started = time();
 		$data['devices'][$name] = getZFSPoolDevices($name);
 		$data['pools'][$name]['Media'] = zfsmPoolMedia($data['devices'][$name]);
 		$tree = zfsmPoolDatasetTree($name, $config['dataset_exclusion'], $config['directory_listing'], $include_snapshots);
@@ -402,8 +417,33 @@ function zfsmCollectInventory($config, $include_snapshots, $pool) {
 		foreach (array('_error', '_snapshot_error') as $key) {
 			if (!empty($tree[$key])) $data['errors'][$name] = ($data['errors'][$name] ?? '').$tree[$key].' ';
 		}
+		$data['pools'][$name]['CheckedAt'] = isset($data['errors'][$name]) ? null : $started;
+		// Only a complete result is kept: a partial or failed one must not hide the last good one.
+		if ($include_snapshots && !isset($data['errors'][$name])) zfsmStoreInventory($name, $info['Guid'], $started,
+			array('mountpoint' => $data['pools'][$name]['MountPoint'], 'snapshots' => $data['pools'][$name]['Snapshots'], 'datasets' => $tree));
 	}
-	return array('op' => $include_snapshots ? 'getAll' : 'getDatasets', 'data' => $data);
+	$answer = array('op' => $include_snapshots ? 'getAll' : 'getDatasets', 'data' => $data);
+	// A limited answer still tells which pools exist, with their current health and capacity.
+	if ($only !== null) $answer['imported'] = $imported;
+	return $answer;
+}
+
+/** Live pool health and capacity with the stored datasets of each pool. Runs no command that reads a disk. */
+function zfsmReadStoredInventory($config) {
+	return zfsmWithInventoryDeadline(function () {
+		$pools = zfsmImportedPools();
+		$data = array('pools' => $pools, 'devices' => array(), 'datasets' => array(), 'errors' => array());
+		foreach ($pools as $name => $info) {
+			$data['devices'][$name] = getZFSPoolDevices($name);
+			$record = zfsmStoredPoolRecord($name, $info['Guid']);
+			$data['pools'][$name]['Media'] = zfsmPoolMedia($data['devices'][$name]);
+			$data['pools'][$name]['MountPoint'] = $record['mountpoint'] ?? '';
+			$data['pools'][$name]['Snapshots'] = $record['snapshots'] ?? null;
+			$data['pools'][$name]['CheckedAt'] = $record['checked_at'] ?? null;
+			$data['datasets'][$name] = $record['datasets'] ?? new stdClass();
+		}
+		return array('op' => 'getAll', 'stored' => true, 'data' => $data);
+	});
 }
 
 function getZFSPoolDevices($zpool) {

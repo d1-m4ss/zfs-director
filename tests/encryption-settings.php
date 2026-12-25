@@ -2,7 +2,7 @@
 require '/app/harness.php';
 function parse_plugin_cfg($plugin, $sections) { return is_file($GLOBALS['plugin_config']) ? parse_ini_file($GLOBALS['plugin_config'], true, INI_SCANNER_RAW) : []; }
 $GLOBALS['plugin_config']='/settings.cfg';
-function settingsFixture($overrides=[]) { return array_merge(['refresh_interval'=>'30','lazy_load'=>'0','sanoid_integration'=>'0','destructive_mode'=>'0','exclusion'=>'','directory_listing'=>'','snap_max_days_alert'=>'30','snap_pattern'=>'Y-m-d-His','snap_prefix'=>'auto-'],$overrides); }
+function settingsFixture($overrides=[]) { return array_merge(['refresh_hdd'=>'30','refresh_ssd'=>'30','lazy_load'=>'0','sanoid_integration'=>'0','destructive_mode'=>'0','exclusion'=>'','directory_listing'=>'','snap_max_days_alert'=>'30','snap_pattern'=>'Y-m-d-His','snap_prefix'=>'auto-'],$overrides); }
 check('inventory carries encryption, mount, GUID and space accounting', function() {
     foreach (['encryptionroot','mounted','keyformat','guid','usedbydataset','usedbychildren','usedbyrefreservation','refquota','reservation','refreservation','dedup'] as $property) if(!in_array($property,zfsmDatasetColumns(),true))throw new RuntimeException('Missing '.$property);
     if(!in_array('guid',zfsmSnapshotColumns(),true))throw new RuntimeException('Missing snapshot GUID');
@@ -50,7 +50,7 @@ check('unknown encryption modes are rejected before process execution',function(
     foreach(['off','garbage',[],null] as $mode){try{cleanZFSCreateDatasetParams(['encryption'=>$mode]);throw new LogicException('Expected invalid encryption');}catch(InvalidArgumentException $error){}}
     same([],$GLOBALS['test_calls']);
 });
-foreach ([['exclusion'=>'['],['snap_prefix'=>'@'],['snap_prefix'=>'bad/name'],['snap_prefix'=>'bad#name'],['snap_prefix'=>'bad;name'],['snap_pattern'=>''],['snap_pattern'=>'c'],['snap_max_days_alert'=>'1.5'],['refresh_interval'=>'31']] as $bad) {
+foreach ([['exclusion'=>'['],['snap_prefix'=>'@'],['snap_prefix'=>'bad/name'],['snap_prefix'=>'bad#name'],['snap_prefix'=>'bad;name'],['snap_pattern'=>''],['snap_pattern'=>'c'],['snap_max_days_alert'=>'1.5'],['refresh_hdd'=>'31']] as $bad) {
     check('invalid settings are atomic '.json_encode($bad),function()use($bad){
         file_put_contents('/settings.cfg',"[general]\nsnap_prefix = \"safe-\"\nunknown = \"preserved\"\n");$before=file_get_contents('/settings.cfg');
         $answer=zfsmSaveSettings(settingsFixture($bad));same([], $answer['succeeded']);same($before,file_get_contents('/settings.cfg'));

@@ -138,7 +138,9 @@ try {
 		case 'diagnosticsbundle':
 			echo json_encode(zfsmDiagnosticBundle(),JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE|JSON_THROW_ON_ERROR);break;
 		case 'protectiondata':
-			echo json_encode(zfsmProtectionData(),JSON_THROW_ON_ERROR);break;
+			// The stored form reads no dataset of a sleeping pool except the named ones; the old form reads all.
+			$live=is_array($_POST['pools']??null)?array_values(array_filter($_POST['pools'],'is_string')):[];
+			echo json_encode(zfsmProtectionData(zfsmPostString('stored')==='1'?$live:null,$zfsm_cfg),JSON_THROW_ON_ERROR);break;
 		case 'protectionpolicypreview':
 			echo json_encode(zfsmSanoidPreview(is_array($_POST['data']??null)?$_POST['data']:[],$request_token),JSON_THROW_ON_ERROR);break;
 		case 'protectionreplicationpreview':
@@ -254,8 +256,16 @@ try {
 			// Use the existing authenticated, CSRF-protected plugin endpoint.
 			$pool = $command === 'inventorysnapshots' ? zfsmPostString('pool') : '';
 			if ($command === 'inventorysnapshots' && $pool === '') throw new InvalidArgumentException('Missing pool name');
-			$answer = zfsmReadInventory($zfsm_cfg, $command === 'inventorysnapshots' || !$zfsm_cfg['lazy_load'], $pool);
+			$only = null;
+			if ($command === 'inventory' && isset($_POST['pools'])) {
+				$only = is_array($_POST['pools']) ? array_values($_POST['pools']) : array(null);
+				foreach ($only as $name) if (!is_string($name) || !zfsmValidPoolName($name)) throw new InvalidArgumentException('Invalid pool name');
+			}
+			$answer = $command === 'inventory' && zfsmPostString('stored') === '1' ? zfsmReadStoredInventory($zfsm_cfg)
+				: zfsmReadInventory($zfsm_cfg, $command === 'inventorysnapshots' || !$zfsm_cfg['lazy_load'], $pool, $only);
 			$answer['config'] = $zfsm_cfg;
+			// CheckedAt is server time; the age on screen must not depend on the browser clock.
+			$answer['now'] = time();
 			// These fields are maps. PHP otherwise emits [] for empty maps,
 			// which violates the client contract even on a healthy pool.
 			foreach (array('pools','devices','datasets','errors') as $key) $answer['data'][$key] = (object)$answer['data'][$key];

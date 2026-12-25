@@ -40,6 +40,7 @@ export async function startIntegration({protection=false,dependencyUsage=false}=
  php.symlink('/app/src','/usr/local/emhttp/plugins/zfs.master.ui');
  php.writeFile('/var/local/emhttp/var.ini','csrf_token="integration-token"\n');
  php.writeFile('/proc/sys/kernel/random/boot_id','synthetic-integration-boot');
+ php.writeFile('/proc/self/mounts','rootfs / rootfs rw 0 0\n');
  php.writeFile('/etc/cron.d/root','0 3 * * 0 /usr/local/emhttp/plugins/dynamix/scripts/zfs_scrub start cache\n');
  const cfg=createModel().config;
  if(protection){
@@ -51,7 +52,8 @@ export async function startIntegration({protection=false,dependencyUsage=false}=
   php.writeFile('/acceptance/protection-permissions.php',"<?php foreach(['/var','/var/log','/var/log/plugins','/usr','/usr/sbin','/usr/local','/usr/local/sbin','/etc','/etc/sanoid','/bin'] as $d)chmod($d,0755);foreach(['/usr/sbin/sanoid','/usr/sbin/syncoid','/usr/local/sbin/update_cron','/bin/bash'] as $p)chmod($p,0755);chmod('/var/log/plugins/unRAID6-Sanoid.plg',0644);chmod('/var/log/plugins/zfs.master.ui.local.plg',0644);chmod('/etc/sanoid/sanoid.defaults.conf',0644);");
   await php.run({scriptPath:'/acceptance/protection-permissions.php'});
  }
- cfg.destructive_mode=1;cfg.lazy_load=0;cfg.sanoid_integration=0;cfg.directory_listing=['cache/__mock__/project'];cfg.refresh_interval=['0','30'].includes(process.env.ZFSM_REFRESH_INTERVAL)?Number(process.env.ZFSM_REFRESH_INTERVAL):0;
+ // With No refresh the page shows only stored results, so the fixture reads on open by default.
+ cfg.destructive_mode=1;cfg.lazy_load=0;cfg.sanoid_integration=0;cfg.directory_listing=['cache/__mock__/project'];cfg.refresh_hdd=cfg.refresh_ssd=['0','30'].includes(process.env.ZFSM_REFRESH_INTERVAL)?Number(process.env.ZFSM_REFRESH_INTERVAL):30;
  if(protection)cfg.sanoid_integration=1;
  php.writeFile('/boot/config/plugins/zfs.master.ui/zfs.master.ui.cfg','[general]\n'+Object.entries(cfg).map(([key,v])=>(key==='dataset_exclusion'?'exclusion':key)+' = "'+String(v).replaceAll('"','\\"')+'"').join('\n')+'\n[future]\nkeep = "preserved"\n');
  php.writeFile('/boot/config/plugins/dynamix/dynamix.cfg','[display]\ntheme="black"\n');

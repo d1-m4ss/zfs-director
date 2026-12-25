@@ -120,7 +120,8 @@ function zfsmAcquireOperationLock($file,$allowBusy=false) {
 // silently dropped in another.
 function zfsmSettingsSchema(): array {
 	return [
-		'refresh_interval'       => ['type' => 'int',    'default' => 30],
+		'refresh_hdd'            => ['type' => 'int',    'default' => 0],
+		'refresh_ssd'            => ['type' => 'int',    'default' => 30],
 		'lazy_load'              => ['type' => 'int',    'default' => 0],
 		'sanoid_integration'     => ['type' => 'bool',   'default' => 0],
 		'destructive_mode'       => ['type' => 'int',    'default' => 0],
@@ -142,6 +143,8 @@ function loadConfig($config) {
 	$config = is_array($config) ? $config : [];
 	$general = is_array($config['general'] ?? null) ? $config['general'] : [];
 	$zfsm_ret = [];
+	// A saved single refresh_interval applies to both disk types until they are set. The old key stays for a downgrade.
+	if (isset($general['refresh_interval'])) $general += ['refresh_hdd' => $general['refresh_interval'], 'refresh_ssd' => $general['refresh_interval']];
 	foreach (zfsmSettingsSchema() as $field => $spec) {
 		$key = $field;
 		if (isset($spec['legacy_key']) && !isset($general[$key]) && isset($general[$spec['legacy_key']]) && $general[$spec['legacy_key']] !== '') {
