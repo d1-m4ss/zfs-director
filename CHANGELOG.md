@@ -1,3 +1,17 @@
+### 2026.12.25.1
+
+Pool status now labels native vdev sections: logs, cache, spares, special and dedup devices appear under explicit group rows instead of sharing the data-vdev indentation; the raw zpool output remains available.
+
+Create dataset can create a Volume (Zvol) with a required size, optional block size and sparse flag, and verifies the native geometry and GUID after creation. Existing Zvols get a Volume size field in Properties with a signed preview, VM, mount, holder and swap consumer checks, a danger-styled shrink confirmation, Destructive Mode required for shrinking, and native size/GUID readback after applying.
+
+Snapshot File Manager now restores safe relative symbolic links as links without following their targets and includes them as Unix symlink entries in ZIP downloads. Local Linux restore allows valid POSIX target names while refusing absolute, escaping, cyclic or special-file targets; ZIP archives additionally reject Windows-unsafe entry names and link targets, and the restore review lists every selected link target explicitly.
+
+Remote SSH replication probes now capture stderr separately from stdout so shell startup warnings on stderr (such as locale warnings) no longer fail receiver inventory readback while exit codes and bounded error diagnostics are preserved on failure.
+
+Administrative audit logs on the flash drive are automatically pruned after 90 days by the background service without touching settings, Jobs or recovery data. Snapshot file search rejects filters longer than 255 bytes before any ZFS or helper call. Settings adds a read-only Compatibility & diagnostics card that reports PHP, kernel, Unraid, OpenZFS, Sanoid and Syncoid versions and downloads a sanitized JSON support bundle with private paths and raw CLI output stripped. Pool status keeps a bounded Observed scan history of changed native scan states, deduplicated by scan header so ongoing scrubs do not rewrite flash state every minute.
+
+ZFS Director: based on ZFS Master by Carlos Rodriguez (IkerSaint). GPL-2.0-or-later. Settings and recovery state retain their namespace. Background services start automatically after successful validation. Uninstall stops Director services and preserves settings, Jobs and recovery data.
+
 ### 2026.12.23.2
 
 Restoring files from a snapshot copies only the selected files and folders. Before, a restore also brought along the other files, hidden files and folders lying directly in the snapshot root (folders without their contents): restoring one `notes.txt` into a new folder could add its neighbours as well. When restoring to the original location or an existing folder, the extra entries were not placed among the current files but could be left in the `.zfsm-restore-<id>` folder. The restored folder still takes the owner, permissions and times of the snapshot root, and the copy check before publication still compares them.
