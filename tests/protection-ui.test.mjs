@@ -157,7 +157,7 @@ test('installed integration stays discoverable when protection data is denied',a
 test('successful Disable preserves OFF state and shows deferred cron synchronization warning',async()=>{
  const warning='Managed definition is disabled. Cron synchronization deferred because another owner needs review.';
  const t=await mount(true,(fields,{data})=>{if(fields.cmd==='protectioncontrolpreview')return {preview_id:'d'.repeat(32),token:'control-signed',review:{type:'definition_control',value:{type:'policy',id:'abc',action:'disable'}}};if(fields.cmd==='protectioncontrol'){data.policies[0].enabled=false;return {succeeded:{abc:'Disabled'},failed:{},scheduler_warning:warning};}});
- try{await t.app.render('policies');click(t.root.querySelector('[data-policy-id=abc]'),'Disable');await wait();click(t.root.querySelector('dialog'),'Confirm disable');await wait();assert.equal(t.root.querySelector('dialog'),null);const row=t.root.querySelector('[data-policy-id=abc]');assert.match(row.cells[3].textContent,/Schedule: paused/);assert.ok([...selectedPanel(row).querySelectorAll('button')].find(b=>b.textContent==='Enable'));assert.equal(t.root.querySelector('[role=alert]')?.textContent,warning);assert.equal(t.calls.filter(c=>c.cmd==='protectioncontrol').length,1);}finally{t.app.stop();t.w.close();}
+ try{await t.app.render('policies');click(t.root.querySelector('[data-policy-id=abc]'),'Disable');await wait();click(t.root.querySelector('dialog'),'Disable');await wait();assert.equal(t.root.querySelector('dialog'),null);const row=t.root.querySelector('[data-policy-id=abc]');assert.match(row.cells[3].textContent,/Schedule: paused/);assert.ok([...selectedPanel(row).querySelectorAll('button')].find(b=>b.textContent==='Enable'));assert.equal(t.root.querySelector('[role=alert]')?.textContent,warning);assert.equal(t.calls.filter(c=>c.cmd==='protectioncontrol').length,1);}finally{t.app.stop();t.w.close();}
 });
 test('collapsed User Script sources use distinct folder names without revealing script contents',async()=>{
  const description='External schedule/script; inspect original file before transfer.',body='#!/bin/bash\nPRIVATE_SCRIPT_BODY_NOT_FOR_GUI';const t=await mount();t.data.scheduler.external=[external({description,script_body:body}),external({id:'weekly-row',source_id:'source-weekly',file:'/boot/config/plugins/user.scripts/scripts/Weekly backup/script',description,script_body:body})];
@@ -229,7 +229,7 @@ for(const operation of ['run','cancel'])test('successful protection '+operation+
  const navigations=[];const t=await mount(true,undefined,{onNavigate:screen=>navigations.push(screen)});try{if(operation==='run'){await t.app.render('policies');click(t.root.querySelector('[data-policy-id=abc]'),'Run now');await wait();click(t.root.querySelector('dialog'),'Run reviewed job');}else{t.data.jobs=[{id:'job-running',type:'policy',state:'running',source:'cache/a',verified_outcome:'running'}];await t.app.render('jobs');click(t.root,'View run');click(t.root.querySelector('dialog'),'Cancel run');}await wait();if(operation==='run'){assert.deepEqual(navigations,[]);const dlg=t.root.querySelector('dialog');assert.ok(dlg,'the run stays in its window');click(dlg,'Open in Jobs');await wait();assert.deepEqual(navigations,['jobs']);assert.equal(t.root.querySelector('dialog'),null);}else{assert.deepEqual(navigations,['jobs']);assert.equal(t.root.querySelector('dialog'),null);}}finally{t.app.stop();t.w.close();}
 });
 test('late definition control cannot close a newer editor or refresh its screen',async()=>{
- let release;const t=await mount(true,fields=>fields.cmd==='protectioncontrol'?new Promise(resolve=>{release=()=>resolve({succeeded:{abc:'Disabled'},failed:{}});}):undefined);try{await t.app.render('policies');click(t.root.querySelector('[data-policy-id=abc]'),'Disable');await wait();click(t.root.querySelector('dialog'),'Confirm disable');await wait();t.app.leave();await t.app.render('policies');click(t.root,'New policy');const newer=t.root.querySelector('dialog'),before=t.calls.length;release();await wait();assert.equal(t.root.querySelector('dialog'),newer);assert.equal(newer.open,true);assert.equal(t.calls.length,before);}finally{t.app.stop();t.w.close();}
+ let release;const t=await mount(true,fields=>fields.cmd==='protectioncontrol'?new Promise(resolve=>{release=()=>resolve({succeeded:{abc:'Disabled'},failed:{}});}):undefined);try{await t.app.render('policies');click(t.root.querySelector('[data-policy-id=abc]'),'Disable');await wait();click(t.root.querySelector('dialog'),'Disable');await wait();t.app.leave();await t.app.render('policies');click(t.root,'New policy');const newer=t.root.querySelector('dialog'),before=t.calls.length;release();await wait();assert.equal(t.root.querySelector('dialog'),newer);assert.equal(newer.open,true);assert.equal(t.calls.length,before);}finally{t.app.stop();t.w.close();}
 });
 test('replication Last verified requires receiver verification, independently of exit or finish time',async()=>{
  const t=await mount();t.data.replications=[{id:'blocked',name:'Undelivered',source:'cache/a',target:'backup/a',owner:'managed',enabled:true,schedule:'0 * * * *',last_job:{finished_at:'2026-10-19T08:00:00Z',verified_outcome:'blocked',verification:{verified:false,exit_code:0}}},{id:'verified',name:'Delivered',source:'cache/a',target:'backup/b',owner:'managed',enabled:true,schedule:'0 * * * *',last_job:{finished_at:'2026-10-19T09:00:00Z',verified_outcome:'up_to_date',verification:{verified:true,exit_code:0}}}];try{await t.app.render('replication');const failed=t.root.querySelector('[data-replication-id=blocked]'),verified=t.root.querySelector('[data-replication-id=verified]');assert.equal(failed.cells[2].querySelector('strong').textContent,'Unknown');assert.equal(verified.cells[2].querySelector('strong').textContent,'2026-10-19T09:00:00Z');click(failed,'Inspect');assert.equal(detailValue(t.root.querySelector('dialog'),'Last verified'),'Unknown');}finally{t.app.stop();t.w.close();}
@@ -613,4 +613,41 @@ test('replication details show the missed-run alert state and its limit',async()
  try{await t.app.render('replication');const shown=id=>{click(t.root.querySelector('[data-replication-id='+id+']'),'Inspect');const dlg=t.root.querySelector('dialog');const value=detailValue(dlg,'Missed-run alert');click(dlg,'Close');return value;};
   assert.deepEqual(['weekly','hourly','day','off','unknown'].map(shown),['On — limit 8 days 18 hours','On — limit 2 hours','On — limit 3 days 1 hour','Off','On']);
  }finally{t.app.stop();t.w.close();}
+});
+
+const kept='Snapshots, datasets and run history are kept.',removal='Removing the definition does not remove snapshots, datasets or history.';
+const job={id:'abc',name:'Projects to backup pool',source:'tank/projects',target:'backup/projects',mode:'remote',user:'root',host:'nas',schedule:'0 3 * * *',enabled:true,owner:'managed'};
+const plan={id:'abc',name:'Data',dataset:'cache/a',enabled:true,autosnap:true,schedule:'* * * * *',hourly:24,daily:7};
+async function control(type,action,definition,warnings=[removal]){
+ const t=await mount(true,(fields,{data})=>{if(fields.cmd==='protectioncontrolpreview')return {preview_id:'d'.repeat(32),token:'control-signed',review:{type:'definition_control',value:{type,id:'abc',action},definition,warnings}};if(fields.cmd==='protectioncontrol')return {succeeded:{abc:'done'},failed:{}};});
+ if(type==='replication')t.data.replications=[{...job,enabled:action!=='enable'}];else t.data.policies[0].enabled=action!=='enable';
+ await t.app.render(type==='policy'?'policies':'replication');
+ click(t.root.querySelector(type==='policy'?'[data-policy-id=abc]':'[data-replication-id=abc]'),action==='remove'?(type==='policy'?'Remove policy':'Remove job'):action==='enable'?'Enable':'Disable');await wait();
+ return {t,dlg:t.root.querySelector('dialog')};
+}
+for(const [type,action,title,change,confirm]of [
+ ['replication','remove','Remove replication job','The job is removed and will not run again','Remove job'],
+ ['replication','disable','Disable replication job','Scheduled runs stop until the job is enabled again','Disable'],
+ ['replication','enable','Enable replication job','Scheduled runs start again','Enable'],
+ ['policy','remove','Remove snapshot policy','The policy is removed and will not run again','Remove policy'],
+ ['policy','disable','Disable snapshot policy','Scheduled snapshots stop until the policy is enabled again','Disable'],
+ ['policy','enable','Enable snapshot policy','Scheduled snapshots start again','Enable'],
+])test('control review is readable: '+title,async()=>{
+ const {t,dlg}=await control(type,action,type==='policy'?plan:job);try{
+  assert.equal(dlg.querySelector('h2').textContent,title);assert.equal(dlg.querySelector('pre'),null);assert.doesNotMatch(dlg.textContent,/[{}]|undefined|\[object/);
+  assert.equal(detailValue(dlg,'Change'),change);
+  if(type==='replication'){assert.equal(detailValue(dlg,'Name'),job.name);assert.equal(detailValue(dlg,'Source'),'tank/projects');assert.equal(detailValue(dlg,'Destination'),'root@nas:backup/projects');assert.equal(detailValue(dlg,'Schedule'),'Daily at 03:00');}
+  else{assert.equal(detailValue(dlg,'Name'),'Data');assert.equal(detailValue(dlg,'Dataset'),'cache/a');assert.match(detailValue(dlg,'Retention'),/24 hours \(hourly\)/);assert.ok(detailValue(dlg,'Snapshot creation'));assert.notEqual(detailValue(dlg,'Snapshot creation'),'Paused');}
+  assert.equal(dlg.textContent.includes(kept),action==='remove');assert.equal(dlg.textContent.includes(removal),false);
+  const b=[...dlg.querySelectorAll('button')].at(-1);assert.equal(b.textContent,confirm);assert.equal(b.classList.contains('zfsm-danger'),action==='remove');
+  b.click();await wait();assert.deepEqual({...t.calls.find(c=>c.cmd==='protectioncontrol')},{cmd:'protectioncontrol',preview_id:'d'.repeat(32),token:'control-signed'});
+ }finally{t.app.stop();t.w.close();}
+});
+test('control review survives missing fields and keeps other backend warnings',async()=>{
+ for(const [type,definition]of [['replication',undefined],['replication',{name:{},source:null,target:[],schedule:{kind:'daily'},mode:'remote'}],['policy',{}]]){
+  const {t,dlg}=await control(type,'disable',definition,[removal,'Another owner needs review.',{},null]);try{assert.doesNotMatch(dlg.textContent,/undefined|\[object|null/);assert.match(dlg.textContent,/Another owner needs review\./);}finally{t.app.stop();t.w.close();}
+ }
+});
+test('a policy without snapshot creation does not promise snapshots',async()=>{
+ const {t,dlg}=await control('policy','enable',{...plan,autosnap:false});try{assert.equal(detailValue(dlg,'Change'),'Scheduled policy checks start again');}finally{t.app.stop();t.w.close();}
 });

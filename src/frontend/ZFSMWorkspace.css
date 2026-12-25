@@ -459,6 +459,14 @@ html:has(#zfsm-workspace dialog[open]), html:has(#zfsm-workspace dialog[open]) b
 #zfsm-workspace .zfsm-restore-review .zfsm-links li{overflow-wrap:anywhere}
 #zfsm-workspace .zfsm-restore-review label{display:flex;gap:var(--space-4);align-items:flex-start;margin:var(--space-5) 0}
 #zfsm-workspace .zfsm-explorer-status{min-height:1em;overflow-wrap:anywhere}
+#zfsm-workspace .zfsm-file-table[hidden]{display:none}
+#zfsm-workspace .zfsm-explorer-loading,#zfsm-workspace .zfsm-explorer-failure{display:flex;align-items:center;justify-content:center;gap:var(--space-5);min-height:180px;padding:var(--space-7) var(--space-6);color:var(--text-secondary);font-size:13px}
+#zfsm-workspace .zfsm-explorer-loading[hidden],#zfsm-workspace .zfsm-explorer-failure[hidden]{display:none}
+#zfsm-workspace .zfsm-explorer-failure{flex-direction:column;text-align:center}
+#zfsm-workspace .zfsm-explorer-loading strong{display:block;font-weight:500;color:var(--text-primary)}
+#zfsm-workspace .zfsm-explorer-loading small{display:block;margin-top:var(--space-2);max-width:380px;font-size:12px;line-height:1.45;color:var(--text-muted)}
+#zfsm-workspace .zfsm-spinner{width:20px;height:20px;flex:0 0 20px;border-radius:50%;border:2px solid var(--border-subtle);border-top-color:var(--accent);animation:zfsm-refresh-spin 1s linear infinite}
+@media(prefers-reduced-motion:reduce){#zfsm-workspace .zfsm-spinner{animation:none}}
 #zfsm-workspace .zfsm-explorer [hidden]{display:none!important}
 /* Workspace overview and shared compact controls. Theme tokens come from Unraid. */
 #zfsm-workspace .zfsm-acl-table th,#zfsm-workspace .zfsm-acl-table td{white-space:nowrap}
@@ -948,11 +956,13 @@ html:has(#zfsm-workspace dialog[open]), html:has(#zfsm-workspace dialog[open]) b
 #zfsm-workspace .zfsm-overview-card>header h3 .zfsm-icon {width:16px;height:16px}
 #zfsm-workspace .zfsm-overview-card>header small {font-size:11px;line-height:1.35;text-align:right;max-width:45%;color:var(--text-muted)}
 #zfsm-workspace .zfsm-overview-card>header .zfsm-icon {color:var(--text-muted)}
-#zfsm-workspace .zfsm-overview-values {display:grid;grid-template-columns:minmax(88px,.75fr) minmax(0,1.4fr);gap:var(--space-2) var(--space-6);font-size:12px;margin:0 0 var(--space-5)}
+#zfsm-workspace .zfsm-overview-values {display:grid;grid-template-columns:minmax(min-content,.75fr) minmax(min-content,1.4fr);gap:var(--space-2) var(--space-6);font-size:12px;margin:0 0 var(--space-5)}
 #zfsm-workspace .zfsm-overview-values dt {color:var(--text-muted);font-size:11px}
 #zfsm-workspace .zfsm-overview-values dd {font-variant-numeric:tabular-nums;margin:0;overflow-wrap:anywhere;font-family:var(--font-ui);font-size:12px;font-weight:400;color:var(--text-primary)}
 #zfsm-workspace .zfsm-overview-values dd.zfsm-value-technical {font-family:var(--font-mono);font-size:11.5px;font-variant-numeric:tabular-nums}
+#zfsm-workspace .zfsm-overview-values .zfsm-nowrap {white-space:nowrap}
 #zfsm-workspace .zfsm-overview-values dd small {font-family:var(--font-ui);font-size:11px;font-weight:400}
+@media(max-width:500px){#zfsm-workspace .zfsm-overview-values {grid-template-columns:minmax(0,1fr)}}
 #zfsm-workspace .zfsm-overview-card>button {background:transparent;color:var(--accent);padding:0;border-color:transparent;justify-content:flex-start;min-height:28px;font-size:12px}
 #zfsm-workspace .zfsm-overview-card>button:hover:enabled {background:transparent;color:var(--accent-on-selected);text-decoration:underline;border-color:transparent}
 #zfsm-workspace .zfsm-overview-card>button+button {margin-inline-start:12px}
@@ -962,7 +972,7 @@ html:has(#zfsm-workspace dialog[open]), html:has(#zfsm-workspace dialog[open]) b
 #zfsm-workspace .zfsm-space-ring-center strong {font-size:20px;font-weight:600;font-variant-numeric:tabular-nums}
 #zfsm-workspace .zfsm-space-ring-center span {color:var(--text-muted);font-size:11px}
 #zfsm-workspace .zfsm-space-legend {flex:1 1 140px;min-width:0}
-#zfsm-workspace .zfsm-space-part {display:flex;align-items:center;gap:var(--space-3);margin:var(--space-2) 0;font-size:11px;color:var(--text-secondary)}
+#zfsm-workspace .zfsm-space-part {display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-3);margin:var(--space-2) 0;font-size:11px;color:var(--text-secondary)}
 #zfsm-workspace .zfsm-space-part strong {margin-left:auto;font-weight:500;white-space:nowrap;font-family:var(--font-mono);font-variant-numeric:tabular-nums;color:var(--text-primary)}
 #zfsm-workspace .zfsm-space-part i {width:8px;height:8px;border-radius:2px;flex:0 0 8px}
 /* Datasets: Actions tab — compact structured action list with a separated Danger zone */

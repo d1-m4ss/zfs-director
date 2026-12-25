@@ -81,7 +81,7 @@ test('file type filter keeps selections outside its visible result set',async()=
 async function explorer(entries=[],settings={}) {
  const instance=new JSDOM('<main id="files"></main>',{url:'http://fixture.local',runScripts:'outside-only',pretendToBeVisual:true}),w=instance.window,root=w.document.querySelector('main'),calls=[],downloads=[],timers=new Map();
  let timer=0;
- w.setTimeout=fn=>{timers.set(++timer,fn);return timer;};w.clearTimeout=id=>timers.delete(id);
+ w.setTimeout=(fn,ms)=>{timers.set(++timer,{fn,ms});return timer;};w.clearTimeout=id=>timers.delete(id);
  w.zfsmFormatDateTime=String;w.eval(readFileSync('src/frontend/ZFSMExplorer.js','utf8'));
  const model={entries,restore:true,guid:'18446744073709551615',failure:null,pause:null,...settings};
  const request=async data=>{
@@ -98,7 +98,7 @@ async function explorer(entries=[],settings={}) {
   throw Error('Unexpected command '+data.cmd);
  };
  const app=w.zfsmCreateSnapshotExplorer({host:root,snapshot:'cache/data@base',request,download:async data=>{downloads.push(structuredClone(data));},getConfig:()=>({destructive_mode:1}),onClose(){},onJobs(){}});await settle();
- return {instance,w,root,calls,downloads,model,app,flush:async()=>{for(const fn of [...timers.values()])fn();timers.clear();await settle();},close:()=>{app.dispose();instance.window.close();}};
+ return {instance,w,root,calls,downloads,model,app,flush:async()=>{for(const {fn} of [...timers.values()])fn();timers.clear();await settle();},timers,tick:async ms=>{for(const [id,item] of [...timers])if(item.ms===ms){timers.delete(id);item.fn();}await settle();},close:()=>{app.dispose();instance.window.close();}};
 }
 for(const count of [0,1,14,200,1001])test('top controls and page totals for '+count+' files',async()=>{
  const fixture=await explorer(Array.from({length:count},(_,i)=>entry('file-'+String(i).padStart(4,'0'))));const{root,w}=fixture;
@@ -205,5 +205,43 @@ test('File Manager tracks a running restore without hiding ready ZIP and never f
   f.app.updateJobs([archive,transfer]);const area=f.root.querySelector('.zfsm-explorer-jobs');assert.match(area.querySelector('[role=status]').textContent,/Restore.*20%/);assert.equal(area.querySelector('progress').value,20);assert.equal(button(f.root,'Download ZIP').hidden,false);
   f.app.updateJobs([{...transfer,progress:{bytes:2,total:10,percent:null}}]);assert.equal(area.querySelector('progress').hasAttribute('value'),false);assert.doesNotMatch(area.querySelector('[role=status]').textContent,/0%/);
   f.app.updateJobs([{...transfer,state:'completed'}]);assert.equal(button(f.root,'Download ZIP').hidden,false);
+ }finally{f.close();}
+});
+
+const reading='Reading snapshot folder…',stillReading='Still reading. If this pool is on hard disks, they may be waking up. This can take up to a minute.';
+const hold=f=>{let release;f.model.pause={cmd:'snapshotfiles',promise:new Promise(r=>release=r)};return release;};
+const loading=f=>f.root.querySelector('.zfsm-explorer-loading');
+test('a load hides the previous rows at once, shows the spinner after 150 ms and the slow line after 4 s',async()=>{
+ const f=await explorer([entry('notes.txt')]);try{
+  const list=f.root.querySelector('.zfsm-explorer-list'),table=list.querySelector('table'),pages=f.root.querySelector('.zfsm-explorer-pagination>span'),release=hold(f);
+  button(f.root,'Refresh files').click();
+  assert.equal(table.hidden,true);assert.equal(list.getAttribute('aria-busy'),'true');assert.equal(pages.textContent,'');assert.equal(loading(f).hidden,false);assert.equal(loading(f).textContent,'');
+  assert.equal(loading(f).getAttribute('role'),'status');assert.equal(loading(f).getAttribute('aria-live'),'polite');assert.equal(f.root.querySelector('.zfsm-explorer-status').textContent,'');
+  await f.tick(150);assert.equal(loading(f).textContent,reading);assert.ok(loading(f).querySelector('.zfsm-spinner'));
+  await f.tick(4000);assert.equal(loading(f).textContent,reading+stillReading);assert.doesNotMatch(f.root.textContent,/Loading files/);
+  release();await settle();assert.equal(table.hidden,false);assert.equal(list.getAttribute('aria-busy'),'false');assert.equal(loading(f).hidden,true);assert.equal(loading(f).textContent,'');assert.match(pages.textContent,/Page 1 \/ 1/);assert.equal(f.timers.size,0);
+ }finally{f.close();}
+});
+test('a late answer of an older load neither draws nor clears the loader of the newer one',async()=>{
+ const f=await explorer([entry('notes.txt')]);try{
+  const older=hold(f);button(f.root,'Refresh files').click();const newer=hold(f),kind=f.root.querySelector('[aria-label="File types"]');kind.value='directory';kind.dispatchEvent(new f.w.Event('change'));
+  await f.tick(150);older();await settle();assert.equal(loading(f).textContent,reading);assert.equal(f.root.querySelector('table').hidden,true);
+  newer();await settle();assert.equal(loading(f).hidden,true);assert.equal(f.root.querySelectorAll('tr[data-entry]').length,0);
+ }finally{f.close();}
+});
+for(const message of ['Request timed out. Inspect actual state before retrying.','File request timed out; select a smaller folder','Process input timed out'])test('timeout offers Try again which repeats the same load: '+message,async()=>{
+ const f=await explorer([entry('notes.txt')]);try{
+  let fail;f.model.pause={cmd:'snapshotfiles',promise:new Promise((_,reject)=>fail=reject)};button(f.root,'Refresh files').click();fail(Error(message));await settle();
+  const retry=[...f.root.querySelectorAll('button')].find(b=>b.textContent==='Try again');assert.ok(retry);assert.match(f.root.querySelector('.zfsm-explorer-failure [role=alert]').textContent,/Reading the snapshot folder timed out\./);
+  assert.equal(f.root.querySelector('table').hidden,true);assert.equal(loading(f).hidden,true);assert.equal(f.root.querySelectorAll('[role=alert]').length,1);assert.equal(f.timers.size,0);
+  const before=f.calls.length;f.model.pause=null;retry.click();await settle();
+  assert.deepEqual(f.calls.at(-1),f.calls[before-1]);assert.equal(f.root.querySelector('.zfsm-explorer-failure').hidden,true);assert.equal(f.root.querySelector('table').hidden,false);assert.equal(f.root.querySelectorAll('tr[data-entry]').length,1);
+ }finally{f.close();}
+});
+test('other load errors keep the existing message without Try again, and dispose clears loader timers',async()=>{
+ const f=await explorer([entry('notes.txt')]);try{
+  f.model.failure='snapshotfiles';button(f.root,'Refresh files').click();await settle();
+  assert.match(f.root.querySelector('.zfsm-error[role=alert]').textContent,/Backend unavailable/);assert.doesNotMatch(f.root.textContent,/Try again/);assert.equal(f.root.querySelector('table').hidden,false);assert.equal(loading(f).hidden,true);
+  f.model.failure=null;hold(f);button(f.root,'Refresh files').click();assert.ok(f.timers.size);f.app.dispose();assert.equal(f.timers.size,0);
  }finally{f.close();}
 });

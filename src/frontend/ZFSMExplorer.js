@@ -62,13 +62,28 @@
   bar.append(up,filter,kind,sort,showHidden,refresh);host.append(crumbs,jobStatus,bar);identity.title=snapshot;
   const result=el('div',undefined,'zfsm-explorer-status');result.setAttribute('role','status');
   const wrap=el('div',undefined,'zfsm-explorer-list'),table=el('table',undefined,'zfsm-table zfsm-file-table'),head=el('thead'),header=el('tr'),body=el('tbody');
-  for(const name of ['Select','Name','Size','Modified','Actions']){const th=el('th',name);th.scope='col';header.append(th);}head.append(header);table.append(head,body);wrap.append(table);
+  for(const name of ['Select','Name','Size','Modified','Actions']){const th=el('th',name);th.scope='col';header.append(th);}head.append(header);table.append(head,body);
+  const loader=el('div',undefined,'zfsm-explorer-loading'),failure=el('div',undefined,'zfsm-explorer-failure');loader.setAttribute('role','status');loader.setAttribute('aria-live','polite');loader.setAttribute('aria-atomic','false');loader.hidden=true;failure.hidden=true;wrap.append(loader,failure,table);
   const footer=el('div',undefined,'zfsm-explorer-controls'),selectionBar=el('div',undefined,'zfsm-buttons zfsm-explorer-selection'),paginationBar=el('div',undefined,'zfsm-buttons zfsm-explorer-pagination'),count=button('Review selected files',openSelection,'details','See and remove selected paths across all folders and pages.','Selected: 0'),selectionContext=el('small',undefined,'zfsm-explorer-selection-context'),previous=button('Previous page',()=>{offset=Math.max(0,offset-200);load();},'chevron-left',undefined,'Previous'),next=button('Next page',()=>{offset+=200;load();},'chevron-right',undefined,'Next'),pageCount=el('span',undefined,'zfsm-muted'),all=button('Select page',()=>{for(const row of currentEntries)if(row.available)chosen.set(row.path,row);syncSelection();},'check',undefined,'Select page'),clear=button('Clear selection',()=>{chosen.clear();syncSelection();},'clear',undefined,'Clear selection');
   const restore=button('Restore selected',openRestore,'restore','Recover selected files or folders. Hidden descendants are included when a folder is selected.','Restore files');
   const archive=button('Download selected as ZIP',()=>queueArchive([...chosen.keys()]),'archive','Prepare a ZIP with maximum Deflate compression in the background. Selected folders include hidden contents. Temporary ZIP files expire after one hour.','Prepare ZIP');
   const bulk=el('div',undefined,'zfsm-buttons zfsm-explorer-bulk');selectionBar.append(all,clear,count,selectionContext);bulk.append(restore,archive);paginationBar.append(previous,pageCount,next);footer.append(selectionBar,paginationBar,bulk);footer.setAttribute('aria-label','File selection and pagination');const form=el('div',undefined,'zfsm-explorer-restore'),content=el('div',undefined,'zfsm-explorer-body'),selectionReview=el('section',undefined,'zfsm-explorer-selection-review');jobList.hidden=true;selectionReview.hidden=true;selectionReview.setAttribute('aria-label','Selected paths');content.append(jobList,selectionReview,form,wrap);host.append(result,footer,content,el('footer','Selection persists across folders and pages · Restores require a separate preview and confirmation.','zfsm-explorer-footer'));
   const trackedJobs=new Map(),downloading=new Set();let jobFingerprint='',archiveBusy=false;
   let currentEntries=[];
+  let spinnerTimer,slowTimer,loaderText=null;
+  function clearLoaderTimers(){clearTimeout(spinnerTimer);clearTimeout(slowTimer);}
+  // A spinner already on screen stays there when a newer load replaces the running one.
+  function startLoading(){
+   clearLoaderTimers();table.hidden=true;failure.hidden=true;failure.replaceChildren();loader.hidden=false;wrap.setAttribute('aria-busy','true');pageCount.textContent='';
+   if(loaderText)loaderText.querySelector('small')?.remove();
+   else spinnerTimer=setTimeout(()=>{const spin=el('span',undefined,'zfsm-spinner');spin.setAttribute('aria-hidden','true');loaderText=el('span');loaderText.append(el('strong','Reading snapshot folder…'));loader.append(spin,loaderText);},150);
+   slowTimer=setTimeout(()=>loaderText?.append(el('small','Still reading. If this pool is on hard disks, they may be waking up. This can take up to a minute.')),4000);
+  }
+  function stopLoading(){clearLoaderTimers();loaderText=null;loader.replaceChildren();loader.hidden=true;wrap.setAttribute('aria-busy','false');table.hidden=!failure.hidden;}
+  function showTimeout(){
+   const message=el('p','⚠ Reading the snapshot folder timed out.','zfsm-error'),retry=el('button','Try again');message.setAttribute('role','alert');retry.type='button';retry.addEventListener('click',()=>{filter.focus({preventScroll:true});load();});
+   failure.replaceChildren(message,retry);failure.hidden=false;
+  }
   function status(text,error=false,success=false){result.className=error?'zfsm-error':success?'zfsm-success':'zfsm-explorer-status';result.textContent=(error?'⚠ ':success?'✓ ':'')+text;result.setAttribute('role',error?'alert':'status');}
   function invalidatePreview(){preview=null;formGeneration++;form.querySelector('.zfsm-restore-review')?.remove();}
   function syncAvailability(){
@@ -114,7 +129,7 @@
   function go(nextPath){if(formBusy||!ready||!available)return;path=nextPath;offset=0;filter.value='';selectionOpen=false;closeRestore();filter.focus({preventScroll:true});load();}
   async function checked(fields){const answer=await options.request({...fields,...(fields.snapshot?{snapshot_guid:guid||''}:{})});if(answer.failed&&Object.keys(answer.failed).length)throw Error(Object.values(answer.failed).join('; '));return answer;}
   async function load(){
-   if(disposed)return;jobDetails.open=false;selectionOpen=false;syncContent();const mine=++generation;ready=false;refresh.disabled=true;invalidatePreview();syncAvailability();status('Loading files…');breadcrumbs();
+   if(disposed)return;jobDetails.open=false;selectionOpen=false;syncContent();const mine=++generation;ready=false;refresh.disabled=true;invalidatePreview();syncAvailability();status('');startLoading();breadcrumbs();
    const [key,direction]=sort.value.split(':');
    try{
     const answer=await checked({cmd:'snapshotfiles',snapshot,path,filter:filter.value,kind:kind.value,sort:key,direction,offset:String(offset),hidden:hidden?'1':'0'});
@@ -134,8 +149,8 @@
     }
     ready=true;pageCount.textContent='Page '+(Math.floor(offset/200)+1)+' / '+Math.max(1,Math.ceil(total/200))+' · Items '+(total?(offset+1)+'–'+Math.min(offset+200,total)+' of '+total:'0 of 0');
     status(removed?removed+' changed or missing item(s) removed from selection. Review the selection before continuing.':total?'':'No matching files in this folder.');syncSelection();
-   }catch(error){if(!disposed&&mine===generation){status(error.message,true);currentEntries=[];body.replaceChildren();syncAvailability();}}
-   finally{if(!disposed&&mine===generation){refresh.disabled=false;syncAvailability();}}
+   }catch(error){if(!disposed&&mine===generation){if(/Request timed out|File request timed out|Process input timed out/.test(error.message))showTimeout();else status(error.message,true);currentEntries=[];body.replaceChildren();syncAvailability();}}
+   finally{if(!disposed&&mine===generation){stopLoading();refresh.disabled=false;syncAvailability();}}
   }
   async function downloadFile(entry){
    if(disposed||!ready||!available||downloading.has(entry.path))return;
@@ -224,7 +239,7 @@
    if(event.ctrlKey||event.metaKey||event.altKey||event.key.length!==1||event.target.closest('input,select,textarea')||(event.key===' '&&event.target.closest('button'))||form.contains(event.target))return;
    event.preventDefault();filter.focus({preventScroll:true});filter.value+=event.key;filter.dispatchEvent(new Event('input'));
   },{signal:events.signal});
-  filter.focus({preventScroll:true});load();return {updateJobs,dispose(){disposed=true;generation++;formGeneration++;clearTimeout(timer);events.abort();},setAvailable(value){available=value;syncAvailability();if(!value){invalidatePreview();status(unavailableMessage,true);}else if(result.textContent==='⚠ '+unavailableMessage)status('');},getState(){return {path,hidden,filter:filter.value,selection:[...chosen.keys()]};}};
+  filter.focus({preventScroll:true});load();return {updateJobs,dispose(){disposed=true;generation++;formGeneration++;clearTimeout(timer);clearLoaderTimers();events.abort();},setAvailable(value){available=value;syncAvailability();if(!value){invalidatePreview();status(unavailableMessage,true);}else if(result.textContent==='⚠ '+unavailableMessage)status('');},getState(){return {path,hidden,filter:filter.value,selection:[...chosen.keys()]};}};
  }
  global.zfsmCreateIcon=icon;global.zfsmCreateFileIcon=fileIcon;global.zfsmCreateSnapshotExplorer=create;
 })(window);
