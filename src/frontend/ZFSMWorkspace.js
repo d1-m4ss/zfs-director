@@ -6,14 +6,26 @@ function zfsmCreateWorkspace(options) {
     if(!root)throw new Error('ZFS workspace root is missing');
     const preferenceKey='zfsm-workspace-preferences-v1',cacheKey='zfsm-workspace-inventory-v1';
     const controllers=new Set();
+    const collapsible=Boolean(options.collapsible);
+    const query=new URLSearchParams(window.location.search);
+    const hasDeepLink=['section','pool','dataset','tab'].some(key=>{const value=query.get(key);return typeof value==='string'&&value.length>0;});
+    function storageRead(key){try{return JSON.parse(localStorage.getItem(key)||'null');}catch(_){return null;}}
+    function storageWrite(key,value){try{localStorage.setItem(key,JSON.stringify(value));}catch(_){/* Browser storage is optional. */}}
+    const saved=storageRead(preferenceKey);
+    let savedMainCollapsed=false;
+    if(saved&&typeof saved==='object'&&typeof saved.mainCollapsed==='boolean')savedMainCollapsed=saved.mainCollapsed;
+    let mainCollapsed=collapsible&&!hasDeepLink?savedMainCollapsed:false;
+    const isCollapsed=()=>Boolean(collapsible&&mainCollapsed);
     // Fixed-height frame: the workspace fills the viewport below its own top edge, so the page itself
     // does not scroll; each screen scrolls in exactly one place inside the frame.
     root.dataset.frame='fixed';
-    const sizeFrame=()=>{const style=getComputedStyle(root);root.dataset.wide=String(root.clientWidth-parseFloat(style.paddingLeft||0)-parseFloat(style.paddingRight||0)>850);const top=root.getBoundingClientRect().top+(window.scrollY||0);root.style.setProperty('--zfsm-frame-height',root.dataset.overlay==='true'?Math.floor(window.innerHeight*0.96)+'px':Math.max(520,Math.floor(window.innerHeight-top-32))+'px');};
+    if(isCollapsed())root.dataset.collapsed='true';
+    const sizeFrame=()=>{const style=getComputedStyle(root);root.dataset.wide=String(root.clientWidth-parseFloat(style.paddingLeft||0)-parseFloat(style.paddingRight||0)>850);if(isCollapsed()){root.style.removeProperty('--zfsm-frame-height');return;}const top=root.getBoundingClientRect().top+(window.scrollY||0);root.style.setProperty('--zfsm-frame-height',root.dataset.overlay==='true'?Math.floor(window.innerHeight*0.96)+'px':Math.max(520,Math.floor(window.innerHeight-top-32))+'px');};
     sizeFrame();window.addEventListener('resize',sizeFrame);window.addEventListener('load',sizeFrame);
     // Large window: the whole workspace floats over the Unraid page (same screens, same actions).
-    let overlayButton=null;
+    let overlayButton=null,collapseButton=null,collapsedSummary=null,protectionChecked=false;
     const setOverlay=on=>{
+        if(on&&isCollapsed())return;
         root.dataset.overlay=String(on);document.documentElement.style.overflow=on?'hidden':'';
         if(overlayButton){overlayButton.setAttribute('aria-pressed',String(on));overlayButton.textContent='';overlayButton.append(zfsmCreateIcon(on?'close':'expand'),node('span',on?'Close window':'Large window'));overlayButton.title=on?'Return to the page (Esc)':'Open the plugin in a large window over the page';}
         sizeFrame();requestAnimationFrame(sizeFrame);
@@ -47,9 +59,6 @@ function zfsmCreateWorkspace(options) {
     }
     function bytes(value){if(value===null||value===undefined||value==='')return '—';const n=Number(value);if(!Number.isFinite(n)||n<0)return String(value);const units=['B','KiB','MiB','GiB','TiB','PiB','EiB'],power=n>0?Math.min(Math.floor(Math.log(n)/Math.log(1024)),units.length-1):0;return (n/1024**power).toLocaleString(undefined,{maximumFractionDigits:2})+' '+units[power];}
     function date(value){return zfsmFormatDateTime(value);}
-    function storageRead(key){try{return JSON.parse(localStorage.getItem(key)||'null');}catch(_){return null;}}
-    function storageWrite(key,value){try{localStorage.setItem(key,JSON.stringify(value));}catch(_){/* Browser storage is optional. */}}
-    const saved=storageRead(preferenceKey);
     if(saved&&typeof saved==='object'){
         // One layout only: a saved 'table' choice from the former Compact view is ignored.
         if(['auto','light','dark','gray','azure'].includes(saved.theme))theme=saved.theme;
@@ -58,7 +67,7 @@ function zfsmCreateWorkspace(options) {
         if(typeof saved.selection==='string')selection=saved.selection;
         if(Array.isArray(saved.collapsed))saved.collapsed.filter(value=>typeof value==='string').slice(0,1000).forEach(value=>collapsed.add(value));
     }
-    function savePreferences(){storageWrite(preferenceKey,{layout,theme,pool,selection,jobsPageSize,collapsed:[...collapsed]});}
+    function savePreferences(){storageWrite(preferenceKey,{layout,theme,pool,selection,jobsPageSize,collapsed:[...collapsed],mainCollapsed:savedMainCollapsed});}
     function setStatus(message,error,title){status.textContent=message;status.title=title||'';status.setAttribute('role',error?'alert':'status');status.dataset.error=String(Boolean(error));status.hidden=section!=='datasets'&&!error;}
     function inventoryJob(job){return typeof job?.id==='string'&&['conversion','deletion','restore','policy','replication'].includes(job.type);}
     function queuedAnswer(answer){if(!stopped&&inventoryJob(answer?.job))inventoryJobs.add(answer.job.id);return answer;}
@@ -89,11 +98,31 @@ function zfsmCreateWorkspace(options) {
     const shell=node('div',undefined,'zfsm-shell'),sidebar=node('aside',undefined,'zfsm-sidebar'),workspace=node('div',undefined,'zfsm-main');
     const heading=node('div',undefined,'zfsm-brand'),brand=node('strong','ZFS Director');heading.append(zfsmCreateIcon('director'));const brandText=node('div');brandText.append(brand,node('small','for Unraid'));heading.append(brandText);sidebar.append(heading);
     const header=node('header',undefined,'zfsm-header'),breadcrumb=node('div',undefined,'zfsm-breadcrumb');breadcrumb.append(node('span','Storage'),node('span','›'));const screenTitle=node('strong','Datasets');breadcrumb.append(screenTitle);
+    const collapsedBrand=node('div',undefined,'zfsm-collapsed-brand');collapsedBrand.append(zfsmCreateIcon('director'),node('strong','ZFS Director'));collapsedSummary=node('span','','zfsm-collapsed-summary');collapsedBrand.append(collapsedSummary);
     const controls=node('div',undefined,'zfsm-controls'),layoutButtons=[];
     const protectionSection=()=>['protection','replication','protection-settings'].includes(section);
 
     const themeSelect=node('select');themeSelect.setAttribute('aria-label','Theme');for(const [value,label] of [['auto','Unraid (auto)'],['dark','Black'],['gray','Gray'],['light','White'],['azure','Azure']]){const item=node('option',label);item.value=value;themeSelect.append(item);}themeSelect.addEventListener('change',()=>{theme=themeSelect.value;applyTheme();savePreferences();});controls.append(themeSelect);
-    const refreshButton=button('',()=>protectionSection()&&protection?protection.refresh():section==='jobs'?loadJobs():section==='settings'?protection?.refresh():inventory.refresh(),{'aria-label':'Refresh',title:'Refresh',class:'zfsm-refresh-button'}),refreshIcon=zfsmCreateIcon('refresh');refreshIcon.classList.add('zfsm-refresh-icon');refreshButton.append(refreshIcon);controls.append(refreshButton);overlayButton=button('',()=>setOverlay(root.dataset.overlay!=='true'),{'data-overlay-toggle':'','aria-pressed':'false',class:'zfsm-overlay-button'});setOverlay(false);controls.prepend(overlayButton);header.append(breadcrumb,controls);
+    const refreshButton=button('',()=>protectionSection()&&protection?protection.refresh():section==='jobs'?loadJobs():section==='settings'?protection?.refresh():inventory.refresh(),{'aria-label':'Refresh',title:'Refresh',class:'zfsm-refresh-button'}),refreshIcon=zfsmCreateIcon('refresh');refreshIcon.classList.add('zfsm-refresh-icon');refreshButton.append(refreshIcon);controls.append(refreshButton);overlayButton=button('',()=>setOverlay(root.dataset.overlay!=='true'),{'data-overlay-toggle':'','aria-pressed':'false',class:'zfsm-overlay-button'});setOverlay(false);controls.prepend(overlayButton);
+    function updateCollapseUI(){
+        if(!collapseButton)return;
+        const on=isCollapsed();
+        collapseButton.setAttribute('aria-expanded',String(!on));
+        collapseButton.setAttribute('aria-label',on?'Expand ZFS Director':'Collapse ZFS Director');
+        collapseButton.title=on?'Expand ZFS Director':'Collapse ZFS Director';
+        collapseButton.replaceChildren(zfsmCreateIcon(on?'chevron-right':'chevron-down'),node('span',on?'Expand':'Collapse'));
+        sidebar.hidden=on;
+        if(body)body.hidden=on;
+        if(collapsedSummary){
+            if(data){const count=Object.keys(data.pools||{}).length;collapsedSummary.textContent=count+' '+(count===1?'pool':'pools')+' · collapsed';}
+            else collapsedSummary.textContent='Collapsed — expand to load ZFS inventory';
+        }
+    }
+    if(collapsible){
+        collapseButton=button('',()=>setMainCollapsed(!mainCollapsed,true),{'data-collapse-toggle':'','aria-expanded':String(!isCollapsed()),class:'zfsm-collapse-button'});
+        controls.append(collapseButton);
+    }
+    header.append(collapsedBrand,breadcrumb,controls);
     const nav=node('nav',undefined,'zfsm-global-nav');nav.setAttribute('aria-label','Plugin sections');const sectionButtons=new Map();
     for(const [key,label] of [['overview','Overview'],['datasets','Datasets'],['protection','Snapshot Policies'],['replication','Replication'],['jobs','Jobs'],['settings','Settings']]){const item=button('',()=>navigate(key),{'data-section':key});item.append(navigationIcon(key),node('span',label,'zfsm-nav-label'));sectionButtons.set(key,item);nav.append(item);}
     sidebar.append(nav);const sidebarNote=node('p','ZFS Director · local management','zfsm-sidebar-note');sidebar.append(sidebarNote);
@@ -103,7 +132,7 @@ function zfsmCreateWorkspace(options) {
     const cleanupNotice=node('section',undefined,'zfsm-notice');cleanupNotice.hidden=true;cleanupNotice.setAttribute('role','status');
     // UX-012: the operation holding the operation lock, from every Jobs poll; visible on all screens.
     const operationNotice=node('section',undefined,'zfsm-operation-bar');operationNotice.hidden=true;operationNotice.setAttribute('role','status');let operationNow=null;
-    const poolHost=node('nav',undefined,'zfsm-pools');poolHost.setAttribute('aria-label','Pools');const content=node('div',undefined,'zfsm-content'),body=node('div',undefined,'zfsm-main-body');const topbar=node('div',undefined,'zfsm-topbar'),attentionHost=node('div',undefined,'zfsm-attention');attentionHost.hidden=true;attentionHost.setAttribute('role','status');topbar.append(poolHost,status,datasetTools,attentionHost);body.append(cleanupNotice,operationNotice,topbar,content);workspace.append(header,body);shell.append(sidebar,workspace);root.append(shell);applyTheme();
+    const poolHost=node('nav',undefined,'zfsm-pools');poolHost.setAttribute('aria-label','Pools');const content=node('div',undefined,'zfsm-content'),body=node('div',undefined,'zfsm-main-body');const topbar=node('div',undefined,'zfsm-topbar'),attentionHost=node('div',undefined,'zfsm-attention');attentionHost.hidden=true;attentionHost.setAttribute('role','status');topbar.append(poolHost,status,datasetTools,attentionHost);body.append(cleanupNotice,operationNotice,topbar,content);workspace.append(header,body);shell.append(sidebar,workspace);root.append(shell);applyTheme();if(collapsible)updateCollapseUI();
     const forms=zfsmCreateInlineForms({request,getConfig:()=>config,getDataset:name=>flatten(name.split('/')[0],false).find(row=>row.name===name)?.node,getDatasets:name=>flatten(name,false).filter(item=>item.kind==='dataset').map(item=>item.name),getOperationIssue:snapshotOperationIssue,getMutationFields:mutationFields,onComplete:operationComplete,onClose:()=>closeActionForm(),onViewJob:id=>{jobsExpanded.delete(id);jobsPage=1;jobsFilter='all';jobsSort='newest';navigate('jobs');}});
     const protectionHost=node('div',undefined,'zfsm-protection'),protectionButton=sectionButtons.get('protection'),replicationButton=sectionButtons.get('replication');protectionButton.hidden=true;replicationButton.hidden=true;
     const protection=typeof zfsmCreateProtection==='function'?zfsmCreateProtection({root:protectionHost,request,getLayout:()=>layout,embeddedNavigation:true,getDatasets:()=>Object.keys(data?.datasets||{}).flatMap(name=>flatten(name,false).filter(item=>item.kind==='dataset').map(item=>item.name)),onAvailability:(visible,detection)=>{const ready=Boolean(visible&&detection?.visible&&detection?.compatible);protectionButton.hidden=!ready;replicationButton.hidden=!ready;if(typeof detection?.enabled==='boolean'){config.sanoid_integration=detection.enabled?1:0;if(activeForm?.action==='saveconfig')forms.render(activeForm.host,activeForm.action,activeForm.context);}},onNavigate:next=>navigate(next==='settings'?'settings':next==='replication'?'replication':next==='jobs'?'jobs':'protection'),onJobs:()=>navigate('jobs'),onOpenSnapshots:(dataset,entries)=>openDestinationSnapshots(dataset,entries)}):null;
@@ -345,7 +374,7 @@ function zfsmCreateWorkspace(options) {
     }
     function scheduleDiagnostics(){
         clearTimeout(diagnosticTimer);
-        if(stopped||section!=='datasets'||tab!=='status'||!pool||scrubBusy.has(pool))return;
+        if(stopped||isCollapsed()||section!=='datasets'||tab!=='status'||!pool||scrubBusy.has(pool))return;
         diagnosticTimer=setTimeout(()=>{if(document.hidden)scheduleDiagnostics();else loadDiagnostics(pool);},5000);
     }
     async function startScrub(target){
@@ -598,14 +627,14 @@ function zfsmCreateWorkspace(options) {
         return typeof status.state==='string'&&status.rows.length>0&&info.rows.length>0&&status.rows[0].name===name&&info.rows[0].name===name&&status.rows.every(row=>row&&typeof row.name==='string'&&typeof row.state==='string'&&['read','write','cksum'].every(key=>(row.section==='spares'&&row[key]===null)||['string','number'].includes(typeof row[key])))&&info.rows.every(row=>row&&typeof row.name==='string'&&typeof row.health==='string');
     }
     async function loadDiagnostics(onlyPool){
-        if(stopped||!data)return;
+        if(stopped||isCollapsed()||!data)return;
         if(diagnosticBusy){diagnosticPending=true;return;}diagnosticBusy=true;
         for(const name of Object.keys(data.pools)){
             if(onlyPool&&name!==onlyPool)continue;
-            if(stopped)break;
+            if(stopped||isCollapsed())break;
             try{
                 const answer=await request({cmd:'pooldiagnostics',pool:name});
-                if(stopped)break;
+                if(stopped||isCollapsed())break;
                 if(!validDiagnostics(answer,name))throw new Error(Object.values(answer.failed||{}).join('; ')||'Invalid pool diagnostic response');
                 if(data.pools[name]){
                     if(answer.severity==='unknown'){
@@ -628,7 +657,7 @@ function zfsmCreateWorkspace(options) {
             }catch(error){if(stopped)break;const previous=diagnostics.get(name)||{};diagnostics.set(name,Object.assign({},previous,{pool:name,health:previous.health||data.pools[name]&&data.pools[name].Health||'UNKNOWN',severity:knownDiagnosticError(previous)?'error':'unknown',stale:true,reasons:[...new Set([...(previous.reasons||[]),'Unable to refresh diagnostics: '+error.message])]}));}
             renderPools();if(section==='overview')renderSection();else if(section==='datasets'&&pool===name&&['status','information'].includes(tab)&&detailBody)renderCurrentPoolTab();
         }
-        diagnosticBusy=false;if(diagnosticPending&&!stopped){diagnosticPending=false;loadDiagnostics();}else scheduleDiagnostics();
+        diagnosticBusy=false;if(diagnosticPending&&!stopped&&!isCollapsed()){diagnosticPending=false;loadDiagnostics();}else{diagnosticPending=false;scheduleDiagnostics();}
     }
     function jobRequestFields(){return {cmd:'conversionjobs',page:String(section==='jobs'?jobsPage:1),page_size:String(section==='jobs'?jobsPageSize:10),...(section==='jobs'?{filter:jobsFilter,type:jobsType,sort:jobsSort,view:jobsView}:{})};}
     function operationText(op){return (op.label||'Another operation')+(op.subject?' · '+op.subject:'')+(Number.isInteger(op.minutes)?' · '+(op.minutes<1?'under 1 min':op.minutes+' min'):'');}
@@ -647,10 +676,10 @@ function zfsmCreateWorkspace(options) {
         if(changed&&section==='datasets'&&!activeForm)renderSection();
     }
     async function loadJobs(){
-        if(stopped)return;if(jobsBusy){jobsPending=true;return;}jobsBusy=true;clearTimeout(jobsTimer);
+        if(stopped||isCollapsed())return;if(jobsBusy){jobsPending=true;return;}jobsBusy=true;clearTimeout(jobsTimer);
         const fields=jobRequestFields(),scope=JSON.stringify(fields),tracked=[...inventoryJobs];
         try{
-            const answer=await request(fields);if(stopped)return;
+            const answer=await request(fields);if(stopped||isCollapsed())return;
             if(scope!==JSON.stringify(jobRequestFields())){jobsPending=true;return;}
             if(!Array.isArray(answer.jobs))throw new Error(Object.values(answer.failed||{}).join('; ')||'Invalid jobs response');
             const active=job=>['queued','running'].includes(job.state),observed=new Map(answer.jobs.map(job=>[job.id,job]));
@@ -661,7 +690,7 @@ function zfsmCreateWorkspace(options) {
             if(!complete&&(tracked.some(id=>!observed.has(id))||hiddenActive)){
                 // The legacy unfiltered page contains every active/attention Job,
                 // regardless of the visible filter or completed-history page.
-                const background=await request({cmd:'conversionjobs',page:'1',page_size:'1'});if(stopped)return;
+                const background=await request({cmd:'conversionjobs',page:'1',page_size:'1'});if(stopped||isCollapsed())return;
                 if(scope!==JSON.stringify(jobRequestFields())){jobsPending=true;return;}
                 if(!Array.isArray(background.jobs))throw new Error(Object.values(background.failed||{}).join('; ')||'Invalid background jobs response');
                 for(const job of background.jobs){observed.set(job.id,job);if(inventoryJob(job)&&active(job))inventoryJobs.add(job.id);}
@@ -672,7 +701,7 @@ function zfsmCreateWorkspace(options) {
             jobs=answer;jobsScope=scope;jobsError='';if(refreshInventory)inventory.refresh();
         }
         catch(error){if(scope!==JSON.stringify(jobRequestFields()))jobsPending=true;else jobsError='Job status unavailable. Retained results may be stale: '+error.message;}
-        finally{jobsBusy=false;if(!stopped){if(!jobsError)renderOperation(jobs.operation);const running=Number(jobs.counts?.active)||0;sectionButtons.get('jobs').querySelector('.zfsm-nav-label').textContent='Jobs'+(running>0?' · '+running:'');renderJobs();if(section==='overview')renderSection();if(activeForm&&['cancelconversion','resumeconversion','cancelrestore'].includes(activeForm.action))forms.render(activeForm.host,activeForm.action,activeForm.context);explorer?.updateJobs?.(jobs.jobs);if(jobsPending){jobsPending=false;loadJobs();}else jobsTimer=setTimeout(loadJobs,2500);}}
+        finally{jobsBusy=false;if(!stopped){if(!jobsError)renderOperation(jobs.operation);const running=Number(jobs.counts?.active)||0;sectionButtons.get('jobs').querySelector('.zfsm-nav-label').textContent='Jobs'+(running>0?' · '+running:'');renderJobs();if(section==='overview')renderSection();if(activeForm&&['cancelconversion','resumeconversion','cancelrestore'].includes(activeForm.action))forms.render(activeForm.host,activeForm.action,activeForm.context);explorer?.updateJobs?.(jobs.jobs);if(isCollapsed()){jobsPending=false;}else if(jobsPending){jobsPending=false;loadJobs();}else jobsTimer=setTimeout(loadJobs,2500);}}
     }
     // JOBS-003: a card says what the process was, where it went and how it ended, in words.
     const protectionStages={queued:'Waiting',inspecting:'Checking',transferring:'Sending data',finished:'Finished',cancelled:'Cancelled'};
@@ -826,7 +855,8 @@ function zfsmCreateWorkspace(options) {
             if(changedTarget||!pool||!browserHost)renderSection();else{renderBrowser();updateHeading();if(tab==='snapshots')renderSnapshots();else if(tab==='files'){renderFiles(detailBody,selected());}else if(tab==='devices'){renderCurrentPoolTab();}else if(!activeForm&&['overview','details'].includes(tab)){detailBody.replaceChildren();const item=selected();if(item)(tab==='details'?renderDatasetInformation:renderOverview)(detailBody,item);}else if(!activeForm&&tab==='actions'){detailBody.replaceChildren();renderActions(detailBody,selected());}}
         }else if(section==='overview')renderSection();else if(section==='create'&&(!activeForm||previousPool!==pool))renderSection();
         if(activeForm)forms.render(activeForm.host,activeForm.action,activeForm.context);
-        if(complete)cacheInventory();if(newCycle)loadDiagnostics();
+        if(collapsible)updateCollapseUI();
+        if(complete)cacheInventory();if(newCycle&&!isCollapsed())loadDiagnostics();
     }
     function inventoryStatus(message,error,title){
         setStatus(error?'Stale data — last successful refresh '+(lastSuccessfulRefresh||'unknown')+'. '+message:message,error,title);
@@ -838,14 +868,44 @@ function zfsmCreateWorkspace(options) {
             if(activeForm)forms.render(activeForm.host,activeForm.action,activeForm.context);
         }
     }
-    const inventory=createZFSMInventoryController({url:options.url,csrf:options.csrf,config,request,status:inventoryStatus,spinner:active=>{inventoryRefreshing=Boolean(active);refreshButton.disabled=active;refreshButton.setAttribute('aria-busy',String(active));refreshButton.title=active?'Refreshing…':'Refresh';},configChanged:next=>{config=next;},render:applyInventory});
-    const query=new URLSearchParams(window.location.search);
+    const inventory=createZFSMInventoryController({url:options.url,csrf:options.csrf,config,request,isPaused:isCollapsed,status:inventoryStatus,spinner:active=>{inventoryRefreshing=Boolean(active);refreshButton.disabled=active;refreshButton.setAttribute('aria-busy',String(active));refreshButton.title=active?'Refreshing…':'Refresh';},configChanged:next=>{config=next;},render:applyInventory});
+    function setMainCollapsed(next,persist=true){
+        if(!collapsible)return;
+        const wasCollapsed=mainCollapsed;
+        mainCollapsed=Boolean(next);
+        savedMainCollapsed=mainCollapsed;
+        if(persist)savePreferences();
+        if(mainCollapsed){
+            if(root.dataset.overlay==='true')setOverlay(false);
+            root.dataset.collapsed='true';
+            clearTimeout(jobsTimer);jobsTimer=null;
+            clearTimeout(diagnosticTimer);diagnosticTimer=null;
+            inventory.pause();
+            protection?.leave();
+        }else{
+            delete root.dataset.collapsed;
+        }
+        updateCollapseUI();
+        sizeFrame();
+        if(wasCollapsed&&!mainCollapsed&&!stopped){
+            inventory.refresh();
+            loadJobs();
+            if(protection&&!protectionChecked){
+                protectionChecked=true;
+                protection.availability().catch(()=>{protectionButton.hidden=true;replicationButton.hidden=true;});
+            }
+            if(protection&&(protectionSection()||section==='settings'))protection.render(section==='settings'||section==='protection-settings'?'settings':section==='replication'?'replication':'policies');
+        }
+    }
     if(['overview','datasets','protection','replication','jobs','settings','create'].includes(query.get('section')))section=query.get('section');
     if(query.get('pool'))pool=query.get('pool');if(query.get('dataset'))selection=query.get('dataset');if(query.get('tab')==='snapshots')tab=datasetTab='snapshots';
     if(query.get('tab')==='pool-status')tab='status';
-    renderSection();loadJobs();
-    if(Number(config.refresh_interval)===0){const cached=storageRead(cacheKey);if(cached&&cached.data&&cached.data.pools&&cached.data.datasets&&cached.data.devices){data=cached.data;inventoryFresh=false;if(!data.pools[pool])pool=Object.keys(data.pools)[0]||'';if(!selected())selection=pool;selectionIdentity=selectionFingerprint();renderPools();renderSection();}}
-    inventory.refresh();
-    if(protection)protection.availability().catch(()=>{protectionButton.hidden=true;replicationButton.hidden=true;});
-    return {refresh:()=>inventory.refresh(),stop:()=>{if(stopped)return;stopped=true;window.removeEventListener('resize',sizeFrame);window.removeEventListener('load',sizeFrame);window.removeEventListener('keydown',overlayKey);document.documentElement.style.overflow='';frameObserver?.disconnect();window.removeEventListener('wheel',modalScrollGuard,true);window.removeEventListener('touchmove',modalScrollGuard,true);protection?.stop();inventory.stop();clearTimeout(jobsTimer);clearTimeout(diagnosticTimer);invalidateForm();disposeSnapshots();disposeExplorer();themeObserver.disconnect();media.removeEventListener('change',themeListener);for(const controller of controllers)controller.abort();controllers.clear();},getState:()=>({section,tab,pool,selection,layout,theme})};
+    renderSection();
+    if(Number(config.refresh_interval)===0){const cached=storageRead(cacheKey);if(cached&&cached.data&&cached.data.pools&&cached.data.datasets&&cached.data.devices){data=cached.data;inventoryFresh=false;if(!data.pools[pool])pool=Object.keys(data.pools)[0]||'';if(!selected())selection=pool;selectionIdentity=selectionFingerprint();renderPools();renderSection();if(collapsible)updateCollapseUI();}}
+    if(!isCollapsed()){
+        loadJobs();
+        inventory.refresh();
+        if(protection){protectionChecked=true;protection.availability().catch(()=>{protectionButton.hidden=true;replicationButton.hidden=true;});}
+    }
+    return {refresh:()=>{if(!isCollapsed())inventory.refresh();},stop:()=>{if(stopped)return;stopped=true;window.removeEventListener('resize',sizeFrame);window.removeEventListener('load',sizeFrame);window.removeEventListener('keydown',overlayKey);document.documentElement.style.overflow='';frameObserver?.disconnect();window.removeEventListener('wheel',modalScrollGuard,true);window.removeEventListener('touchmove',modalScrollGuard,true);protection?.stop();inventory.stop();clearTimeout(jobsTimer);clearTimeout(diagnosticTimer);invalidateForm();disposeSnapshots();disposeExplorer();themeObserver.disconnect();media.removeEventListener('change',themeListener);for(const controller of controllers)controller.abort();controllers.clear();},getState:()=>({section,tab,pool,selection,layout,theme,collapsed:isCollapsed()})};
 }

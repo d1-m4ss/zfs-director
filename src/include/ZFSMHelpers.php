@@ -134,6 +134,7 @@ function zfsmSettingsSchema(): array {
 		'replication_lag_hours'  => ['type' => 'int',    'default' => 24, 'optional' => true],
 		// How long finished jobs are kept: 1, 7 or 30 days, or 0 = always.
 		'job_retention_days'     => ['type' => 'int',    'default' => 7,  'optional' => true],
+		'menu_location'          => ['type' => 'string', 'default' => 'Main:2', 'optional' => true, 'values' => ['Main:2', 'UNRAID-OS', 'Utilities']],
 	];
 }
 
@@ -152,7 +153,9 @@ function loadConfig($config) {
 			case 'int': $zfsm_ret[$runtime_key] = isset($raw) ? intval($raw) : $spec['default']; break;
 			case 'bool': $zfsm_ret[$runtime_key] = (string)($raw ?? '0') === '1' ? 1 : 0; break;
 			case 'list': $zfsm_ret[$runtime_key] = (!isset($raw) || $raw === '') ? [] : preg_split('/\r\n|\r|\n/', $raw); break;
-			default: $zfsm_ret[$runtime_key] = (!isset($raw) || $raw === '' || (!empty($spec['blank_is_empty']) && $raw === ' ')) ? $spec['default'] : $raw;
+			default:
+				$value = (!isset($raw) || $raw === '' || (!empty($spec['blank_is_empty']) && $raw === ' ')) ? $spec['default'] : $raw;
+				$zfsm_ret[$runtime_key] = (isset($spec['values']) && !in_array($value, $spec['values'], true)) ? $spec['default'] : $value;
 		}
 	}
 	return $zfsm_ret;

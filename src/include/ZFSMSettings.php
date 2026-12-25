@@ -27,7 +27,11 @@ function zfsmValidateSettings($settings) {
     if (!is_array($settings)) return ['valid'=>false,'errors'=>['settings'=>'Settings must be an object.'],'snapshot_preview'=>''];
     if (array_diff(array_keys($settings),$allowed)) $errors['settings']='Unknown settings field.';
     foreach (array_diff($allowed,$optional) as $key) if (!is_string($settings[$key]??null)) $errors[$key]='A text value is required.';
-    foreach($optional as $key)if(isset($settings[$key])&&(!is_string($settings[$key])||!ctype_digit($settings[$key])||strlen($settings[$key])>4))$errors[$key]='Use a whole number.';
+    foreach($optional as $key){
+        if(!isset($settings[$key]))continue;
+        if(($schema[$key]['type']??'')==='int'&&(!is_string($settings[$key])||!ctype_digit($settings[$key])||strlen($settings[$key])>4))$errors[$key]='Use a whole number.';
+    }
+    if(array_key_exists('menu_location',$settings)&&(!is_string($settings['menu_location'])||!in_array($settings['menu_location'],['Main:2','UNRAID-OS','Utilities'],true)))$errors['menu_location']='Choose Main tab, Tools, or Settings only.';
     $warning=(int)($settings['space_warning_percent']??80);$critical=(int)($settings['space_critical_percent']??90);
     if($warning<1||$warning>99)$errors['space_warning_percent']='Use 1–99 percent.';
     if($critical<2||$critical>100||$critical<=$warning)$errors['space_critical_percent']='Critical percent must exceed warning and be at most 100.';

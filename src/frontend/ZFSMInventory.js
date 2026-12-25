@@ -6,12 +6,14 @@ function createZFSMInventoryController(options) {
     let timer = null;
     let stopped = false;
     let configGeneration = 0;
+    const isPaused = typeof options.isPaused === 'function' ? options.isPaused : () => false;
 
     function schedule() {
         clearTimeout(timer);
         const interval = Number(config.refresh_interval);
-        if (!stopped && interval > 0) {
+        if (!stopped && !isPaused() && interval > 0) {
             timer = setTimeout(function() {
+                if (isPaused()) return;
                 if (document.hidden) schedule();
                 else refresh();
             }, Math.max(interval, 1) * 1000);
@@ -21,10 +23,13 @@ function createZFSMInventoryController(options) {
     function finish() {
         busy = false;
         options.spinner(false);
-        if (pending && !stopped) {
+        if (pending && !stopped && !isPaused()) {
             pending = false;
             refresh();
-        } else schedule();
+        } else {
+            pending = false;
+            schedule();
+        }
     }
 
     function failed(message) {
@@ -69,7 +74,7 @@ function createZFSMInventoryController(options) {
     }
 
     function refresh() {
-        if (stopped) return;
+        if (stopped || isPaused()) return;
         if (busy) { pending = true; return; }
         clearTimeout(timer);
         busy = true;
@@ -100,6 +105,7 @@ function createZFSMInventoryController(options) {
             }
 
             function nextPool() {
+                if (isPaused()) { finish(); return; }
                 if (!pools.length) { complete(); return; }
                 const pool = pools.shift();
                 options.status('Reading snapshots for ' + pool + '…', false);
@@ -117,5 +123,5 @@ function createZFSMInventoryController(options) {
         });
     }
 
-    return {refresh: refresh, updateConfig: function(next) { configGeneration++; config = Object.assign({}, config, next); if (!busy) schedule(); }, stop: function() { stopped = true; pending = false; clearTimeout(timer); }};
+    return {refresh: refresh, pause: function() { pending = false; clearTimeout(timer); }, updateConfig: function(next) { configGeneration++; config = Object.assign({}, config, next); if (!busy && !isPaused()) schedule(); }, stop: function() { stopped = true; pending = false; clearTimeout(timer); }};
 }

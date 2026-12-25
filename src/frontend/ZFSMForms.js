@@ -604,7 +604,9 @@
     }
     function settingsValues() {
       const config = getConfig();
+      const menuLocations = ['Main:2', 'UNRAID-OS', 'Utilities'];
       const values = {
+        menu_location: menuLocations.includes(config.menu_location) ? config.menu_location : 'Main:2',
         refresh_interval: config.refresh_interval ?? 30, lazy_load: config.lazy_load ?? 0,
         destructive_mode: config.destructive_mode ?? 0, exclusion: config.dataset_exclusion ?? config.exclusion ?? '',
         directory_listing: Array.isArray(config.directory_listing) ? config.directory_listing.join('\n') : config.directory_listing || '',
@@ -627,6 +629,11 @@
       const values = settingsValues();
       state.settingsBaseline = values;
       state.dirtySettings = new Set(Object.keys(state.draft).filter(name => Object.prototype.hasOwnProperty.call(values, name) && String(state.draft[name]) !== values[name]));
+      const menuField = field(state, 'menu_location', 'Unraid menu location', values.menu_location, [['Main:2', 'Main tab (default)'], ['UNRAID-OS', 'Tools'], ['Utilities', 'Settings only (hide Main tab)']]);
+      const menuHelp = element('small', 'Changing where ZFS Director appears takes effect after reloading the Unraid WebGUI page.', 'zfsm-muted');
+      menuHelp.id = menuField.id + '-help';
+      menuField.setAttribute('aria-describedby', menuHelp.id);
+      menuField.closest('.zfsm-field').append(menuHelp);
       field(state, 'job_retention_days', 'Keep finished jobs for', values.job_retention_days, [['1', '1 day'], ['7', '7 days'], ['30', '30 days'], ['0', 'Always']]);
       field(state, 'refresh_interval', 'Refresh interval', values.refresh_interval, [['0', 'No refresh'], ['30', '30 seconds'], ['60', '1 minute'], ['120', '2 minutes'], ['300', '5 minutes'], ['900', '15 minutes'], ['1800', '30 minutes']]);
       for (const [key, label] of [['lazy_load', 'Load snapshots only when a pool is opened'], ['destructive_mode', 'Destructive Mode']]) field(state, key, label, values[key], [['0', 'No'], ['1', 'Yes']]);
@@ -649,7 +656,9 @@
       const errors = {};
       for (const [name, control] of Object.entries(state.fields)) {
         const error = element('small', '', 'zfsm-error'); error.setAttribute('aria-live', 'polite');
-        error.id = 'zfsm-setting-error-' + (++sequence); control.setAttribute('aria-describedby', error.id);
+        error.id = 'zfsm-setting-error-' + (++sequence);
+        const describedBy = [control.getAttribute('aria-describedby'), error.id].filter(Boolean).join(' ');
+        control.setAttribute('aria-describedby', describedBy);
         control.closest('.zfsm-field').append(error); errors[name] = error;
       }
       let validationGeneration = 0,lastValidationKey='';
@@ -944,7 +953,7 @@
           if(!control.name||control.disabled||control.type==='hidden'||control.type==='password'||['acknowledge','offline_confirmed'].includes(control.name))continue;
           if(control.name==='snapshot_selection'&&!control.checked)continue;
           const caption=control.name==='snapshot_selection'?'Snapshot':control.closest('label')?.querySelector('span')?.textContent||control.name;
-          const display=control.type==='checkbox'?(control.name==='snapshot_selection'?control.value:control.checked?'Yes':'No'):control.value||'Default';
+          const display=control.type==='checkbox'?(control.name==='snapshot_selection'?control.value:control.checked?'Yes':'No'):(control.name==='menu_location'&&control.selectedOptions?.[0]?control.selectedOptions[0].textContent:control.value||'Default');
           values.append(element('dt',caption),element('dd',display));
         }
       }

@@ -744,6 +744,29 @@ html:has(#zfsm-workspace dialog[open]), html:has(#zfsm-workspace dialog[open]) b
 #zfsm-workspace[data-overlay="true"]{position:fixed;inset:2vh 2vw;width:auto;height:var(--zfsm-frame-height);z-index:2147483000;margin:0;box-shadow:0 0 0 100vmax var(--overlay)}
 #zfsm-workspace .zfsm-overlay-button{display:inline-flex;align-items:center;gap:var(--space-3);white-space:nowrap}
 @media (max-width:640px){#zfsm-workspace .zfsm-overlay-button span{display:none}}
+/* Collapsible compact bar for embedded Unraid Non-tabbed Main view */
+#zfsm-workspace .zfsm-collapsed-brand {display:none;align-items:center;gap:var(--space-4);min-width:0;flex:1 1 auto}
+#zfsm-workspace .zfsm-collapsed-brand>.zfsm-icon {width:22px;height:22px;padding:3px;border-radius:var(--radius-sm);background:var(--accent);color:var(--accent-fg);flex:0 0 22px}
+#zfsm-workspace .zfsm-collapsed-brand strong {font-size:14px;font-weight:600;color:var(--text-primary);white-space:nowrap}
+#zfsm-workspace .zfsm-collapsed-summary {font-size:12px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+#zfsm-workspace .zfsm-collapse-button {display:inline-flex;align-items:center;gap:var(--space-2);white-space:nowrap}
+#zfsm-workspace .zfsm-collapse-button .zfsm-icon {width:14px;height:14px;flex:0 0 14px}
+#zfsm-workspace[data-collapsed="true"],
+#zfsm-workspace[data-frame="fixed"][data-collapsed="true"] {height:auto!important;min-height:0!important}
+#zfsm-workspace[data-collapsed="true"] .zfsm-shell {display:block!important;min-height:0!important}
+#zfsm-workspace[data-collapsed="true"] .zfsm-main {display:block!important;min-height:0!important}
+#zfsm-workspace[data-collapsed="true"] .zfsm-sidebar,
+#zfsm-workspace[data-collapsed="true"] .zfsm-main-body,
+#zfsm-workspace[data-collapsed="true"] .zfsm-breadcrumb,
+#zfsm-workspace[data-collapsed="true"] .zfsm-controls>*:not([data-collapse-toggle]) {display:none!important}
+#zfsm-workspace[data-collapsed="true"] .zfsm-header {min-height:46px;padding:var(--space-3) var(--space-7);border-bottom:0;flex-wrap:nowrap;gap:var(--space-4)}
+#zfsm-workspace[data-collapsed="true"] .zfsm-collapsed-brand {display:flex}
+#zfsm-workspace[data-collapsed="true"] .zfsm-controls {margin-left:auto;width:auto;flex:0 0 auto;justify-content:flex-end}
+@container(max-width:560px){
+  #zfsm-workspace[data-collapsed="true"] .zfsm-header {padding:var(--space-3) var(--space-5)}
+  #zfsm-workspace[data-collapsed="true"] .zfsm-collapsed-summary {display:none}
+}
+@media (prefers-reduced-motion:reduce){#zfsm-workspace .zfsm-collapse-button .zfsm-icon{transition:none}}
 /* UX-012: operation running bar */
 #zfsm-workspace .zfsm-operation-bar {display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-3) var(--space-5);margin:0 0 var(--space-5);padding:var(--space-3) var(--space-5);border:1px solid var(--zfsm-accent);border-radius:var(--radius-sm);background:var(--zfsm-panel);color:var(--zfsm-text);font-size:13px}
 #zfsm-workspace .zfsm-operation-bar[hidden] {display:none}

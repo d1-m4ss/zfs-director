@@ -1,4 +1,4 @@
-Menu="Main:2"
+Menu="/boot/config/plugins/zfs.master.ui/zfs.master.ui.cfg menu_location=Main:2"
 Title="ZFS Director"
 Icon="zfs.master.ui.png"
 Tag="database"
@@ -14,6 +14,15 @@ $zfsm_cfg = loadConfig(parse_plugin_cfg($plugin, true));
 $zfsm_vars = @parse_ini_file('/var/local/emhttp/var.ini');
 $zfsm_token = $var['csrf_token'] ?? $zfsm_vars['csrf_token'] ?? '';
 $zfsm_display = $display ?? (@parse_ini_file('/boot/config/plugins/dynamix/dynamix.cfg', true)['display'] ?? array());
+$zfsm_menu_location = $zfsm_cfg['menu_location'] ?? 'Main:2';
+$zfsm_request_uri = (string)($_SERVER['REQUEST_URI'] ?? '');
+$zfsm_page_name = is_array($myPage ?? null) && is_string($myPage['name'] ?? null) ? $myPage['name'] : (is_string($name ?? null) ? $name : '');
+$zfsm_on_main_overview = $zfsm_request_uri !== ''
+  ? (preg_match('~^/Main/?(?:\?|$)~i', $zfsm_request_uri) === 1 && ($zfsm_page_name === '' || $zfsm_page_name === 'Main'))
+  : ($zfsm_page_name === 'Main');
+$zfsm_collapsible = (string)($zfsm_display['tabs'] ?? '0') === '1'
+  && $zfsm_menu_location === 'Main:2'
+  && $zfsm_on_main_overview;
 $zfsm_host_theme = in_array($zfsm_display['theme'] ?? '', array('black', 'gray', 'white', 'azure'), true) ? $zfsm_display['theme'] : '';
 $zfsm_datetime = array('timeZone' => date_default_timezone_get(), 'dateFormat' => $zfsm_display['date'] ?? '%d-%m-%Y', 'timeFormat' => $zfsm_display['time'] ?? '%T');
 ?>
@@ -37,7 +46,8 @@ var zfsm_workspace = zfsmCreateWorkspace({
   url: <?=json_encode($urlzmadmin, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT)?>,
   csrf: zfsm_csrf_token,
   hostTheme: <?=json_encode($zfsm_host_theme, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT)?>,
-  config: <?=json_encode($zfsm_cfg, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT)?>
+  config: <?=json_encode($zfsm_cfg, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT)?>,
+  collapsible: <?=json_encode($zfsm_collapsible)?>
 });
 function requestRefresh() { zfsm_workspace.refresh(); }
 window.addEventListener('pagehide', function() { zfsm_workspace.stop(); });
