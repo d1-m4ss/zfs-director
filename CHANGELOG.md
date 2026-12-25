@@ -1,3 +1,11 @@
+### 2026.12.25.2
+
+Settings → General settings now includes an Unraid menu location selector stored in `zfs.master.ui.cfg` so the choice survives reboots and plugin updates. Users can keep ZFS Director on the Main tab (`Main:2`, default), move it to Tools → Unraid OS (`UNRAID-OS`) as a dedicated full page, or place it under Settings → User Utilities only (`Utilities`) to hide the Main tab without duplicating the Settings icon. Direct routes and notification links remain valid in every mode.
+
+When ZFS Director stays on Main and Unraid is configured for Non-tabbed view, the workspace header shows a Collapse / Expand toggle remembered per browser. Collapsing reduces the block to a single compact summary bar and pauses background inventory, Jobs, diagnostics and protection polling until expanded; deep links open expanded automatically, while Tabbed view and dedicated Tools / Settings pages stay unchanged.
+
+ZFS Director: based on ZFS Master by Carlos Rodriguez (IkerSaint). GPL-2.0-or-later. Settings and recovery state retain their namespace. Background services start automatically after successful validation. Uninstall stops Director services and preserves settings, Jobs and recovery data.
+
 ### 2026.12.25.1
 
 Pool status now labels native vdev sections: logs, cache, spares, special and dedup devices appear under explicit group rows instead of sharing the data-vdev indentation; the raw zpool output remains available.
