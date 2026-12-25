@@ -74,12 +74,12 @@
   function clearLoaderTimers(){clearTimeout(spinnerTimer);clearTimeout(slowTimer);}
   // A spinner already on screen stays there when a newer load replaces the running one.
   function startLoading(){
-   clearLoaderTimers();table.hidden=true;failure.hidden=true;failure.replaceChildren();loader.hidden=false;wrap.setAttribute('aria-busy','true');pageCount.textContent='';
+   clearLoaderTimers();table.hidden=true;failure.hidden=true;failure.replaceChildren();loader.hidden=false;table.setAttribute('aria-busy','true');pageCount.textContent='';
    if(loaderText)loaderText.querySelector('small')?.remove();
    else spinnerTimer=setTimeout(()=>{const spin=el('span',undefined,'zfsm-spinner');spin.setAttribute('aria-hidden','true');loaderText=el('span');loaderText.append(el('strong','Reading snapshot folder…'));loader.append(spin,loaderText);},150);
    slowTimer=setTimeout(()=>loaderText?.append(el('small','Still reading. If this pool is on hard disks, they may be waking up. This can take up to a minute.')),4000);
   }
-  function stopLoading(){clearLoaderTimers();loaderText=null;loader.replaceChildren();loader.hidden=true;wrap.setAttribute('aria-busy','false');table.hidden=!failure.hidden;}
+  function stopLoading(){clearLoaderTimers();loaderText=null;loader.replaceChildren();loader.hidden=true;table.setAttribute('aria-busy','false');table.hidden=!failure.hidden;}
   function showTimeout(){
    const message=el('p','⚠ Reading the snapshot folder timed out.','zfsm-error'),retry=el('button','Try again');message.setAttribute('role','alert');retry.type='button';retry.addEventListener('click',()=>{filter.focus({preventScroll:true});load();});
    failure.replaceChildren(message,retry);failure.hidden=false;
@@ -149,7 +149,7 @@
     }
     ready=true;pageCount.textContent='Page '+(Math.floor(offset/200)+1)+' / '+Math.max(1,Math.ceil(total/200))+' · Items '+(total?(offset+1)+'–'+Math.min(offset+200,total)+' of '+total:'0 of 0');
     status(removed?removed+' changed or missing item(s) removed from selection. Review the selection before continuing.':total?'':'No matching files in this folder.');syncSelection();
-   }catch(error){if(!disposed&&mine===generation){if(/Request timed out|File request timed out|Process input timed out/.test(error.message))showTimeout();else status(error.message,true);currentEntries=[];body.replaceChildren();syncAvailability();}}
+   }catch(error){if(!disposed&&mine===generation){if(/Request timed out|File request timed out/.test(error.message))showTimeout();else status(error.message,true);currentEntries=[];body.replaceChildren();syncAvailability();}}
    finally{if(!disposed&&mine===generation){stopLoading();refresh.disabled=false;syncAvailability();}}
   }
   async function downloadFile(entry){

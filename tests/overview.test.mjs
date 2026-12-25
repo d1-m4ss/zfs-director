@@ -19,3 +19,7 @@ test('a size value keeps its number and unit together while the source may still
  const used=[...x.host.querySelectorAll('.zfsm-space-legend dd')][0];assert.equal(used.querySelector('.zfsm-nowrap').textContent,'1,023.99 GiB');assert.equal(used.textContent,'1,023.99 GiB');
  for(const small of x.host.querySelectorAll('.zfsm-overview-values dd small'))assert.equal(small.closest('.zfsm-nowrap'),null);
 }finally{x.dom.window.close();}});
+
+test('a size grouped with a no-break space is kept on one line too',()=>{for(const size of ['1\u00a0023,99 GiB','1\u202f023,99 GiB']){const x=render(dataset,{bytes:()=>size});try{
+ assert.equal(x.host.querySelector('.zfsm-space-legend dd .zfsm-nowrap')?.textContent,size,JSON.stringify(size));
+}finally{x.dom.window.close();}}});

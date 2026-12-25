@@ -106,7 +106,8 @@ function zfsmExplorerOpen($args) {
         return [$p,$pipes,$prefetched];
     } catch(Throwable $error) {
         zfsmAbortProcess($p,$pipes);
-        throw new RuntimeException('Unable to send file request');
+        // The File Manager offers "Try again" for a timeout, so keep that reason.
+        throw new RuntimeException($error->getMessage()==='Process input timed out'?'File request timed out':'Unable to send file request');
     }
 }
 

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import {JSDOM} from 'jsdom';
+import {runtime} from './php-runtime.mjs';
 
 const settle=async()=>{for(let i=0;i<30;i++)await Promise.resolve();};
 const entry=(name,overrides={})=>({name,path:name,type:'file',size:10,mtime:1700000000,available:true,...overrides});
@@ -215,11 +216,11 @@ test('a load hides the previous rows at once, shows the spinner after 150 ms and
  const f=await explorer([entry('notes.txt')]);try{
   const list=f.root.querySelector('.zfsm-explorer-list'),table=list.querySelector('table'),pages=f.root.querySelector('.zfsm-explorer-pagination>span'),release=hold(f);
   button(f.root,'Refresh files').click();
-  assert.equal(table.hidden,true);assert.equal(list.getAttribute('aria-busy'),'true');assert.equal(pages.textContent,'');assert.equal(loading(f).hidden,false);assert.equal(loading(f).textContent,'');
+  assert.equal(table.hidden,true);assert.equal(table.getAttribute('aria-busy'),'true');assert.equal(loading(f).closest('[aria-busy=true]'),null,'a busy ancestor silences the loader');assert.equal(pages.textContent,'');assert.equal(loading(f).hidden,false);assert.equal(loading(f).textContent,'');
   assert.equal(loading(f).getAttribute('role'),'status');assert.equal(loading(f).getAttribute('aria-live'),'polite');assert.equal(f.root.querySelector('.zfsm-explorer-status').textContent,'');
   await f.tick(150);assert.equal(loading(f).textContent,reading);assert.ok(loading(f).querySelector('.zfsm-spinner'));
   await f.tick(4000);assert.equal(loading(f).textContent,reading+stillReading);assert.doesNotMatch(f.root.textContent,/Loading files/);
-  release();await settle();assert.equal(table.hidden,false);assert.equal(list.getAttribute('aria-busy'),'false');assert.equal(loading(f).hidden,true);assert.equal(loading(f).textContent,'');assert.match(pages.textContent,/Page 1 \/ 1/);assert.equal(f.timers.size,0);
+  release();await settle();assert.equal(table.hidden,false);assert.equal(table.getAttribute('aria-busy'),'false');assert.equal(loading(f).hidden,true);assert.equal(loading(f).textContent,'');assert.match(pages.textContent,/Page 1 \/ 1/);assert.equal(f.timers.size,0);
  }finally{f.close();}
 });
 test('a late answer of an older load neither draws nor clears the loader of the newer one',async()=>{
@@ -229,7 +230,7 @@ test('a late answer of an older load neither draws nor clears the loader of the 
   newer();await settle();assert.equal(loading(f).hidden,true);assert.equal(f.root.querySelectorAll('tr[data-entry]').length,0);
  }finally{f.close();}
 });
-for(const message of ['Request timed out. Inspect actual state before retrying.','File request timed out; select a smaller folder','Process input timed out'])test('timeout offers Try again which repeats the same load: '+message,async()=>{
+for(const message of ['Request timed out. Inspect actual state before retrying.','File request timed out; select a smaller folder','File request timed out'])test('timeout offers Try again which repeats the same load: '+message,async()=>{
  const f=await explorer([entry('notes.txt')]);try{
   let fail;f.model.pause={cmd:'snapshotfiles',promise:new Promise((_,reject)=>fail=reject)};button(f.root,'Refresh files').click();fail(Error(message));await settle();
   const retry=[...f.root.querySelectorAll('button')].find(b=>b.textContent==='Try again');assert.ok(retry);assert.match(f.root.querySelector('.zfsm-explorer-failure [role=alert]').textContent,/Reading the snapshot folder timed out\./);
@@ -244,4 +245,35 @@ test('other load errors keep the existing message without Try again, and dispose
   assert.match(f.root.querySelector('.zfsm-error[role=alert]').textContent,/Backend unavailable/);assert.doesNotMatch(f.root.textContent,/Try again/);assert.equal(f.root.querySelector('table').hidden,false);assert.equal(loading(f).hidden,true);
   f.model.failure=null;hold(f);button(f.root,'Refresh files').click();assert.ok(f.timers.size);f.app.dispose();assert.equal(f.timers.size,0);
  }finally{f.close();}
+});
+test('focus moves to the name filter after Try again',async()=>{
+ const f=await explorer([entry('notes.txt')]);try{
+  f.w.document.body.append(f.root);
+  let fail;f.model.pause={cmd:'snapshotfiles',promise:new Promise((_,reject)=>fail=reject)};button(f.root,'Refresh files').click();fail(Error('File request timed out'));await settle();
+  const retry=[...f.root.querySelectorAll('button')].find(b=>b.textContent==='Try again');retry.focus();f.model.pause=null;retry.click();await settle();
+  assert.equal(f.w.document.activeElement,f.root.querySelector('[aria-label="Filter names"]'));
+ }finally{f.close();}
+});
+test('a load over a running one keeps the spinner on screen and restarts the slow line',async()=>{
+ const f=await explorer([entry('notes.txt')]);try{
+  hold(f);button(f.root,'Refresh files').click();await f.tick(150);await f.tick(4000);const spinner=loading(f).querySelector('.zfsm-spinner');assert.ok(spinner);
+  const release=hold(f),sort=f.root.querySelector('[aria-label="Sort files"]');sort.value='name:desc';sort.dispatchEvent(new f.w.Event('change'));
+  assert.equal(loading(f).querySelector('.zfsm-spinner'),spinner);assert.equal(loading(f).textContent,reading);assert.deepEqual([...f.timers.values()].map(t=>t.ms),[4000]);
+  await f.tick(4000);assert.equal(loading(f).textContent,reading+stillReading);assert.equal(loading(f).querySelectorAll('.zfsm-spinner').length,1);release();
+ }finally{f.close();}
+});
+// The client shows "Try again" for a timeout, so the transport must not replace its reason.
+test('the server keeps the timeout reason when the file request cannot be delivered in time',async()=>{
+ const php=await runtime();
+ try{
+  const source=php.readFileAsText('/app/src/include/ZFSMExplorer.php'),from=source.indexOf('function zfsmExplorerOpen('),to=source.indexOf('function zfsmExplorerCall(');
+  const code=source.slice(from,to).replace('@proc_open(','zfsmTestOpen(');
+  const run=await php.run({code:`<?php function zfsmExplorerHelper(){return 'helper';}
+   function zfsmTestOpen($command,$spec,&$pipes){$pipes=[0=>fopen('php://memory','w+'),1=>fopen('php://memory','w+'),2=>fopen('php://memory','w+')];return fopen('php://memory','w+');}
+   function zfsmProcessInput($p,$pipes,$input,$deadline){throw new RuntimeException($GLOBALS['reason']);}
+   function zfsmAbortProcess($p,$pipes){}
+   ${code}
+   foreach(['Process input timed out','Unable to send process input'] as $reason){$GLOBALS['reason']=$reason;try{zfsmExplorerOpen([]);}catch(RuntimeException $e){echo $e->getMessage(),';';}}`});
+  assert.equal(run.text,'File request timed out;Unable to send file request;',run.errors);
+ }finally{php.exit();}
 });
