@@ -17,7 +17,7 @@ function expectList(array $pools = ['tank'=>'222', 'vault'=>'111']) {
 }
 function expectStatus($pool) {
     $device = $pool === 'tank' ? 'nvme0n1' : 'sda';
-    expectProcess('zpool', ['status','-v',$pool], "  pool: $pool\nconfig:\n\n        NAME STATE READ WRITE CKSUM\n        $pool ONLINE 0 0 0\n          $device ONLINE 0 0 0\n\nerrors: No known data errors\n");
+    expectProcess('zpool', ['status',$pool], "  pool: $pool\nconfig:\n\n        NAME STATE READ WRITE CKSUM\n        $pool ONLINE 0 0 0\n          $device ONLINE 0 0 0\n\nerrors: No known data errors\n");
 }
 function expectDatasets($pool, $code = 0, array $extra = []) {
     $columns = zfsmDatasetColumns(); $rows = [];
@@ -156,6 +156,34 @@ check('protection lists no dataset of a sleeping pool and marks an unchecked one
         expectProcess('zfs', ['list','-H','-p','-t','filesystem,volume','-o','name,guid'], "tank\t1\nvault\t2");
         same([], zfsmProtectionDatasets($pools, $settings)['saving']);
     }
+});
+check('protection knows a dataset hidden by the exclusion and never calls an absent one of a stored pool missing', function () use ($config) {
+    reset_records();
+    expectList(); expectStatus('vault'); expectDatasets('vault', 0, ['vault/photos']); expectSnapshots('vault');
+    $live = zfsmReadInventory(array_merge($config, ['dataset_exclusion'=>'photos']), true, '', ['vault']);
+    same([], array_keys($live['data']['datasets']['vault']['child']));
+    same(false, array_key_exists('names', $live['data']['datasets']['vault']));
+    expectList(); expectStatus('tank'); expectStatus('vault');
+    expectProcess('zfs', ['list','-H','-p','-r','-t','filesystem,volume','-o','name,guid','tank'], "tank\t1");
+    $scope = zfsmProtectionDatasets([], $config);
+    same(['tank', 'vault', 'vault/photos'], array_column($scope['datasets'], 'name'));
+    same(true, zfsmProtectionDatasetPresent('vault/photos', array_fill_keys(array_column($scope['datasets'], 'name'), true), $scope['saving']));
+    same(null, zfsmProtectionDatasetPresent('vault/new', ['vault'=>true], $scope['saving']));
+    same(false, zfsmProtectionDatasetPresent('tank/gone', ['tank'=>true], $scope['saving']));
+});
+check('an older result never replaces a newer one and abandoned temporary files are removed', function () {
+    reset_records();
+    $data = fn($label) => ['datasets'=>['name'=>'vault', 'child'=>[], 'snapshots'=>[['name'=>"vault@$label"]]], 'mountpoint'=>'', 'snapshots'=>1];
+    $now = time();
+    same(true, zfsmStoreInventory('vault', '111', $now - 10, $data('new')));
+    same(false, zfsmStoreInventory('vault', '111', $now - 20, $data('old')));
+    same('vault@new', zfsmStoredPoolRecord('vault', '111')['datasets']['snapshots'][0]['name']);
+    same(true, zfsmStoreInventory('vault', '111', $now - 5, $data('newest')));
+    same('vault@newest', zfsmStoredPoolRecord('vault', '111')['datasets']['snapshots'][0]['name']);
+    file_put_contents(RECORDS.'/111.json.gz.aaaaaaaaaaaa.tmp', 'x'); touch(RECORDS.'/111.json.gz.aaaaaaaaaaaa.tmp', $now - 700);
+    file_put_contents(RECORDS.'/111.json.gz.bbbbbbbbbbbb.tmp', 'x');
+    zfsmPruneStoredInventory(['111']);
+    same([RECORDS.'/111.json.gz.bbbbbbbbbbbb.tmp'], glob(RECORDS.'/*.tmp'));
 });
 check('a hundred thousand snapshots are stored without harm', function () {
     reset_records();

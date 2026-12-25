@@ -32,6 +32,9 @@ function zfsmStoreInventory(string $pool, string $guid, int $checked_at, array $
         $directory = zfsmInventoryDirectory();
         $file = $directory === null || !function_exists('gzencode') ? null : zfsmInventoryFile($directory, $guid);
         if ($file === null) return false;
+        // A slow read that started earlier must not replace a newer result (the file time is the read time).
+        clearstatcache(true, $file);
+        if (is_file($file) && !is_link($file) && filemtime($file) > $checked_at) return false;
         $json = json_encode(['schema'=>1, 'pool'=>$pool, 'guid'=>$guid, 'boot_id'=>zfsmBootId(), 'checked_at'=>$checked_at] + $data, JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
         // 100000 snapshots are about 25 MB of JSON and 2 MB compressed.
         $limit = $GLOBALS['zfsm_inventory_store_limit'] ?? 134217728;
@@ -47,6 +50,7 @@ function zfsmStoreInventory(string $pool, string $guid, int $checked_at, array $
         $written = fwrite($handle, $compressed) === strlen($compressed);
         $written = fclose($handle) && $written;
         if (!$written || !@rename($temporary, $file)) { @unlink($temporary); return false; }
+        @touch($file, $checked_at);
         return true;
     } catch (Throwable $error) {
         error_log('ZFS Director: the inventory result was not stored');
@@ -77,5 +81,7 @@ function zfsmPruneStoredInventory(array $guids): void {
     if ($directory === null || is_link($directory) || !is_dir($directory)) return;
     foreach (scandir($directory) ?: [] as $name) {
         if (preg_match('/^([0-9]+)\.json\.gz$/D', $name, $match) && !in_array($match[1], $guids, true)) @unlink($directory.'/'.$name);
+        // A temporary file left by a killed request.
+        elseif (preg_match('/^[0-9]+\.json\.gz\.[0-9a-f]+\.tmp$/D', $name) && (int)@filemtime($directory.'/'.$name) < time() - 600) @unlink($directory.'/'.$name);
     }
 }

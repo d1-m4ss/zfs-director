@@ -435,10 +435,13 @@ function zfsmProtectionDatasets(?array $live,array $config): array {
     }
     foreach($saving as$name=>$guid){
         $record=zfsmStoredPoolRecord($name,$guid);if($record===null){$unchecked[]=$name;continue;}
-        $walk=function($tree)use(&$walk,&$datasets){$datasets[]=['name'=>$tree['name'],'guid'=>(string)($tree['guid']??'')];foreach($tree['child']??[]as$child)$walk($child);};
-        $walk($record['datasets']);
+        $datasets=array_merge($datasets,$record['names']??[]);
     }
     return ['datasets'=>$datasets,'unchecked'=>$unchecked,'saving'=>array_keys($saving)];
+}
+// A pool answered from the stored result may have changed since: an absent name is unknown there.
+function zfsmProtectionDatasetPresent(string $dataset,array $present,array $saving): ?bool {
+    return isset($present[$dataset])?true:(in_array(explode('/',$dataset,2)[0],$saving,true)?null:false);
 }
 function zfsmProtectionData(?array $live=null,array $config=[]): array {
     $d=zfsmProtectionRequire();$s=zfsmProtectionReadStore();$native=zfsmSanoidRead();$page=zfsmJobPage(1,200);$jobs=array_values(array_filter($page['jobs'],fn($j)=>($j['schema']??null)===4));foreach($jobs as &$job)if($job['type']==='replication')$job['verification']=zfsmProtectionCurrentVerification($job['verification']??[]);unset($job);$last=[];
@@ -447,10 +450,10 @@ function zfsmProtectionData(?array $live=null,array $config=[]): array {
     // The newest result of a definition survives the deletion of its journal (ZFSMLastResults.php).
     foreach(zfsmLastResults()as$remembered){$id=$remembered['definition_id'];if(!isset($last[$id])||strcmp($remembered['created'],$last[$id]['created'])>0){if($remembered['type']==='replication')$remembered['verification']=zfsmProtectionCurrentVerification($remembered['verification']??[]);$last[$id]=$remembered;}}
     $present=array_fill_keys(array_column($datasets,'name'),true);$snapshotDefaults=zfsmSanoidSnapshotDefaults();
-    foreach($native['policies']as&$p){$p['last_job']=$last[$p['id']]??null;$p['last_check_failure']=$p['last_job']&&($p['enabled']??true)!==false?zfsmProtectionCheckFailure($p['last_job']):null;$p['dataset_present']=isset($present[$p['dataset']])?true:(in_array(explode('/',$p['dataset'],2)[0],$unchecked,true)?null:false);if(($p['owner']??'')!=='external')$p['snapshot_effective']=zfsmSanoidSnapshotEffective($p,$native['templates'],$snapshotDefaults);}unset($p);
+    foreach($native['policies']as&$p){$p['last_job']=$last[$p['id']]??null;$p['last_check_failure']=$p['last_job']&&($p['enabled']??true)!==false?zfsmProtectionCheckFailure($p['last_job']):null;$p['dataset_present']=zfsmProtectionDatasetPresent($p['dataset'],$present,$saving);if(($p['owner']??'')!=='external')$p['snapshot_effective']=zfsmSanoidSnapshotEffective($p,$native['templates'],$snapshotDefaults);}unset($p);
     $replications=array_values($s['replications']);foreach($replications as&$r){$r['last_job']=$last[$r['id']]??null;$r['missed_alert']=($r['missed_alert']??true)!==false;$r['missed_alert_limit_seconds']=$r['missed_alert']?zfsmReplicationMissedLimitSeconds($r['schedule']??null):null;$asleep=in_array(explode('/',$r['source']??'',2)[0],$saving,true)||(($r['mode']??'')!=='remote'&&in_array(explode('/',$r['target']??'',2)[0],$saving,true));$live=$asleep?null:zfsmSyncoidLiveBlockedState($r,$r['last_job']);if($live!==null){$r['current_blockers']=$live['blockers'];$r['current_blocker_reason']=$live['reason'];}}unset($r);
     $credentials=[];$file=zfsmSyncoidCredentialFile();if(zfsmProtectionTrustedFile($file)&&filesize($file)<=65536){$refs=json_decode(file_get_contents($file),true,8,JSON_THROW_ON_ERROR);if(is_array($refs))foreach($refs as$id=>$entry)if(zfsmSyncoidCredentialNameValid($id))$credentials[]=$id;}
-    return ['detection'=>$d,'datasets'=>$datasets,'unchecked'=>$unchecked,'policies'=>$native['policies'],'templates'=>$native['templates'],'replications'=>$replications,'jobs'=>$jobs,'scheduler'=>zfsmProtectionSchedules(),'issues'=>$native['issues'],'credentials'=>$credentials,'snapshot_naming'=>$native['snapshot_naming'],'snapshot_defaults'=>$snapshotDefaults];
+    return ['detection'=>$d,'datasets'=>$datasets,'unchecked'=>$unchecked,'stored'=>array_values(array_diff($saving,$unchecked)),'policies'=>$native['policies'],'templates'=>$native['templates'],'replications'=>$replications,'jobs'=>$jobs,'scheduler'=>zfsmProtectionSchedules(),'issues'=>$native['issues'],'credentials'=>$credentials,'snapshot_naming'=>$native['snapshot_naming'],'snapshot_defaults'=>$snapshotDefaults];
 }
 function zfsmProtectionRunPreview(array $request,string $secret): array {
     $d=zfsmProtectionRequire();$type=$request['type']??'';$id=$request['id']??'';if(!in_array($type,['policy','replication'],true)||!is_string($id))throw new InvalidArgumentException('Choose a managed job.');$s=zfsmProtectionReadStore();$def=$s[$type==='policy'?'policies':'replications'][$id]??null;if(!$def||!$def['enabled'])throw new RuntimeException('Managed job is missing or disabled.');

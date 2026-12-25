@@ -213,7 +213,7 @@ function zfsmEmptyDatasetTree($pool, $error = '') {
 	return $tree;
 }
 
-function zfsmLoadPoolTree($pool, $include_snapshots, $exclusion_pattern, $extended) {
+function zfsmLoadPoolTree($pool, $include_snapshots, $exclusion_pattern, $extended, &$listed = null) {
 	if (!zfsmValidPoolName($pool)) return zfsmEmptyDatasetTree($pool, 'Invalid pool name');
 	$columns = zfsmDatasetColumns();
 	$result = runProcess('zfs', array('list', '-H', '-p', '-r', '-t', 'filesystem,volume', '-o', implode(',', $columns), $pool));
@@ -230,6 +230,8 @@ function zfsmLoadPoolTree($pool, $include_snapshots, $exclusion_pattern, $extend
 	foreach ($rows as $row) {
 		$name = $row['name'] ?? '';
 		if ($name !== $pool && !str_starts_with($name, $pool.'/')) return zfsmEmptyDatasetTree($pool, 'Inventory object outside requested pool');
+		// Names and GUIDs before the exclusion: a hidden dataset still exists.
+		$listed[] = array('name' => $name, 'guid' => (string)($row['guid'] ?? ''));
 		$excluded = zfsmMatchesExclusion($name, $exclusion_pattern);
 		foreach ($excluded_roots as $root) if ($name === $root || str_starts_with($name, $root.'/')) $excluded = true;
 		if ($excluded) {
@@ -409,7 +411,8 @@ function zfsmCollectInventory($config, $include_snapshots, $pool, $only = null) 
 		$started = time();
 		$data['devices'][$name] = getZFSPoolDevices($name);
 		$data['pools'][$name]['Media'] = zfsmPoolMedia($data['devices'][$name]);
-		$tree = zfsmPoolDatasetTree($name, $config['dataset_exclusion'], $config['directory_listing'], $include_snapshots);
+		$listed = array();
+		$tree = zfsmPoolDatasetTree($name, $config['dataset_exclusion'], $config['directory_listing'], $include_snapshots, $listed);
 		zfsmAttachDirectoryIdentities($tree);
 		$data['datasets'][$name] = $tree;
 		$data['pools'][$name]['MountPoint'] = $tree['mountpoint'] ?? '';
@@ -420,7 +423,7 @@ function zfsmCollectInventory($config, $include_snapshots, $pool, $only = null) 
 		$data['pools'][$name]['CheckedAt'] = isset($data['errors'][$name]) ? null : $started;
 		// Only a complete result is kept: a partial or failed one must not hide the last good one.
 		if ($include_snapshots && !isset($data['errors'][$name])) zfsmStoreInventory($name, $info['Guid'], $started,
-			array('mountpoint' => $data['pools'][$name]['MountPoint'], 'snapshots' => $data['pools'][$name]['Snapshots'], 'datasets' => $tree));
+			array('mountpoint' => $data['pools'][$name]['MountPoint'], 'snapshots' => $data['pools'][$name]['Snapshots'], 'datasets' => $tree, 'names' => $listed));
 	}
 	$answer = array('op' => $include_snapshots ? 'getAll' : 'getDatasets', 'data' => $data);
 	// A limited answer still tells which pools exist, with their current health and capacity.
@@ -448,7 +451,8 @@ function zfsmReadStoredInventory($config) {
 
 function getZFSPoolDevices($zpool) {
 	if (!zfsmValidPoolName($zpool)) return '';
-	$result = runProcess('zpool', array('status', '-v', $zpool));
+	// No -v: with data errors it would read the error log of the pool.
+	$result = runProcess('zpool', array('status', $zpool));
 	if (($result['code'] ?? 1) !== 0) return '';
 	$devices = array();
 	$in_config = false;
@@ -465,8 +469,8 @@ function getZFSPoolDevices($zpool) {
 	return implode("\n", $devices);
 }
 
-function zfsmPoolDatasetTree($zpool, $zexc_pattern, $directory_listing, $include_snapshots) {
-	$result = zfsmLoadPoolTree($zpool, $include_snapshots, $zexc_pattern, 0);
+function zfsmPoolDatasetTree($zpool, $zexc_pattern, $directory_listing, $include_snapshots, &$listed = null) {
+	$result = zfsmLoadPoolTree($zpool, $include_snapshots, $zexc_pattern, 0, $listed);
 	$result['directories'] = listDirectories($result['mountpoint'] ?? '', $result['child'] ?? array(), $zexc_pattern);
 	if ($directory_listing) $result['child'] = getDatasetDirectories($result['child'] ?? array(), $directory_listing, $zexc_pattern);
 	return $result;
