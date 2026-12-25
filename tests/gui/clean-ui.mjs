@@ -34,7 +34,7 @@ async function setup(page,theme,width,layout,gate='visible'){
   const root=ds('cache','1');for(const [i,name]of ['cache/a','cache/photos','cache/photos/library'].entries())root.child[name]=ds(name,String(i+2));
   root.child['cache/a'].snapshots=[{name:'cache/a@manual',guid:'123',creation:1792393200,used:4096,referenced:10485760,written:1024,userrefs:0,defer_destroy:'off'}];
   root.child['cache/a'].directories=['/mnt/cache/a/ordinary'];root.child['cache/a']._directory_identities={'/mnt/cache/a/ordinary':{dev:'1',ino:'100'}};
-  const inventory={op:'getAll',data:{pools:{cache:{Health:'ONLINE',Size:1099511627776,Used:549755813888,Snapshots:0}},datasets:{cache:root},devices:{cache:''},errors:{}}};
+  const inventory={op:'getAll',data:{pools:{cache:{Media:'ssd',Health:'ONLINE',Size:1099511627776,Used:549755813888,Snapshots:0}},datasets:{cache:root},devices:{cache:''},errors:{}}};
   fixtureData.replications=[{id:'rep-1',name:'Project archive',source:'cache/a',target:'backup/project',mode:'local',owner:'managed',enabled:false,schedule:'0 2 * * *',last_job:{verified_outcome:'unknown',verification:{reason:'Receiver checkpoint not yet verified'}}}];
   window.fixture={detection,data:fixtureData,calls:[],inventory,failPreview:false};
   window.zfsm_workspace=zfsmCreateWorkspace({root:document.querySelector('main'),hostTheme:'white',config:{refresh_hdd:refreshInterval,refresh_ssd:refreshInterval,destructive_mode:1,directory_listing:['cache/a']},request:async fields=>{

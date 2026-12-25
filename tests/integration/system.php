@@ -155,6 +155,11 @@ function integrationFiles($request) {
         }
         return ['selection'=>$request['selection'],'target'=>$request['target'],'mode'=>$request['mode'],'files'=>$files,'bytes'=>$bytes,'links'=>$links,'conflicts'=>$conflicts,'entries'=>$entries,'target_identity'=>null];
     }
+    if($op==='archive-estimate'){
+        $count=['file'=>0,'directory'=>0,'symlink'=>0];$bytes=0;
+        foreach($m['files'] as $file)foreach($request['selection'] as $path)if($file['path']===$path||str_starts_with($file['path'],$path.'/')){$count[$file['type']]++;$bytes+=$file['size'];break;}
+        return ['bytes'=>$bytes,'files'=>$count['file'],'directories'=>$count['directory'],'symlinks'=>$count['symlink'],'entries'=>array_sum($count)];
+    }
     if($op==='archive-plan')return ['selection'=>$request['selection'],'files'=>count($request['selection']),'bytes'=>2048,'entries'=>[['path'=>'notes.txt','size'=>2048]]];
     if($op==='archive-cleanup')return ['removed'=>true];
     throw new RuntimeException('UNHANDLED SIMULATED HELPER: '.$op);
