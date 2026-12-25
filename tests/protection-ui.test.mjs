@@ -68,7 +68,7 @@ test('off then on preserves inherited retention with automatic deletion enabled'
  }finally{t.app.stop();t.w.close();}
 });
 test('disabling a period clearly reports zero retention before automatic deletion review',async()=>{
- const t=await mount();Object.assign(t.data.policies[0],{hourly:0,daily:14,weekly:0,monthly:0,yearly:0,frequently:0,autoprune:true});try{await t.app.render('policies');click(t.root.querySelector('[data-policy-id=abc]'),'Edit');const d=t.root.querySelector('dialog');toggle(t,d.querySelector('[name=daily_enabled]'),false);assert.match(d.querySelector('[data-policy-summary]').textContent,/no retention.*Daily.*eligible for deletion/i);assert.match(d.querySelector('[data-snapshot-period=daily] [data-time-hint]').textContent,/eligible for deletion/);click(d,'Review changes');await wait();assert.match(d.querySelector('[data-review-policy-summary]').textContent,/no retention.*Daily.*eligible for deletion/i);assert.doesNotMatch(d.querySelector('[data-review-policy-summary]').textContent,/after the inherited retention/);
+ const t=await mount();Object.assign(t.data.policies[0],{hourly:24,daily:14,weekly:0,monthly:0,yearly:0,frequently:0,autoprune:true});try{await t.app.render('policies');click(t.root.querySelector('[data-policy-id=abc]'),'Edit');const d=t.root.querySelector('dialog');toggle(t,d.querySelector('[name=daily_enabled]'),false);assert.match(d.querySelector('[data-policy-summary]').textContent,/no retention.*Daily.*eligible for deletion/i);assert.match(d.querySelector('[data-snapshot-period=daily] [data-time-hint]').textContent,/eligible for deletion/);click(d,'Review changes');await wait();assert.match(d.querySelector('[data-review-policy-summary]').textContent,/no retention.*Daily.*eligible for deletion/i);assert.doesNotMatch(d.querySelector('[data-review-policy-summary]').textContent,/after the inherited retention/);
  }finally{t.app.stop();t.w.close();}
 });
 test('policy review shows core summary once and collapses routine technical details while retaining new warnings',async()=>{
@@ -665,7 +665,7 @@ for(const [name,changes,[start,stop],deletes]of [
  ['autosnap off, autoprune on',{autosnap:false,autoprune:true},deletion,/^On — delete expired/],
  ['autosnap off, zero periods, autoprune on',{...zero,autosnap:false,autoprune:true},deletion,/^On — No retention for disabled periods/],
  // zfsmSanoidExecute returns before pruning when a scheduled check with autosnap on creates nothing.
- ['autosnap on, zero periods, autoprune on',{...zero,autoprune:true},checks,/^On — /],
+ ['autosnap on, zero periods, autoprune on',{...zero,autoprune:true},checks,/^On, but scheduled checks delete nothing while no period is enabled\. Run now can still delete\.$/],
  ['neither',{autosnap:false,autoprune:false},checks,/^Off — /],
 ])test('policy control review states what runs and what is deleted: '+name,async()=>{
  for(const action of ['enable','disable','remove']){

@@ -504,3 +504,9 @@ test('File Manager opened from the Files tab asks too',async()=>{
   assert.ok(f.root.querySelector('.zfsm-explorer-sleeping'));assert.equal(f.calls.filter(c=>c.cmd==='snapshotfiles').length,0);
  }finally{f.close();}
 });
+test('the Prepare ZIP tooltip says where a ZIP goes, with and without a selection',async()=>{
+ const f=await explorer([entry('notes.txt')]);try{
+  const check=()=>assert.equal(button(f.root,'Download selected as ZIP').title,'Up to 512 MiB: the ZIP is prepared in the background and kept for 1 hour. Larger selections are sent straight to your browser. Selected folders include hidden contents.');
+  check();button(f.root,'Select page').click();check();
+ }finally{f.close();}
+});

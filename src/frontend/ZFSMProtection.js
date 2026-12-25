@@ -253,7 +253,10 @@ function zfsmCreateProtection(options) {
         if(value.owner==='external')return 'External native pruning '+onOff(policyValue(value,'autoprune'))+'; controlled outside Director.';
         if(onOff(value.enabled)==='Off')return 'Paused — no scheduled creation or deletion.';
         if(onOff(policyValue(value,'autoprune'))!=='On')return 'Off — snapshots remain until you delete them.';
-        const v=effective||value.snapshot_effective||snapshotValues(value),windows=policyWindows(value,effective),zero=retentionTiers.filter(t=>v[t]!==undefined&&v[t]!==null&&v[t]!==''&&Number(v[t])===0).map(t=>periodNames[t]);return 'On — '+(windows.length?'delete expired snapshots after '+windows.join(', ')+'. ':zero.length?'':'use inherited retention periods. ')+(zero.length?'No retention for disabled periods: '+zero.join(', ')+'. Existing snapshots verified as created by this policy in these periods are eligible for deletion at the next check. ':'')+'Only verified snapshots created by this policy are eligible; protected snapshots are kept.';
+        const v=effective||value.snapshot_effective||snapshotValues(value),windows=policyWindows(value,effective),zero=retentionTiers.filter(t=>v[t]!==undefined&&v[t]!==null&&v[t]!==''&&Number(v[t])===0).map(t=>periodNames[t]);
+        // A scheduled check prunes only after a new snapshot, so without a period it never gets there.
+        if(onOff(policyValue(value,'autosnap'))==='On'&&zero.length===retentionTiers.length)return 'On, but scheduled checks delete nothing while no period is enabled. Run now can still delete.';
+        return 'On — '+(windows.length?'delete expired snapshots after '+windows.join(', ')+'. ':zero.length?'':'use inherited retention periods. ')+(zero.length?'No retention for disabled periods: '+zero.join(', ')+'. Existing snapshots verified as created by this policy in these periods are eligible for deletion at the next check. ':'')+'Only verified snapshots created by this policy are eligible; protected snapshots are kept.';
     }
     function policySummary(value,effective){
         const creation=policyCreation(value,effective),windows=policyWindows(value,effective);let text=(value.dataset||'Choose a dataset')+'. Snapshot creation: '+creation+'. Retention targets: '+(windows.join(', ')||'no positive retention periods')+'. ';
