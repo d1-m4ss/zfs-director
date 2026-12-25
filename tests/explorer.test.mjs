@@ -347,10 +347,78 @@ test('while the size is read the button is busy and a second click or a restore 
   release();await settle();assert.equal(zip(f).getAttribute('aria-busy'),null);assert.equal(zip(f).disabled,false);assert.equal(commands(f,'archivesnapshotfiles').length,1);
  }finally{f.close();}
 });
-for(const [name,act]of [['changed selection',f=>button(f.root,'Clear selection').click()],['closed File Manager',f=>f.app.dispose()]])test('a size answer after a '+name+' is dropped',async()=>{
+const dropText='Selection changed. Prepare the ZIP again.',folderText='Folder changed. Prepare the ZIP again.';
+const statusText=f=>f.root.querySelector(':scope > .zfsm-explorer-status,:scope > .zfsm-success,:scope > .zfsm-error').textContent;
+const filterField=f=>f.root.querySelector('[aria-label="Filter names"]');
+const tree=[entry('folder',{type:'directory'}),entry('notes.txt'),entry('inside.txt',{path:'folder/inside.txt'})];
+for(const [name,act,text]of [['changed selection',f=>button(f.root,'Clear selection').click(),dropText],['closed File Manager',f=>f.app.dispose(),null]])test('a size answer after a '+name+' is dropped',async()=>{
  const f=await explorer([entry('notes.txt')],{estimate:big});try{
   select(f,'notes.txt');const release=holdEstimate(f);zip(f).click();act(f);release();await settle();
   assert.equal(panel(f),null);assert.equal(commands(f,'archivesnapshotfiles').length,0);assert.equal(f.downloads.length,0);
+  if(text)assert.equal(statusText(f),text);else assert.doesNotMatch(f.root.textContent,/Prepare the ZIP again/);
+ }finally{f.close();}
+});
+test('a folder row ZIP ignores a selection change made while the size is read',async()=>{
+ const f=await explorer(tree);try{
+  const release=holdEstimate(f);button(f.root,'Prepare ZIP folder').click();select(f,'notes.txt');release();await settle();
+  assert.deepEqual(commands(f,'archivesnapshotfiles').map(c=>c.selection),[['folder']]);
+ }finally{f.close();}
+});
+for(const delivery of ['archive','stream'])test('an inventory refresh while the size is read does not drop the '+delivery+' answer',async()=>{
+ const f=await explorer([entry('notes.txt')],{estimate:delivery==='stream'?big:{}});try{
+  select(f,'notes.txt');const release=holdEstimate(f);zip(f).click();f.app.setAvailable(false);release();await settle();
+  if(delivery==='stream'){assert.ok(panel(f));assert.equal(button(panel(f),'Download now').disabled,true);f.app.setAvailable(true);assert.equal(button(panel(f),'Download now').disabled,false);}
+  else assert.equal(commands(f,'archivesnapshotfiles').length,1);
+ }finally{f.close();}
+});
+for(const reading of [false,true])test('a folder row ZIP is dropped with a message when another folder was opened'+(reading?' and is still being read':''),async()=>{
+ const f=await explorer(tree,{estimate:big});try{
+  const release=holdEstimate(f);button(f.root,'Prepare ZIP folder').click();
+  let listing;f.model.pause={cmd:'snapshotfiles',promise:new Promise(r=>listing=r)};
+  button(f.root,'Open folder').click();await settle();if(!reading){listing();await settle();}
+  release();await settle();assert.equal(statusText(f),folderText);
+  listing();await settle();
+  assert.equal(statusText(f),folderText);assert.equal(panel(f),null);assert.equal(commands(f,'archivesnapshotfiles').length,0);
+  f.model.pause=null;button(f.root,'Refresh files').click();await settle();assert.equal(statusText(f),'');
+ }finally{f.close();}
+});
+test('a drop message does not come back after a folder that failed to load is read again',async()=>{
+ const f=await explorer(tree,{estimate:big});try{
+  const release=holdEstimate(f);button(f.root,'Prepare ZIP folder').click();f.model.pause=null;f.model.failure='snapshotfiles';button(f.root,'Open folder').click();await settle();
+  release();await settle();assert.equal(statusText(f),folderText);
+  f.model.failure=null;button(f.root,'Refresh files').click();await settle();assert.equal(statusText(f),'');
+ }finally{f.close();}
+});
+test('Prepare ZIP keeps its answer when only the folder changed',async()=>{
+ const f=await explorer(tree);try{
+  select(f,'notes.txt');const release=holdEstimate(f);zip(f).click();button(f.root,'Open folder').click();await settle();release();await settle();
+  assert.deepEqual(commands(f,'archivesnapshotfiles').map(c=>c.selection),[['notes.txt']]);
+ }finally{f.close();}
+});
+for(const [name,act,target]of [
+ ['the source button',()=>{},f=>button(f.root,'Prepare ZIP folder')],
+ ['the filter when the source button is disabled',f=>f.app.setAvailable(false),filterField],
+])test('Cancel of the download panel focuses '+name,async()=>{
+ const f=await explorer(tree,{estimate:big});try{
+  f.w.document.body.append(f.root);button(f.root,'Prepare ZIP folder').click();await settle();act(f);button(panel(f),'Cancel').click();
+  assert.equal(f.w.document.activeElement,target(f));
+ }finally{f.close();}
+});
+test('Cancel of the download panel focuses the filter when the source row was drawn again',async()=>{
+ const f=await explorer(tree,{estimate:big});try{
+  f.w.document.body.append(f.root);const release=holdEstimate(f);button(f.root,'Prepare ZIP folder').click();button(f.root,'Refresh files').click();await settle();
+  release();await settle();button(panel(f),'Cancel').click();assert.equal(f.w.document.activeElement,filterField(f));
+ }finally{f.close();}
+});
+for(const [name,act,target]of [
+ ['the source button',()=>{},zip],
+ ['the filter when the source button is disabled',f=>f.app.setAvailable(false),filterField],
+])test('after a failed size request focus returns to '+name,async()=>{
+ const f=await explorer([entry('notes.txt')]);try{
+  f.w.document.body.append(f.root);select(f,'notes.txt');let fail;f.model.pause={cmd:'snapshotarchiveestimate',promise:new Promise((_,r)=>fail=r)};zip(f).click();
+  // A real browser drops focus to the body when the busy button is disabled; jsdom does not.
+  filterField(f).focus();filterField(f).blur();assert.equal(f.w.document.activeElement,f.w.document.body);
+  act(f);fail(Error('Backend unavailable'));await settle();assert.equal(f.w.document.activeElement,target(f));
  }finally{f.close();}
 });
 test('a refused or malformed size answer is shown and nothing is queued',async()=>{
@@ -372,13 +440,13 @@ async function workspace(settings={},pool={}){
  const dom=new JSDOM('<main></main>',{url:'http://fixture.local',runScripts:'outside-only',pretendToBeVisual:true}),w=dom.window,root=w.document.querySelector('main'),calls=[],forms=[],timers=[];
  w.matchMedia=()=>({matches:false,addEventListener(){},removeEventListener(){}});w.ResizeObserver=class{observe(){}disconnect(){}};w.scrollTo=()=>{};w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};w.zfsmFormatDateTime=String;
  w.setTimeout=(fn,ms)=>{timers.push({fn,ms,cleared:false});return timers.length;};w.clearTimeout=id=>{if(timers[id-1])timers[id-1].cleared=true;};
- w.HTMLFormElement.prototype.submit=function(){forms.push({target:this.target,fields:[...this.querySelectorAll('input')].map(i=>[i.name,i.value])});};
+ w.HTMLFormElement.prototype.submit=function(){forms.push({target:this.target,rel:this.rel,fields:[...this.querySelectorAll('input')].map(i=>[i.name,i.value])});};
  for(const file of ['ZFSMDateTime','ZFSMInventory','ZFSMForms','ZFSMSnapshots','ZFSMExplorer','ZFSMPoolView','ZFSMOverview','ZFSMWorkspace'])if(file!=='ZFSMDateTime')w.eval(readFileSync('src/frontend/'+file+'.js','utf8'));
  const snapshot={name:'cache/data@selected',guid:'101',creation:1700000000},child={name:'cache/data',guid:'2',type:'filesystem',encryption:'off',keystatus:'none',child:{},directories:[],snapshots:[snapshot]};
  const data={pools:{cache:{Health:'ONLINE',Size:1000,Used:10,Snapshots:1,...pool}},datasets:{cache:{name:'cache',guid:'1',type:'filesystem',child:{'cache/data':child},directories:[],snapshots:[]}},devices:{cache:''},errors:{}};
  w.fetch=async(url,init)=>{
   const body=new URLSearchParams(init.body),cmd=body.get('cmd');calls.push({cmd,timeout:timers.at(-1).ms});
-  const answer=cmd==='conversionjobs'?{jobs:[],worker_running:false}:cmd==='inventory'||cmd==='inventorysnapshots'?{op:'getAll',data}:cmd==='snapshotfiles'?{snapshot:body.get('snapshot'),path:'',snapshot_guid:'101',restore_available:true,entries:[entry('notes.txt'),entry('plan.pdf')],total:2}:cmd==='snapshotarchiveestimate'?{bytes:600000000,files:2,directories:0,symlinks:0,entries:2,limit:536870912,delivery:'stream',reason:'size'}:{failed:{demo:'not simulated'}};
+  const answer=cmd==='conversionjobs'?{jobs:[],worker_running:false}:cmd==='inventory'||cmd==='inventorysnapshots'?{op:'getAll',data}:cmd==='snapshotfiles'?{snapshot:body.get('snapshot'),path:'',snapshot_guid:'101',restore_available:true,entries:[entry('notes.txt'),entry('plan.pdf')],total:2}:cmd==='snapshotarchiveestimate'?{bytes:600000000,files:2,directories:0,symlinks:0,entries:2,limit:536870912,delivery:'stream',reason:'size'}:cmd==='snapshotfileinfo'?{ready:true,size:entry(body.get('path')).size}:{failed:{demo:'not simulated'}};
   return {ok:true,json:async()=>structuredClone(answer)};
  };
  const app=w.zfsmCreateWorkspace({root,url:'/api',csrf:'token',config:{refresh_interval:30,destructive_mode:1,...settings}});
@@ -387,18 +455,18 @@ async function workspace(settings={},pool={}){
  const open=async()=>{await wait();click('cache/data');click('Snapshots');await wait();root.querySelector('[data-file-manager="cache/data@selected"]').click();await wait();};
  return {w,root,calls,forms,timers,app,wait,click,open,close:()=>{app.stop();w.close();}};
 }
-test('the size request waits as long as a folder listing, and the streamed download frame outlives the old 120 s timer',async()=>{
+test('the size request waits as long as a folder listing, and a streamed ZIP is a top-level attachment navigation',async()=>{
  const f=await workspace();try{
   await f.open();f.click('Select page');f.click('Download selected as ZIP');await f.wait();
   const timeout=cmd=>f.calls.find(c=>c.cmd===cmd)?.timeout;assert.equal(timeout('snapshotarchiveestimate'),130000);assert.equal(timeout('snapshotarchiveestimate'),timeout('snapshotfiles'));
   f.click('Download now');await f.wait();
   assert.equal(f.forms.length,1);
   assert.deepEqual(f.forms[0].fields,[['csrf_token','token'],['cmd','downloadsnapshotselection'],['snapshot','cache/data@selected'],['snapshot_guid','101'],['selection_count','2'],['selection[]','notes.txt'],['selection[]','plan.pdf']]);
-  const frame=f.w.document.querySelector('iframe[title="Snapshot download"]');assert.equal(frame.name,f.forms[0].target);
-  // Removing a frame before the headers arrive cancels the request (measured in Chrome).
-  assert.equal(f.timers.filter(t=>t.ms===120000).length,0);assert.ok(frame.isConnected);
+  assert.equal(f.forms[0].target,'_blank');assert.equal(f.forms[0].rel,'noopener');assert.equal(f.w.document.querySelector('iframe'),null);
+  f.click('Download file notes.txt');await f.wait();
+  const frame=f.w.document.querySelector('iframe[title="Snapshot download"]');assert.equal(frame.name,f.forms[1].target);assert.equal(f.timers.filter(t=>t.ms===120000&&!t.cleared).length,1);
   frame.contentDocument.body.textContent=JSON.stringify({failed:{request:'Snapshot was replaced'}});frame.dispatchEvent(new f.w.Event('load'));
-  assert.match(f.root.querySelector('.zfsm-file-dialog [role=alert]').textContent,/Snapshot was replaced/);assert.equal(frame.isConnected,false);
+  assert.match(f.root.querySelector('.zfsm-file-dialog [role=alert]').textContent,/Snapshot was replaced/);
  }finally{f.close();}
 });
 

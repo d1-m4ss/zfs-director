@@ -69,7 +69,8 @@
   const archive=button('Download selected as ZIP',()=>queueArchive([...chosen.keys()],archive),'archive','Prepare a ZIP with maximum Deflate compression in the background. Selected folders include hidden contents. Temporary ZIP files expire after one hour.','Prepare ZIP');
   const bulk=el('div',undefined,'zfsm-buttons zfsm-explorer-bulk');selectionBar.append(all,clear,count,selectionContext);bulk.append(restore,archive);paginationBar.append(previous,pageCount,next);footer.append(selectionBar,paginationBar,bulk);footer.setAttribute('aria-label','File selection and pagination');const form=el('div',undefined,'zfsm-explorer-restore'),content=el('div',undefined,'zfsm-explorer-body'),selectionReview=el('section',undefined,'zfsm-explorer-selection-review');jobList.hidden=true;selectionReview.hidden=true;selectionReview.setAttribute('aria-label','Selected paths');content.append(jobList,selectionReview,form,wrap);host.append(result,footer,content,el('footer','Selection persists across folders and pages · Restores require a separate preview and confirmation.','zfsm-explorer-footer'));
   const trackedJobs=new Map(),downloading=new Set();let jobFingerprint='',archiveBusy=false;
-  let currentEntries=[];
+  // dropNotice outlives the status reset at the end of a folder load that is still running.
+  let currentEntries=[],dropNotice='';
   let spinnerTimer,slowTimer,loaderText=null;
   function clearLoaderTimers(){clearTimeout(spinnerTimer);clearTimeout(slowTimer);}
   // A spinner already on screen stays there when a newer load replaces the running one.
@@ -150,8 +151,8 @@
      row.append(select,name,size,date,download);body.append(row);
     }
     ready=true;pageCount.textContent='Page '+(Math.floor(offset/200)+1)+' / '+Math.max(1,Math.ceil(total/200))+' · Items '+(total?(offset+1)+'–'+Math.min(offset+200,total)+' of '+total:'0 of 0');
-    status(removed?removed+' changed or missing item(s) removed from selection. Review the selection before continuing.':total?'':'No matching files in this folder.');syncSelection();
-   }catch(error){if(!disposed&&mine===generation){if(/Request timed out|File request timed out/.test(error.message))showTimeout();else status(error.message,true);currentEntries=[];body.replaceChildren();syncAvailability();}}
+    status(removed?removed+' changed or missing item(s) removed from selection. Review the selection before continuing.':dropNotice||(total?'':'No matching files in this folder.'));dropNotice='';syncSelection();
+   }catch(error){if(!disposed&&mine===generation){dropNotice='';if(/Request timed out|File request timed out/.test(error.message))showTimeout();else status(error.message,true);currentEntries=[];body.replaceChildren();syncAvailability();}}
    finally{if(!disposed&&mine===generation){stopLoading();refresh.disabled=false;syncAvailability();}}
   }
   // Automatic refresh is off and the disks may be asleep: nothing is read before this click.
@@ -175,18 +176,24 @@
   // The size decides the delivery: a temporary ZIP on the dataset, or a stream to the browser.
   async function queueArchive(selection,source){
    if(archiveBusy||!selection.length||!ready||!available)return;archiveBusy=true;source.setAttribute('aria-busy','true');syncAvailability();
-   const expected=guid,key=selectionKey(),stale=()=>disposed||expected!==guid||key!==selectionKey();
+   // A folder row asks for one path, so only leaving its folder makes the answer obsolete.
+   const expected=guid,key=selectionKey(),folder=path,row=source!==archive;let failed=false;
    // The count goes before the paths: PHP drops the last fields of an oversized request.
    const fields={snapshot,snapshot_guid:expected,selection_count:selection.length,selection};
    try{
-    const estimate=await checked({cmd:'snapshotarchiveestimate',...fields});if(stale()||!available)return;
+    const estimate=await checked({cmd:'snapshotarchiveestimate',...fields});if(disposed||expected!==guid)return;
+    // An inventory refresh does not drop the answer: the server checks the GUID again.
+    if(row?folder!==path:key!==selectionKey()){const text=(row?'Folder':'Selection')+' changed. Prepare the ZIP again.';status(text);if(table.getAttribute('aria-busy')==='true')dropNotice=text;return;}
     if(!['archive','stream'].includes(estimate.delivery)||!['bytes','files','directories','symlinks','limit'].every(name=>Number.isSafeInteger(estimate[name])&&estimate[name]>=0))throw Error('Invalid download size response');
     if(estimate.delivery==='stream'){openDownload(fields,estimate,source);return;}
     const result=await checked({cmd:'archivesnapshotfiles',...fields});if(disposed)return;trackedJobs.set(result.job.id,result.job);renderJobStatus();status(result.worker_warning||'ZIP preparation queued. Progress appears above.',Boolean(result.worker_warning));
    }
-   catch(error){if(!disposed)status(error.message,true);}
-   finally{archiveBusy=false;source.removeAttribute('aria-busy');if(!disposed)syncAvailability();}
+   catch(error){if(!disposed){failed=true;status(error.message,true);}}
+   finally{archiveBusy=false;source.removeAttribute('aria-busy');if(!disposed){syncAvailability();if(failed)restoreFocus(source);}}
   }
+  // The busy source button lost the focus; take it back unless the user has moved elsewhere.
+  function restoreFocus(source){const active=host.ownerDocument.activeElement;if(!active||active===host.ownerDocument.body||active===source)focusSource(source);}
+  function focusSource(source){(source.isConnected&&!source.disabled?source:filter).focus({preventScroll:true});}
   // The server counts the parent folders of the selection too; they are not what was selected.
   function contents(selection,estimate){
    const parents=new Set();for(const item of selection){const parts=item.split('/');while(parts.length>1){parts.pop();parents.add(parts.join('/'));}}
@@ -196,7 +203,7 @@
   function openDownload(fields,estimate,source){
    invalidatePreview();form.replaceChildren();selectionOpen=false;jobDetails.open=false;content.scrollTop=0;
    const panel=el('div',undefined,'zfsm-explorer-download'),title=el('h4','Download as ZIP'),actions=el('div',undefined,'zfsm-download-actions');title.tabIndex=-1;panel.dataset.selection=selectionKey();
-   const back=()=>{closeRestore();syncAvailability();(source.isConnected?source:archive).focus({preventScroll:true});};
+   const back=()=>{closeRestore();syncAvailability();focusSource(source);};
    const start=button('Download now',async()=>{
     if(!ready||!available)return;back();
     try{await options.download({cmd:'downloadsnapshotselection',...fields},message=>{if(!disposed)status(message,true);});if(!disposed)status('Download requested. Check browser Downloads for the saved file.');}

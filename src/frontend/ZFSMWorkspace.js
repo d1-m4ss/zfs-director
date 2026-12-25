@@ -597,16 +597,13 @@ function zfsmCreateWorkspace(options) {
         // ZIP handoff needs a top-level attachment navigation in the in-app browser.
         // Keep the existing single-file flow and its asynchronous info check.
         // Keep CSRF in the authenticated POST body, never in an URL or a blob.
-        const archive=fields.cmd==='downloadsnapshotarchive',frame=archive?null:node('iframe');
+        const archive=['downloadsnapshotarchive','downloadsnapshotselection'].includes(fields.cmd),frame=archive?null:node('iframe');
         if(frame){frame.hidden=true;frame.name='zfsm-download-'+Date.now()+'-'+Math.random().toString(16).slice(2);frame.title='Snapshot download';}
         const form=node('form');form.hidden=true;form.method='POST';form.action=options.url;form.target=archive?'_blank':frame.name;if(archive)form.rel='noopener';
         // The token goes first: PHP drops the last fields of an oversized request.
         for(const [name,value]of Object.entries({csrf_token:options.csrf||'',...fields}))for(const item of Array.isArray(value)?value:[value]){const input=node('input');input.type='hidden';input.name=Array.isArray(value)?name+'[]':name;input.value=item;form.append(input);}
-        // A streamed selection sends its headers only after reading every folder. Removing the frame
-        // before that cancels the request and loses its error, so it goes only once it has answered.
-        const stream=fields.cmd==='downloadsnapshotselection';
-        if(frame){frame.addEventListener('load',()=>{let answered=true;try{const text=frame.contentDocument?.body?.textContent?.trim();answered=Boolean(text);if(text){const response=JSON.parse(text);if(response.failed)onError(Object.values(response.failed).join('; '));}}catch(_){onError('Download could not start. Check the browser session and try again.');}if(stream&&answered)frame.remove();});document.body.append(frame);}
-        document.body.append(form);try{form.submit();}finally{form.remove();}if(frame&&!stream)setTimeout(()=>frame.remove(),120000);
+        if(frame){frame.addEventListener('load',()=>{try{const text=frame.contentDocument?.body?.textContent?.trim();if(text){const response=JSON.parse(text);if(response.failed)onError(Object.values(response.failed).join('; '));}}catch(_){onError('Download could not start. Check the browser session and try again.');}});document.body.append(frame);}
+        document.body.append(form);try{form.submit();}finally{form.remove();}if(frame)setTimeout(()=>frame.remove(),120000);
         loadJobs();
     }
     function operationComplete(answer,action,ctx,metadata){
