@@ -618,9 +618,10 @@ test('replication details show the missed-run alert state and its limit',async()
 const kept='Snapshots, datasets and run history are kept.',removal='Removing the definition does not remove snapshots, datasets or history.';
 const job={id:'abc',name:'Projects to backup pool',source:'tank/projects',target:'backup/projects',mode:'remote',user:'root',host:'nas',schedule:'0 3 * * *',enabled:true,owner:'managed'};
 const plan={id:'abc',name:'Data',dataset:'cache/a',enabled:true,autosnap:true,schedule:'* * * * *',hourly:24,daily:7};
-async function control(type,action,definition,warnings=[removal]){
+const readable=dlg=>{const copy=dlg.cloneNode(true);copy.querySelector('details')?.remove();return copy.textContent;};
+async function control(type,action,definition,warnings=[removal],listed={}){
  const t=await mount(true,(fields,{data})=>{if(fields.cmd==='protectioncontrolpreview')return {preview_id:'d'.repeat(32),token:'control-signed',review:{type:'definition_control',value:{type,id:'abc',action},definition,warnings}};if(fields.cmd==='protectioncontrol')return {succeeded:{abc:'done'},failed:{}};});
- if(type==='replication')t.data.replications=[{...job,enabled:action!=='enable'}];else t.data.policies[0].enabled=action!=='enable';
+ if(type==='replication')t.data.replications=[{...job,enabled:action!=='enable'}];else Object.assign(t.data.policies[0],listed,{enabled:action!=='enable'});
  await t.app.render(type==='policy'?'policies':'replication');
  click(t.root.querySelector(type==='policy'?'[data-policy-id=abc]':'[data-replication-id=abc]'),action==='remove'?(type==='policy'?'Remove policy':'Remove job'):action==='enable'?'Enable':'Disable');await wait();
  return {t,dlg:t.root.querySelector('dialog')};
@@ -634,20 +635,58 @@ for(const [type,action,title,change,confirm]of [
  ['policy','enable','Enable snapshot policy','Scheduled snapshots start again','Enable'],
 ])test('control review is readable: '+title,async()=>{
  const {t,dlg}=await control(type,action,type==='policy'?plan:job);try{
-  assert.equal(dlg.querySelector('h2').textContent,title);assert.equal(dlg.querySelector('pre'),null);assert.doesNotMatch(dlg.textContent,/[{}]|undefined|\[object/);
+  const tech=dlg.querySelector('details');assert.equal(tech.querySelector('summary').textContent,'Technical details');assert.equal(tech.open,false);assert.match(tech.querySelector('pre').textContent,/definition_control/);
+  assert.equal(dlg.querySelector('h2').textContent,title);assert.equal(dlg.querySelectorAll('pre').length,1);assert.doesNotMatch(readable(dlg),/[{}]|undefined|\[object/);
   assert.equal(detailValue(dlg,'Change'),change);
   if(type==='replication'){assert.equal(detailValue(dlg,'Name'),job.name);assert.equal(detailValue(dlg,'Source'),'tank/projects');assert.equal(detailValue(dlg,'Destination'),'root@nas:backup/projects');assert.equal(detailValue(dlg,'Schedule'),'Daily at 03:00');}
   else{assert.equal(detailValue(dlg,'Name'),'Data');assert.equal(detailValue(dlg,'Dataset'),'cache/a');assert.match(detailValue(dlg,'Retention'),/24 hours \(hourly\)/);assert.ok(detailValue(dlg,'Snapshot creation'));assert.notEqual(detailValue(dlg,'Snapshot creation'),'Paused');}
-  assert.equal(dlg.textContent.includes(kept),action==='remove');assert.equal(dlg.textContent.includes(removal),false);
+  assert.equal(readable(dlg).includes(kept),action==='remove');assert.equal(readable(dlg).includes(removal),false);
   const b=[...dlg.querySelectorAll('button')].at(-1);assert.equal(b.textContent,confirm);assert.equal(b.classList.contains('zfsm-danger'),action==='remove');
   b.click();await wait();assert.deepEqual({...t.calls.find(c=>c.cmd==='protectioncontrol')},{cmd:'protectioncontrol',preview_id:'d'.repeat(32),token:'control-signed'});
  }finally{t.app.stop();t.w.close();}
 });
 test('control review survives missing fields and keeps other backend warnings',async()=>{
  for(const [type,definition]of [['replication',undefined],['replication',{name:{},source:null,target:[],schedule:{kind:'daily'},mode:'remote'}],['policy',{}]]){
-  const {t,dlg}=await control(type,'disable',definition,[removal,'Another owner needs review.',{},null]);try{assert.doesNotMatch(dlg.textContent,/undefined|\[object|null/);assert.match(dlg.textContent,/Another owner needs review\./);}finally{t.app.stop();t.w.close();}
+  const {t,dlg}=await control(type,'disable',definition,[removal,'Another owner needs review.',{},null]);try{assert.doesNotMatch(readable(dlg),/undefined|\[object|null/);assert.match(dlg.textContent,/Another owner needs review\./);}finally{t.app.stop();t.w.close();}
  }
 });
 test('a policy without snapshot creation does not promise snapshots',async()=>{
  const {t,dlg}=await control('policy','enable',{...plan,autosnap:false});try{assert.equal(detailValue(dlg,'Change'),'Scheduled policy checks start again');}finally{t.app.stop();t.w.close();}
+});
+
+const both=['Scheduled snapshots and deletion of old snapshots start again','Scheduled snapshots and deletion of old snapshots stop until the policy is enabled again'];
+const snapshots=['Scheduled snapshots start again','Scheduled snapshots stop until the policy is enabled again'];
+const deletion=['Deletion of old snapshots starts again','Deletion of old snapshots stops until the policy is enabled again'];
+const checks=['Scheduled policy checks start again','Scheduled policy checks stop until the policy is enabled again'];
+const zero={frequently:0,hourly:0,daily:0,weekly:0,monthly:0,yearly:0};
+for(const [name,changes,[start,stop],deletes]of [
+ ['creation and deletion',{autoprune:true},both,/^On — delete expired snapshots after 24 hours \(hourly\), 7 days \(daily\)\./],
+ ['creation only',{autoprune:false},snapshots,/^Off — snapshots remain until you delete them\.$/],
+ ['autosnap off, autoprune on',{autosnap:false,autoprune:true},deletion,/^On — delete expired/],
+ ['autosnap off, zero periods, autoprune on',{...zero,autosnap:false,autoprune:true},deletion,/^On — No retention for disabled periods/],
+ // zfsmSanoidExecute returns before pruning when a scheduled check with autosnap on creates nothing.
+ ['autosnap on, zero periods, autoprune on',{...zero,autoprune:true},checks,/^On — /],
+ ['neither',{autosnap:false,autoprune:false},checks,/^Off — /],
+])test('policy control review states what runs and what is deleted: '+name,async()=>{
+ for(const action of ['enable','disable','remove']){
+  const enabled=action!=='enable',{t,dlg}=await control('policy',action,{...plan,...changes,enabled},[removal],changes);try{
+   assert.equal(detailValue(dlg,'Change'),action==='enable'?start:action==='disable'?stop:'The policy is removed and will not run again',action);
+   assert.match(detailValue(dlg,'Old snapshot deletion'),deletes,action);
+  }finally{t.app.stop();t.w.close();}
+ }
+});
+test('policy control review of a disabled policy being removed says deletion is paused',async()=>{
+ const t=await mount(true,fields=>fields.cmd==='protectioncontrolpreview'?{preview_id:'d'.repeat(32),token:'t',review:{type:'definition_control',definition:{...plan,enabled:false,autoprune:true}}}:undefined);
+ try{Object.assign(t.data.policies[0],{enabled:false,autoprune:true});await t.app.render('policies');click(t.root.querySelector('[data-policy-id=abc]'),'Remove policy');await wait();assert.equal(detailValue(t.root.querySelector('dialog'),'Old snapshot deletion'),'Paused — no scheduled creation or deletion.');}finally{t.app.stop();t.w.close();}
+});
+test('policy control review shows scope and exclusions',async()=>{
+ for(const [changes,scope,excluded]of [
+  [{recursive:false},'This dataset only',undefined],
+  [{recursive:true,exclusions:[]},'Dataset and descendants',undefined],
+  [{recursive:true,exclusions:['cache/a/tmp','cache/a/vm']},'Dataset and descendants','cache/a/tmp, cache/a/vm'],
+  [{recursive:true,process_children_only:true},'Descendants only',undefined],
+ ]){const {t,dlg}=await control('policy','remove',{...plan,...changes});try{assert.equal(detailValue(dlg,'Scope'),scope);assert.equal(detailValue(dlg,'Excluded datasets'),excluded);}finally{t.app.stop();t.w.close();}}
+});
+test('control review keeps every backend field in Technical details',async()=>{
+ for(const type of ['policy','replication']){const {t,dlg}=await control(type,'disable',{...(type==='policy'?plan:job),future_safety_flag:'keep-me'});try{assert.match(dlg.querySelector('details pre').textContent,/"future_safety_flag": "keep-me"/);assert.doesNotMatch(readable(dlg),/keep-me/);if(type==='replication')assert.equal(detailValue(dlg,'Old snapshot deletion'),undefined);}finally{t.app.stop();t.w.close();}}
 });
