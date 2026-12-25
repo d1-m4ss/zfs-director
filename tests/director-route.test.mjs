@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync,readdirSync} from 'node:fs';
+import {existsSync,readFileSync,readdirSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 
 test('canonical Director page is the only Director block embedded into native Main and supports cfg-driven menu and collapsible mode',()=>{
@@ -11,6 +11,12 @@ test('canonical Director page is the only Director block embedded into native Ma
  const settingsAlias=pages.find(page=>page.name==='ZFSMasterSettings.page');
  assert.ok(settingsAlias);
  assert.match(settingsAlias.text,/^Cond="\(@parse_ini_file\('\/boot\/config\/plugins\/zfs\.master\.ui\/zfs\.master\.ui\.cfg'\)\['menu_location'\]\?\?'Main:2'\)!='Utilities'"$/m);
+ for(const page of pages){
+  const icon=page.text.match(/^Icon="([^"]+\.png)"$/m);
+  if(icon)assert.ok(existsSync('src/images/'+icon[1]),page.name+' Icon '+icon[1]+' must exist in src/images/');
+  const tag=page.text.match(/^Tag="([^"]+\.png)"$/m);
+  if(tag)assert.ok(existsSync('src/icons/'+tag[1]),page.name+' Tag '+tag[1]+' must exist in src/icons/');
+ }
  assert.equal(JSON.parse(readFileSync('src/plugin.json')).launch,'Main/ZFSDirector');
 });
 test('legacy launch keeps bookmark query and fragment and redirects only to the canonical local route',()=>{

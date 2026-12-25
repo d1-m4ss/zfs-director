@@ -1,3 +1,9 @@
+### 2026.12.25.3
+
+Added the ZFS Director icon under `images/zfs.master.ui.png` (and updated the matching plugin icon PNGs and page `Tag`) using the blue ZFS Director emblem so Unraid Tools and Settings menu tiles display the plugin icon instead of the default fallback icon.
+
+ZFS Director: based on ZFS Master by Carlos Rodriguez (IkerSaint). GPL-2.0-or-later. Settings and recovery state retain their namespace. Background services start automatically after successful validation. Uninstall stops Director services and preserves settings, Jobs and recovery data.
+
 ### 2026.12.25.2
 
 Settings → General settings now includes an Unraid menu location selector stored in `zfs.master.ui.cfg` so the choice survives reboots and plugin updates. Users can keep ZFS Director on the Main tab (`Main:2`, default), move it to Tools → Unraid OS (`UNRAID-OS`) as a dedicated full page, or place it under Settings → User Utilities only (`Utilities`) to hide the Main tab without duplicating the Settings icon. Direct routes and notification links remain valid in every mode.
