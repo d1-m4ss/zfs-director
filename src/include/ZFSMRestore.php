@@ -17,6 +17,7 @@ function zfsmValidateFileJobShape($job) {
     if (isset($job['cleanup_resolution']) && !in_array($job['cleanup_resolution'],['removed','owner_absent'],true)) throw new RuntimeException('Invalid file journal cleanup resolution');
     if ($type==='restore') {
         foreach (['bytes','files','conflicts'] as $key) if (!is_int($job[$key]??null) || $job[$key]<0) throw new RuntimeException('Invalid restore journal counts');
+        if (isset($job['symlinks']) && (!is_int($job['symlinks']) || $job['symlinks']<0)) throw new RuntimeException('Invalid restore journal counts');
         if (!in_array($job['mode']??null,['new','overwrite'],true) || !is_string($job['target']??null) || ($job['target']!==$mount && !str_starts_with($job['target'],$mount.'/')) || ($job['recovery']??null)!==($job['conflicts']>0?$job['staging'].'/replaced':'')) throw new RuntimeException('Restore journal retained paths are invalid');
         zfsmExplorerPath($job['target']===$mount?'':substr($job['target'],strlen($mount)+1));
     } else {
@@ -140,11 +141,12 @@ function zfsmQueueRestore($id,$token,$secret,$confirmed) {
             if($ctx['readonly']!=='off'&&array_replace($ctx,['readonly'=>$document['context']['readonly']??null])===$document['context'])throw new RuntimeException('The restore destination dataset is read-only; review its readonly property');
             throw new RuntimeException('Snapshot or filesystem identity changed; review again');
         }
-        $plan=$document['plan'];
+        $plan=zfsmValidateRestorePlan($document['plan']);
         $fresh=zfsmExplorerCall($ctx+['op'=>'plan','selection'=>$plan['selection'],'target'=>$plan['target'],'mode'=>$plan['mode']]);
+        zfsmValidateRestorePlan($fresh);
         if($fresh!==$plan)throw new RuntimeException('Files or conflicts changed since the preview; review again');
         zfsmJobAtomicWrite(zfsmRestoreManifestFile($id),$ctx+['op'=>'restore','id'=>$id,'plan'=>$plan]);
-        $job=['schema'=>2,'type'=>'restore','id'=>$id,'state'=>'queued','stage'=>'planned','snapshot'=>$ctx['snapshot'],'snapshot_guid'=>$ctx['snapshot_guid'],'dataset'=>$ctx['dataset'],'owner_guid'=>$ctx['dataset_guid'],'owner_mountpoint'=>$ctx['destination'],'source'=>$ctx['snapshot'],'target'=>$ctx['destination'].($plan['target']===''?'':'/'.$plan['target']),'mode'=>$plan['mode'],'bytes'=>$plan['bytes'],'files'=>$plan['files'],'conflicts'=>count($plan['conflicts']),'staging'=>$ctx['destination'].'/.zfsm-restore-'.$id,'recovery'=>count($plan['conflicts'])?$ctx['destination'].'/.zfsm-restore-'.$id.'/replaced':'','hold_tag'=>'zfsm_restore_'.$id,'hold_owned'=>false,'cancel_requested'=>false,'ack_boot'=>zfsmBootId(),'created'=>gmdate('c'),'updated'=>gmdate('c')];
+        $job=['schema'=>2,'type'=>'restore','id'=>$id,'state'=>'queued','stage'=>'planned','snapshot'=>$ctx['snapshot'],'snapshot_guid'=>$ctx['snapshot_guid'],'dataset'=>$ctx['dataset'],'owner_guid'=>$ctx['dataset_guid'],'owner_mountpoint'=>$ctx['destination'],'source'=>$ctx['snapshot'],'target'=>$ctx['destination'].($plan['target']===''?'':'/'.$plan['target']),'mode'=>$plan['mode'],'bytes'=>$plan['bytes'],'files'=>$plan['files'],'symlinks'=>count($plan['links']),'conflicts'=>count($plan['conflicts']),'staging'=>$ctx['destination'].'/.zfsm-restore-'.$id,'recovery'=>count($plan['conflicts'])?$ctx['destination'].'/.zfsm-restore-'.$id.'/replaced':'','hold_tag'=>'zfsm_restore_'.$id,'hold_owned'=>false,'cancel_requested'=>false,'ack_boot'=>zfsmBootId(),'created'=>gmdate('c'),'updated'=>gmdate('c')];
         $job=zfsmJobInitializeHistory($job);zfsmJobAtomicWrite(zfsmJobFile($id),$job);return $job;
     }finally{flock($lock,LOCK_UN);fclose($lock);}
 }

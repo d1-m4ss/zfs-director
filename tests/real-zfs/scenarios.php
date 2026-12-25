@@ -21,8 +21,11 @@ sh('zpool create -f -o cachefile=none -O mountpoint='.$base.'/mnt '.$pool.' '.$b
 $data=$pool.'/data';$mount=$base.'/mnt/data';
 sh('zfs create '.$data);mkdir($mount.'/folder',0755);
 file_put_contents($mount.'/notes.txt',"ORIGINAL NOTES\n");file_put_contents($mount.'/folder/a.txt',"original a\n");
+symlink('folder',$mount.'/internal-link');symlink('missing-item',$mount.'/dangling-link');
+symlink('/etc',$mount.'/escape-link');symlink('escape-link',$mount.'/chain-link');symlink('../outside',$mount.'/outside-link');
+symlink('folder',$mount.'/replaced-link');
 sh('zfs snapshot '.$data.'@base');
-file_put_contents($mount.'/notes.txt',"CHANGED AFTER THE SNAPSHOT\n");
+file_put_contents($mount.'/notes.txt',"CHANGED AFTER THE SNAPSHOT\n");unlink($mount.'/replaced-link');symlink('notes.txt',$mount.'/replaced-link');
 $retained=null;
 check('restoring a file from a snapshot over a changed file puts the original back and retains the replaced one',function()use($data,$mount,$secret,&$retained){
     $snapshot=$data.'@base';$guid=zfsmReadIdentity($snapshot)['guid'];
@@ -35,6 +38,46 @@ check('restoring a file from a snapshot over a changed file puts the original ba
     $retained=$mount.'/.zfsm-restore-'.$id;
     expect(file_get_contents($retained.'/replaced/notes.txt')==="CHANGED AFTER THE SNAPSHOT\n",'replaced file retained');
     return ['job'=>$id,'state'=>$done['state'],'retained'=>basename($retained)];});
+check('safe snapshot symlinks restore as links without being followed on real ZFS',function()use($data,$mount,$secret){
+    $snapshot=$data.'@base';$guid=zfsmReadIdentity($snapshot)['guid'];
+    $preview=zfsmPreviewRestore($snapshot,['internal-link','folder','dangling-link'],'links-restored','new',$secret,$guid);
+    expect(($preview['symlinks']??null)===2,'symlinks: '.json_encode($preview));
+    $links=[];foreach($preview['links'] as $row)$links[$row['path']]=$row['target'];
+    expect($links===['dangling-link'=>'missing-item','internal-link'=>'folder'],'links: '.json_encode($links));
+    $job=zfsmQueueRestore($preview['id'],$preview['token'],$secret,'1');zfsmRunRestoreJob($job['id']);$done=zfsmReadJob($job['id']);
+    expect($done['state']==='completed','symlink restore: '.json_encode(['state'=>$done['state'],'error'=>$done['error']??null]));
+    expect(is_link($mount.'/links-restored/internal-link')&&readlink($mount.'/links-restored/internal-link')==='folder','internal link preserved: '.json_encode(is_link($mount.'/links-restored/internal-link')?readlink($mount.'/links-restored/internal-link'):null));
+    expect(is_link($mount.'/links-restored/dangling-link')&&readlink($mount.'/links-restored/dangling-link')==='missing-item','dangling link preserved');
+    expect(is_dir($mount.'/links-restored/internal-link')&&is_link($mount.'/links-restored/internal-link'),'restored link remains a link and resolves inside restored folder');
+    return ['job'=>$job['id'],'links'=>$links];});
+check('unsafe snapshot symlinks are refused instead of restored',function()use($data,$mount,$secret){
+    $snapshot=$data.'@base';$guid=zfsmReadIdentity($snapshot)['guid'];$refused=[];
+    foreach(['escape-link','chain-link','outside-link']as$bad){
+        $failed=false;try{zfsmPreviewRestore($snapshot,[$bad],'unsafe','new',$secret,$guid);}catch(Throwable$e){$failed=true;}
+        expect($failed,'accepted unsafe link '.$bad);$refused[]=$bad;
+    }
+    return ['refused'=>$refused];});
+check('overwriting a live symlink replaces the link itself and retains the old target',function()use($data,$mount,$secret){
+    $snapshot=$data.'@base';$guid=zfsmReadIdentity($snapshot)['guid'];
+    $preview=zfsmPreviewRestore($snapshot,['replaced-link'],'','overwrite',$secret,$guid);
+    expect($preview['conflicts']===['replaced-link'],'symlink conflict: '.json_encode($preview['conflicts']));
+    $job=zfsmQueueRestore($preview['id'],$preview['token'],$secret,'1');zfsmRunRestoreJob($job['id']);$done=zfsmReadJob($job['id']);
+    expect($done['state']==='completed','overwrite symlink: '.json_encode(['state'=>$done['state'],'error'=>$done['error']??null]));
+    expect(is_link($mount.'/replaced-link')&&readlink($mount.'/replaced-link')==='folder','restored link target');
+    $kept=$mount.'/.zfsm-restore-'.$job['id'].'/replaced/replaced-link';
+    expect(is_link($kept)&&readlink($kept)==='notes.txt','retained old symlink');
+    expect(file_get_contents($mount.'/notes.txt')==="ORIGINAL NOTES\n",'link target content untouched');
+    return ['job'=>$job['id'],'retained'=>basename(dirname(dirname($kept)))];});
+check('real ZFS snapshot symlinks archive as Unix symlink ZIP entries and unsafe links fail',function()use($data,$mount,$secret){
+    $snapshot=$data.'@base';$guid=zfsmReadIdentity($snapshot)['guid'];
+    $job=zfsmQueueArchive($snapshot,['internal-link','dangling-link'],$guid);zfsmRunRestoreJob($job['id']);$done=zfsmReadJob($job['id']);
+    expect($done['state']==='completed','safe symlink archive: '.json_encode(['state'=>$done['state'],'error'=>$done['error']??null]));
+    $zip=$mount.'/.zfsm-archive-'.$job['id'].'/archive.zip';
+    $py='import zipfile,stat,sys; z=zipfile.ZipFile(sys.argv[1]); m=z.getinfo("internal-link").external_attr>>16; assert stat.S_ISLNK(m); assert z.read("internal-link")==b"folder"; assert z.read("dangling-link")==b"missing-item"; print("zip-symlink-ok")';
+    expect(trim(sh('python3 -c '.escapeshellarg($py).' '.escapeshellarg($zip)))==='zip-symlink-ok','ZIP symlink entries');
+    $bad=zfsmQueueArchive($snapshot,['escape-link'],$guid);zfsmRunRestoreJob($bad['id']);$badDone=zfsmReadJob($bad['id']);
+    expect($badDone['state']==='failed'&&str_contains($badDone['error']??'','Symbolic link target is absolute'),'unsafe archive: '.json_encode(['state'=>$badDone['state'],'error'=>$badDone['error']??null]));
+    return ['archive_job'=>$job['id'],'archive_size'=>$done['archive_size']??null];});
 check('the retained folder describes itself after its job record is gone',function()use(&$retained){
     expect($retained!==null,'no retained folder');
     $id=substr(basename($retained),strlen('.zfsm-restore-'));

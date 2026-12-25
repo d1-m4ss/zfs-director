@@ -40,6 +40,50 @@ function zfsmExplorerContext($snapshot,$expected_guid='') {
     if (zfsmExplorerGuid($snapshot)!==$guid || zfsmExplorerGuid($dataset)!==$props['guid']) throw new RuntimeException('Snapshot identity changed; reopen the snapshot');
     return $context;
 }
+/** Safe link policy: relative only, stays inside the snapshot root, no reserved metadata paths. */
+function zfsmValidateLinkTargetPath($path,$target) {
+    if (!is_string($target) || $target==='' || strlen($target)>4096 || $target[0]==='/' || !preg_match('//u',$target) || str_contains($target,"\0")) return false;
+    $stack=[];
+    $dir=explode('/',$path); array_pop($dir);
+    foreach ($dir as $part) { if ($part===''||$part==='.') continue; if ($part==='..') { if (!$stack) return false; array_pop($stack); } else $stack[]=$part; }
+    foreach (explode('/',$target) as $part) {
+        if ($part===''||$part==='.') continue;
+        if ($part==='..') { if (!$stack) return false; array_pop($stack); continue; }
+        if ($part==='.zfs' || preg_match('/^\.zfsm-(restore|archive)-/',$part)) return false;
+        $stack[]=$part;
+    }
+    return true;
+}
+function zfsmValidateRestorePlan($plan) {
+    if (!is_array($plan) || !is_array($plan['selection']??null) || !$plan['selection'] || count($plan['selection'])>1000
+        || !is_string($plan['target']??null) || !in_array($plan['mode']??null,['new','overwrite'],true)
+        || !is_array($plan['entries']??null) || !is_array($plan['links']??null) || !is_array($plan['conflicts']??null)
+        || !is_int($plan['bytes']??null) || $plan['bytes']<0 || !is_int($plan['files']??null) || $plan['files']<0)
+        throw new RuntimeException('Invalid restore plan response');
+    foreach ($plan['selection'] as $path) { if (!is_string($path)) throw new RuntimeException('Invalid restore plan response'); if (zfsmExplorerPath($path)==='') throw new RuntimeException('Invalid restore plan response'); }
+    zfsmExplorerPath($plan['target']);
+    $links=[];
+    foreach ($plan['links'] as $link) {
+        if (!is_array($link) || !is_string($link['path']??null) || !is_string($link['target']??null)) throw new RuntimeException('Invalid restore plan response');
+        $path=zfsmExplorerPath($link['path']);
+        if ($path==='' || !zfsmValidateLinkTargetPath($path,$link['target']) || isset($links[$path])) throw new RuntimeException('Invalid symbolic link target in restore plan');
+        $links[$path]=$link['target'];
+    }
+    $seen=[]; $symlink_entries=0;
+    foreach ($plan['entries'] as $entry) {
+        if (!is_array($entry) || !is_string($entry['path']??null) || !in_array($entry['type']??null,['file','directory','symlink'],true)) throw new RuntimeException('Invalid restore plan response');
+        $path=zfsmExplorerPath($entry['path']);
+        if ($path==='' || isset($seen[$path])) throw new RuntimeException('Invalid restore plan response');
+        $seen[$path]=true;
+        if ($entry['type']==='symlink') {
+            $symlink_entries++;
+            if (!is_string($entry['link_target']??null) || !zfsmValidateLinkTargetPath($path,$entry['link_target']) || ($links[$path]??null)!==$entry['link_target']) throw new RuntimeException('Invalid symbolic link entry in restore plan');
+        } elseif (array_key_exists('link_target',$entry)) throw new RuntimeException('Invalid restore plan response');
+    }
+    if ($symlink_entries!==count($links)) throw new RuntimeException('Invalid symbolic link list in restore plan');
+    foreach ($plan['conflicts'] as $path) { if (!is_string($path)) throw new RuntimeException('Invalid restore plan response'); zfsmExplorerPath($path); }
+    return $plan;
+}
 function zfsmExplorerHelper() { return dirname(__DIR__).'/scripts/zfsm-files.pl'; }
 function zfsmExplorerError($text,$fallback='File operation failed') {
     $lines=preg_split('/\r?\n/',trim($text));
@@ -127,10 +171,11 @@ function zfsmPreviewRestore($snapshot,$selection,$target,$mode,$secret,$expected
     foreach($selection as $path)zfsmExplorerPath($path);
     zfsmExplorerPath($target);if(!in_array($mode,['new','overwrite'],true))throw new InvalidArgumentException('Invalid restore mode');
     $plan=zfsmExplorerCall($ctx+['op'=>'plan','selection'=>array_values($selection),'target'=>$target,'mode'=>$mode]);
-    if(count($plan['conflicts']??[])>1000)throw new RuntimeException('More than 1000 conflicts; restore smaller batches so every replacement can be reviewed');
+    zfsmValidateRestorePlan($plan);
+    if(count($plan['conflicts'])>1000)throw new RuntimeException('More than 1000 conflicts; restore smaller batches so every replacement can be reviewed');
     $id=gmdate('Ymd-His').'-'.bin2hex(random_bytes(6));
     $document=['id'=>$id,'expires'=>time()+600,'context'=>$ctx,'plan'=>$plan];zfsmJobAtomicWrite(zfsmRestorePreviewFile($id),$document);
     // Expired previews are private temporary metadata, never snapshot files.
     foreach(glob(dirname(zfsmRestorePreviewFile($id)).'/*.json')?:[] as $file)if(!is_link($file)&&filemtime($file)<time()-3600)@unlink($file);
-    return ['id'=>$id,'token'=>zfsmRestoreSignature($document,$secret),'expires'=>$document['expires'],'files'=>$plan['files'],'bytes'=>$plan['bytes'],'entries'=>count($plan['entries']),'conflicts'=>$plan['conflicts'],'target'=>$ctx['destination'].($target===''?'':'/'.$target),'mode'=>$mode,'selection'=>$plan['selection']];
+    return ['id'=>$id,'token'=>zfsmRestoreSignature($document,$secret),'expires'=>$document['expires'],'files'=>$plan['files'],'bytes'=>$plan['bytes'],'entries'=>count($plan['entries']),'links'=>$plan['links'],'symlinks'=>count($plan['links']),'conflicts'=>$plan['conflicts'],'target'=>$ctx['destination'].($target===''?'':'/'.$target),'mode'=>$mode,'selection'=>$plan['selection']];
 }

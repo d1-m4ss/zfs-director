@@ -456,6 +456,7 @@ html:has(#zfsm-workspace dialog[open]), html:has(#zfsm-workspace dialog[open]) b
 #zfsm-workspace .zfsm-explorer-restore-fields input,#zfsm-workspace .zfsm-explorer-restore-fields select{width:100%;min-width:0}
 #zfsm-workspace .zfsm-explorer-restore>button{margin:0 var(--space-3) var(--space-3) 0}
 #zfsm-workspace .zfsm-restore-review ul{max-height:180px;overflow:auto;padding-left:22px}
+#zfsm-workspace .zfsm-restore-review .zfsm-links li{overflow-wrap:anywhere}
 #zfsm-workspace .zfsm-restore-review label{display:flex;gap:var(--space-4);align-items:flex-start;margin:var(--space-5) 0}
 #zfsm-workspace .zfsm-explorer-status{min-height:1em;overflow-wrap:anywhere}
 #zfsm-workspace .zfsm-explorer [hidden]{display:none!important}

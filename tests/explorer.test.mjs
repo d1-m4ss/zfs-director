@@ -93,7 +93,7 @@ async function explorer(entries=[],settings={}) {
   }
   if(data.cmd==='snapshotfileinfo')return {ready:true,size:model.entries.find(row=>row.path===data.path)?.size};
   if(data.cmd==='archivesnapshotfiles')return {succeeded:{archive:0},failed:{},job:{id:'archive1',type:'archive',state:'queued',snapshot:data.snapshot}};
-  if(data.cmd==='previewrestore')return {id:'preview1',token:'signed',selection:data.selection,files:data.selection.length,bytes:10,target:'/mnt/cache/data/restored',conflicts:[]};
+  if(data.cmd==='previewrestore')return {id:'preview1',token:'signed',selection:data.selection,files:data.selection.length,bytes:10,target:'/mnt/cache/data/restored',conflicts:[],links:model.previewLinks||[],symlinks:(model.previewLinks||[]).length};
   if(data.cmd==='restoresnapshotfiles')return {succeeded:{restore:0},failed:{},job:{id:'restore1',type:'restore',state:'queued'}};
   throw Error('Unexpected command '+data.cmd);
  };
@@ -159,6 +159,21 @@ test('failed ZIP is explicit and does not retry',async()=>{
 test('special links and Unicode names render as text without unsupported downloads',async()=>{
  const f=await explorer([entry('<img src=x onerror=alert(1)>.txt'),entry('Привет мир.txt'),entry('pipe',{type:'special',available:false}),entry('link',{type:'symlink',available:false})]);try{
   assert.equal(f.root.querySelectorAll('tr[data-entry]').length,4);assert.equal(f.root.querySelector('img'),null);assert.ok(button(f.root,'Download file Привет мир.txt'));assert.equal(button(f.root,'Download file pipe'),undefined);assert.equal(f.root.querySelector('[aria-label="Select link"]').disabled,true);
+ }finally{f.close();}
+});
+test('safe symlinks are selectable, reviewed with their targets, and unsafe links stay refused',async()=>{
+ const f=await explorer([entry('notes.txt'),entry('safe-link',{type:'symlink',size:9,available:true}),entry('unsafe-link',{type:'symlink',size:4,available:false}),entry('pipe',{type:'special',size:0,available:false})]);try{
+  const safe=f.root.querySelector('[aria-label="Select safe-link"]'),unsafe=f.root.querySelector('[aria-label="Select unsafe-link"]');assert.equal(safe.disabled,false);assert.equal(unsafe.disabled,true);
+  const rowSafe=f.root.querySelector('tr[data-entry="safe-link"]'),rowUnsafe=f.root.querySelector('tr[data-entry="unsafe-link"]'),rowPipe=f.root.querySelector('tr[data-entry="pipe"]');
+  assert.match(rowSafe.textContent,/Symbolic link · restored as a link, not followed/);assert.match(rowUnsafe.textContent,/Symbolic link · not selectable \(absolute, escaping or unsupported target\)/);assert.match(rowPipe.textContent,/Unavailable or unsupported/);
+  assert.equal(safe.closest('tr').querySelector('[data-icon="link"]')!==null,true);assert.equal(rowSafe.querySelector('[data-icon="download"]'),null);assert.equal(rowSafe.querySelector('[data-icon="archive"]'),null);
+  safe.checked=true;safe.dispatchEvent(new f.w.Event('change'));assert.match(button(f.root,'Review selected files').textContent,/Selected: 1 symlink/);
+  button(f.root,'Review selected files').click();assert.match(f.root.querySelector('.zfsm-explorer-selection-review').textContent,/safe-link/);assert.ok(f.root.querySelector('.zfsm-explorer-selection-review [data-icon="link"]'));
+  f.model.previewLinks=[{path:'safe-link',target:'notes.txt'}];
+  button(f.root,'Restore selected').click();button(f.root,'Review restore').click();await settle();
+  const review=f.root.querySelector('.zfsm-restore-review');assert.match(review.textContent,/1 files · 1 symbolic link · 10 B/);assert.match(review.textContent,/Symbolic links \(restored as links; targets are not followed\)/);assert.match(review.querySelector('.zfsm-links').textContent,/safe-link → notes\.txt/);
+  f.model.previewLinks=[{path:'safe-link',target:42}];button(f.root,'Close restore form').click();button(f.root,'Restore selected').click();button(f.root,'Review restore').click();await settle();
+  assert.match(f.root.querySelector('[role=alert]').textContent,/Invalid restore preview/);assert.equal(f.calls.filter(c=>c.cmd==='restoresnapshotfiles').length,0);
  }finally{f.close();}
 });
 test('file inventory error blocks all mutations until a fresh successful read',async()=>{

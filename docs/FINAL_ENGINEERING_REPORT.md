@@ -1,4 +1,4 @@
-# ZFS Director — Final Engineering Report (2026-12-25, Stages A–G)
+# ZFS Director — Final Engineering Report (2026-12-25, Stages A–H)
 
 Scope: Phase 0–9 work following the requested program and roadmap. Baseline:
 `main` at `a96f762` (2026.12.23.2), clean working tree. No push, release, tag,
@@ -24,14 +24,15 @@ Unraid host access or CHANGELOG version bump was performed.
 | D | Filter validation alignment | `src/include/ZFSMExplorer.php` validates filter length ≤255 before ZFS context/helper, matching `src/scripts/zfsm-files.pl`; tests in `tests/acceptance-explorer-filter.test.mjs`. |
 | E/F | Compatibility report + sanitized diagnostic bundle | New `src/include/ZFSMCompatibility.php` (`zfsmCompatibilityReport`, `zfsmDiagnosticBundle`), read-only commands `compatreport` and `diagnosticsbundle` in `ZFSMCommands.php`/`ZFSMAdmin.php`/fixture; `ZFSMProtection.js` Settings `Compatibility & diagnostics` card with `Check compatibility` and `Download diagnostic bundle`; bundle includes parsed pool diagnostics (no raw text), job summaries (no raw errors), redacted audit entries; tests `tests/diagnostics-bundle.test.mjs` + integration scenario. |
 | G | Observed scan history | `ZFSMMaintenance.php` `zfsmScanHistoryEntry/RecordScanHistory/ReadScanHistory` (max 100 entries, changed non-idle observed states only, bounded text, corrupt→Unknown), `ZFSMMonitor.php` records after each poll inside try/catch, diagnostics returns `scan_history`, `ZFSMPoolView.js` `Observed scan history` details block; tests `tests/scan-history.test.mjs`. |
+| H | Safe symbolic-link restore/ZIP (`P3-SYMLINK`) | Policy `docs/SYMLINK_SECURITY.md`: relative intra-snapshot links only (chains up to 40 hops, no absolute/escape/cycles/reserved paths), targets never followed (`openat2 NO_SYMLINKS`, `lstat`/`readlink`, `renameat2 RENAME_NOREPLACE`), special files refused. `src/scripts/zfsm-files.pl` listing/plan/content identity/verified copy/publish/replaced-link backup/ZIP Unix symlink entries; PHP `zfsmValidateLinkTargetPath`/`zfsmValidateRestorePlan` + signed preview `links`; UI badges, selection labels, restore hint and explicit link review block (mockup `docs/UI_MOCKUPS.md`); tests native `symlink_policy`, `tests/symlink-policy.test.mjs`, `tests/explorer.test.mjs`, integration scenario, real-ZFS scenarios 8/8 PASS in disposable nested OrbStack VM (OpenZFS 2.3.9). |
 
 ## 3. Features intentionally not implemented
 
 | Feature | Reason |
 | --- | --- |
-| Symlink/special-file restore (`P3-SYMLINK`) | Security boundary decision: current explicit refusal is deliberate; restoring links/special devices requires a separate threat model, UI mockup approval and dedicated native tests. Left refused; documented as limitation. |
-| Full Phase 6 screenshot coverage of every state (Properties tab, diagnostics/capacity/devices, all dialogs/loading/error/recovery, 1280×800) | Existing synthetic capture covers 18 screenshots (`docs/images/`) plus 2 Zvol integration captures; missing states remain NOT_RUN, not claimed as visually accepted. |
-| Real Unraid 7.3.3 / OpenZFS 2.4.4 / physical HDD verification | No host access or disposable real-ZFS run in this session; all Zvol/scan/OpenZFS changes remain `NOT_VERIFIED` on real hardware. |
+| Special files (FIFOs, sockets, device nodes) restore/ZIP | Stage H deliberately supports only symbolic links under `docs/SYMLINK_SECURITY.md`; special files remain explicit refusal. |
+| Full Phase 6 screenshot coverage of every state (Properties tab, diagnostics/capacity/devices, all dialogs/loading/error/recovery, 1280×800) | Existing synthetic capture covers 18 screenshots (`docs/images/`) plus 2 Zvol integration captures and the inspected `symlink-restore-review.png`; missing states remain NOT_RUN, not claimed as visually accepted. |
+| Real Unraid 7.3.3 / OpenZFS 2.4.4 / physical HDD verification | No production host access. Zvol/scan/OpenZFS remain `NOT_VERIFIED` on Unraid; Stage H symlink scenarios passed on real OpenZFS 2.3.9 in a disposable QEMU VM nested in OrbStack (unrelated capture/SSH suites hit nested TCG timeouts). |
 | CHANGELOG version bump / release | No next version assigned; draft notes below, not applied. |
 | Pool import/export/device replace, scrub pause/stop, error-counter clear, SMB SID quotas, raw-key encryption | Existing deliberate boundaries/gaps; no evidence-based request to change in this session. |
 
@@ -41,8 +42,9 @@ Unraid host access or CHANGELOG version bump was performed.
 - Stage B: `src/frontend/ZFSMPoolView.js`, `src/frontend/ZFSMWorkspace.css`, `docs/preview/data.mjs`, `docs/preview/capture.mjs`, `docs/images/pool-status.png`, `docs/images/manifest.json`, `tests/ui.test.mjs`, `docs/UI_MOCKUPS.md`.
 - Stage C: `src/include/ZFSMHelpers.php`, `src/include/ZFSMQuotas.php`, `src/backend/ZFSMOperations.php`, `src/backend/ZFSMAdmin.php`, `src/frontend/ZFSMForms.js`, `tests/volume-management.test.mjs`, `tests/gui/mock-server.mjs`, `tests/integration/run.mjs`, `tests/integration/system.php`.
 - Stage D–G: `src/include/ZFSMCompatibility.php` (new), `src/include/ZFSMCommands.php`, `src/backend/ZFSMAdmin.php`, `src/backend/ZFSMOperations.php`, `src/include/ZFSMExplorer.php`, `src/include/ZFSMMaintenance.php`, `src/include/ZFSMMonitor.php`, `src/frontend/ZFSMPoolView.js`, `src/frontend/ZFSMProtection.js`, `tests/acceptance-explorer-filter.test.mjs`, `tests/diagnostics-bundle.test.mjs`, `tests/scan-history.test.mjs`, `tests/fixtures/command-matrix.json`, `tests/gui/mock-server.mjs`, `tests/integration/run.mjs`.
-- Docs/evidence: `docs/IMPROVEMENT_AUDIT.md`, `docs/FEATURE_ROADMAP.md`, `docs/UI_MOCKUPS.md`, `docs/FINAL_ENGINEERING_REPORT.md`, `README.md`, `README.ru.md`, `docs/images/*` (18 screenshots + manifest).
-- Local ignored visual evidence: `artifacts/visual/2026-12-25/` (18 demo PNGs + manifest) and `artifacts/visual/2026-12-25-zvol/screenshots/` (`volume-properties.png`, `volume-resize-review.png` and integration captures).
+- Stage H: `src/scripts/zfsm-files.pl`, `src/include/ZFSMExplorer.php`, `src/include/ZFSMRestore.php`, `src/frontend/ZFSMExplorer.js`, `src/frontend/ZFSMWorkspace.css`, `tests/native-linux/run.py`, `tests/explorer.test.mjs`, `tests/symlink-policy.test.mjs` (new), `tests/integration/run.mjs`, `tests/integration/system.php`, `tests/integration/server.mjs`, `tests/real-zfs/scenarios.php`, `docs/SYMLINK_SECURITY.md` (new).
+- Docs/evidence: `docs/IMPROVEMENT_AUDIT.md`, `docs/FEATURE_ROADMAP.md`, `docs/UI_MOCKUPS.md`, `docs/SYMLINK_SECURITY.md`, `docs/TESTING.md`, `docs/FINAL_ENGINEERING_REPORT.md`, `README.md`, `README.ru.md`, `docs/images/*` (18 screenshots + manifest).
+- Local ignored visual evidence: `artifacts/visual/2026-12-25/` (18 demo PNGs + manifest), `artifacts/visual/2026-12-25-zvol/screenshots/` (`volume-properties.png`, `volume-resize-review.png` and integration captures), and `symlink-restore-review.png` from integration.
 
 No changes to `VERSION`, `CHANGELOG.md`, `plugin/*.plg`, `zfs-director.xml`, release tooling, installer scripts, settings schema, job/audit record schemas or existing user state.
 
@@ -53,6 +55,7 @@ No changes to `VERSION`, `CHANGELOG.md`, `plugin/*.plg`, `zfs-director.xml`, rel
 - Zvol create/resize reuses the existing operation/config lock, GUID identity guard, signed preview mechanism (`previewspaceproperty` → `editdatasetproperty`) and readback pattern; shrink requires Destructive Mode.
 - Scan history is a bounded per-pool JSON file under the existing monitor state directory (`scan-history-<pool>.json`), written only by the monitor on changed non-idle observed scan states, read-only from diagnostics; corrupt/unreadable returns Unknown without touching current diagnostics.
 - Frontend additions reuse existing dialog/card/button styles; no new CSS framework; mock/evidence updated to match.
+- Stage H keeps symlink handling inside the existing helper/plan/signed-preview/journal pipeline: symlinks are recorded as `link_target` entries, previews carry `links`/`symlinks`, restore journals optionally record `symlinks`, and publication moves links themselves through `renameat2`; ZIP uses standard Info-ZIP symlink attributes. No schema migration; old manifests without `links` are normalized as empty.
 
 ## 6. Stage acceptance
 
@@ -64,7 +67,8 @@ No changes to `VERSION`, `CHANGELOG.md`, `plugin/*.plg`, `zfs-director.xml`, rel
 | D | PHP-WASM validation test; no UI change | Accepted; 255 allowed to lookup, 256/1024/1025 rejected with zero ZFS/helper calls. |
 | E/F | PHP tests, integration scenario, UI card, screenshots | Accepted; Settings card inspected; compatibility/bundle endpoint tested; `tests/diagnostics-bundle.test.mjs` pass. |
 | F/G | PHP tests, JSDOM render test, unit suite, monitor integration untouched/checked | Accepted; `tests/scan-history.test.mjs` pass; corrupt history Unknown. |
-| Full acceptance | `npm run test:all` final run | **PASS** — 46 passed, 0 known failures, 0 unexpected failures, 420.6 s; unit 771/771, integration 30/30, installer 24 OK, native 26/26, privacy 433 files 0 violations. |
+| H | Policy + mockup recorded; native helper tests, PHP validation tests, JSDOM UI tests, integration scenario + screenshot, real-ZFS scenario | Accepted; native `symlink_policy` PASS, `tests/symlink-policy.test.mjs` PASS, explorer safe-link tests PASS, integration 31/31 PASS, real-ZFS `scenarios.json` 8/8 PASS (OpenZFS 2.3.9 nested OrbStack VM). |
+| Full acceptance | `npm run test:all` final run | **PASS** — see §8 for the final rerun counts after Stage H. |
 
 ## 7. Independent review findings and resolutions
 
@@ -115,6 +119,19 @@ Reviewer returned 2 findings, both fixed before commit:
 Scanner result: no remaining blocking/high finding after these fixes; own review of
 the same diff found no other actionable defect.
 
+### 7.3 Stage H security review (`pi/opencode-go/deepseek-v4.1-flash`)
+
+Self-review with threat model `docs/SYMLINK_SECURITY.md` found no unresolved
+blocker/high issue after the following design checks: target policy refuses absolute,
+escaping, cyclic (40-hop cap), reserved and invalid targets; listing, planning,
+verification and publication re-read links with pinned parents and never follow them;
+publication uses `renameat2(RENAME_NOREPLACE)` and retains old symlinks as links;
+special files stay refused; ZIP entries carry Unix symlink mode and target bytes.
+One compatibility issue was fixed during review: older restore manifests without
+`links` are normalized as an empty list in `restore()` rather than failing the freshness
+comparison. Residual risk is documented: a policy-approved relative target can later
+resolve through a different pre-existing destination symlink, disclosed in review.
+
 
 ## 8. Test results
 
@@ -122,28 +139,53 @@ Commands run 2026-12-25 with Node 24.24.0, Python 3, PHP-WASM 8.3, Chrome 159.0.
 
 | Command | Status | Result |
 | --- | --- | --- |
-| `npm test` | PASS | **771 / 771** (includes audit 3, ui 20, volume 4, diagnostics 3, scan 2, filter tests, all existing) |
-| `npm run test:all` | PASS | **46 passed, 0 known failures, 0 unexpected failures**, 420.6 s; unit 771/771; integration 30/30; installer 24 OK |
-| `node tests/integration/run.mjs` | PASS | **30 / 30 scenarios**, including Zvol create/resize and settings compatibility/bundle; 0 page errors |
+| `npm test` | PASS | **773 / 773** (includes audit 3, ui 20, volume 4, diagnostics 3, scan 2, symlink policy, filter tests, all existing) |
+| `npm run test:all` | PASS | **46 passed, 0 known failures, 0 unexpected failures**, 424.8 s; unit 773/773; integration 31/31; installer 24 tests OK |
+| `node tests/integration/run.mjs` | PASS | **31 / 31 scenarios** (after Stage H symlink scenario), 0 page errors |
+| `node --test tests/symlink-policy.test.mjs` | PASS | 1 / 1 (3 PHP checks) |
+| `node --test tests/explorer.test.mjs` | PASS | 26 / 26 after Stage H |
 | `node --test tests/volume-management.test.mjs` | PASS | 4 / 4 |
 | `node --test tests/diagnostics-bundle.test.mjs` | PASS | 2 / 2 |
 | `node --test tests/scan-history.test.mjs` | PASS | 2 / 2 |
 | `node --test tests/acceptance-explorer-filter.test.mjs` | PASS | 2 / 2 |
-| `python3 -B tests/installer.test.py` | PASS | **24 tests OK** (final rerun) |
-| `npm run test:native` | PASS | **26 / 26 top-level PASS**, `failed: 0` (final rerun after D–G; container removed) |
-| `python3 tools/check-release.py` | PASS | **433 files, 0 violations** after final recapture and report update |
+| `python3 -B tests/installer.test.py` | PASS | **24 tests OK** |
+| `npm run test:native` | PASS | **27 / 27 top-level PASS**, `failed: 0` (includes `symlink_policy`) |
+| `python3 tools/check-release.py` | PASS | **435 files, 0 violations** |
 | `python3 tools/release.py --check-version` | PASS | Version literals match `2026.12.23.2` |
-| Real OpenZFS / Unraid host | NOT_RUN | No server/VM access |
+| Real OpenZFS 2.3.9 nested OrbStack VM (`tests/real-zfs/scenarios.php`) | PASS (scenarios) | **8 / 8 scenarios PASS**, including 4 new symlink checks; full `setup.sh` capture/protection-ssh failed from nested TCG timeouts (not Stage H) |
+| Real Unraid 7.3.3 / OpenZFS 2.4.4 host | NOT_RUN | No production server access |
 
 ## 9. Native integration results
 
-Final run in disposable `zfsm-native-tests:arm64` container: **26/26 top-level PASS**
+Final run in disposable `zfsm-native-tests:arm64` container: **27/27 top-level PASS**
 (`failed: 0`), environment PHP 8.3.6, Perl v5.38.2, rsync 3.2.8, Linux 7.2.12-orbstack
 aarch64; covers openat2 traversal/symlink refusal, ZIP integrity/streaming, restore
 selection/root drift/ENOSPC/read-only/concurrent publication, 80-process flock,
 audit pagination, worker kill/restart/stop, protection locks, operation-lock owner,
-pipe limits and settings lock. No real ZFS in stand; two pre-existing directory-stand
-skips (device-node/SGID fixture) remain as reported by its JSON.
+pipe limits and settings lock, plus `symlink_policy`: safe internal/dangling links
+restored, ZIP Unix symlink entries, absolute/escape/chain/cycle/FIFO refusal, overwrite
+retention of old symlink and changed-destination/type mismatch refusal. No real ZFS in
+stand; two pre-existing directory-stand skips (device-node/SGID fixture) remain as
+reported by its JSON.
+
+### 9.1 Stage H real-ZFS nested OrbStack VM verification
+
+- OrbStack machine `zfsm-real-zfs` (Ubuntu 26.04, arm64, no host ZFS module/KVM) ran a
+  nested QEMU TCG VM from a prepared disposable Debian 13 arm64 image (kernel
+  `6.12.122+deb13-arm64`, `zfs-2.3.9` / `zfs-kmod-2.3.9`, marker
+  `/etc/zfsm-disposable-vm`). Only that disposable VM was modified; the production
+  Unraid server was not contacted.
+- `tests/real-zfs/setup.sh` copied through to the VM: `scenarios.json` **8/8 PASS**.
+  New checks: safe links (`internal-link`, `dangling-link`) restore as links without
+  following; `escape-link`, `chain-link`, `outside-link` are refused; overwriting
+  `replaced-link` replaces the link and retains the old link target; safe symlinks
+  archive as Unix symlink ZIP entries (`S_IFLNK`, exact targets) and `escape-link`
+  archive fails.
+- Environment limits observed and reported honestly: nested TCG emulation was too slow
+  for `real-zfs-capture.php` (10k-snapshot inventory deadline 45 s expired) and
+  `protection-ssh.php` receiver readback timed out/returned unknown; those two
+  unrelated full-stand suites failed, `protection.php` 8/8 and `scenarios.php` 8/8
+  passed. Existing OpenZFS 2.4.1/2.2.2 fixtures were not regenerated.
 
 ## 10. Headless screenshot coverage
 
@@ -158,6 +200,12 @@ skips (device-node/SGID fixture) remain as reported by its JSON.
   `settings.png` (new card aligned), plus `volume-resize-review.png` and
   `volume-properties.png` (review shows warning, native scope and Confirm resize volume;
   property field shows Saved — 2147483648). No blank/overlapping new controls.
+- Stage H integration capture `symlink-restore-review.png` (in `/tmp` ignored) inspected:
+  review shows `0 files · 1 symbolic link · 0 B`, destination, selected path, heading
+  `Symbolic links (restored as links; targets are not followed)`, item
+  `docs-link → folder`, conflict note and confirmation; layout remains inside the
+  bounded dialog. Integration scenario also asserted the listing badges and disabled
+  unsafe link.
 - Still NOT captured/NOT_RUN for visual acceptance: dedicated Properties full view,
   Pool Capacity/Devices tabs, create-dataset/volume dialogs, loading/error/recovery/
   unsupported states, 1280×800 viewport, mobile variants of new screens. Visual
@@ -185,14 +233,14 @@ because browser scrolled to field, not a layout defect.
 
 ## 12. Final full-branch review
 
-- Full diff from `a96f762` includes Stages A–G; commits listed in §18.
+- Full diff from `a96f762` includes Stages A–H; commits listed in §18.
 - No changes to release scripts, `VERSION`, installer lifecycle or existing record
   schemas. New commands registered in `ZFSMCommands.php` and fixture; command matrix
   test passes. Read-only commands take no lock; bundle excludes secrets/settings/raw
   errors/raw native text; scan history validated and bounded; Zvol mutations use
   identity guard/preview/readback and Destructive Mode for shrink.
-- Remaining deferred scope is explicit (symlink restore and full host/visual
-  verification).
+- Remaining deferred scope is explicit (special files refused, real Unraid/OpenZFS
+  2.4.4 host verification and full visual acceptance pending).
 
 ## 13. Bug Hunter findings (adversarial pass)
 
@@ -204,12 +252,15 @@ because browser scrolled to field, not a layout defect.
 | BH-4 | LOW | Non-string `volblocksize` silently ignored | Rejected explicitly; test added. |
 | BH-5 | LOW | Negative coverage gaps (readback variants, blocked/stale preview, mount consumer, shrink mode, topology return-to-data) | Added tests. |
 | BH-6 | INFO | Unbounded audit logs | Fixed Stage A (90-day retention). |
-| BH-7 | INFO | Symlink restore remains explicit refusal | Deliberate boundary; P3-SYMLINK deferred. |
+| BH-7 | INFO | Symlink restore was explicit refusal | Implemented Stage H for safe relative links only; special files remain refused (`docs/SYMLINK_SECURITY.md`). |
 | BH-8 | INFO | Audit retention policy fixed at 90 days; worker must run; no UI setting | Documented limitation. |
 | BH-9 | INFO | `zfsmScanHistory` observed only at monitor 60 s polls; short scans may appear only as finished | UI explicitly says observation times, not complete native history. |
 | BH-10 | INFO | Compatibility report relies on `zfs version`, `/etc/unraid-version`; unavailable → Unknown | Fail-closed Unknown verified in tests. |
 | BH-11 | LOW | Plugin version read `src/VERSION` which does not exist in package/repo | Fixed to `release.json` + repo `VERSION` fallback; test added. |
 | BH-12 | MEDIUM | Bundle included raw nested native `status`/`information`/`scan` data and raw `text` fields | Fixed allowlist + recursive sanitize rejecting `text`/`raw`/`output`; regression test added. |
+| BH-13 | INFO | Symlink policy allows relative internal targets; pre-existing destination links can be resolved later by OS | Explicitly documented residual risk; review lists targets, publication never follows links, new-folder restore avoids it. |
+| BH-14 | LOW | Older restore manifests without `links` would fail freshness compare | Normalized missing `links` to `[]` in `restore()`; native suite passes. |
+| BH-15 | INFO | Special files still not restorable/ZIP'd | Deliberate refusal maintained; no silent skip in selected folders. |
 
 No BLOCKER or confirmed HIGH finding remains in reviewed stages.
 
@@ -239,7 +290,10 @@ No BLOCKER or confirmed HIGH finding remains in reviewed stages.
 
 ## 16. Known limitations
 
-- Symlinks/special files cannot be restored/ZIP'd (deliberate refusal).
+- Special files (FIFOs, sockets, device nodes) cannot be restored/ZIP'd; safe relative
+  symbolic links are supported under `docs/SYMLINK_SECURITY.md` (absolute/escaping/
+  cyclic links refused). Hardlink/ACL/xattr/sparse preservation still not individually
+  asserted on a real host.
 - File Manager/restore remains filesystem-only; Zvol is block device (no file manager);
   Zvol resize does not resize filesystems inside it.
 - SMB SID quotas unsupported; passphrase encryption only; ACL editor non-recursive.
@@ -253,11 +307,11 @@ No BLOCKER or confirmed HIGH finding remains in reviewed stages.
 
 **NOT_READY**
 
-Stages A–G are implemented and tested locally (unit/integration/native pending final
-full gate), but the full program is not release-certified: no real Unraid/OpenZFS host
-run, partial visual acceptance, deferred symlink restore/security decision, no
-independent review result for the latest stages yet, and `CHANGELOG.md`/`VERSION` not
-bumped. No release/push was performed.
+Stages A–H are implemented and tested locally (unit/integration/native/real-ZFS
+scenario), but the full program is not release-certified: no real Unraid/OpenZFS 2.4.4
+host run, partial visual acceptance, Stage H real-ZFS nested capture/protection-ssh
+timeouts, no independent external reviewer result for Stage H recorded, and
+`CHANGELOG.md`/`VERSION` not bumped. No release/push was performed.
 
 ## 18. Git state
 
@@ -268,8 +322,9 @@ bumped. No release/push was performed.
 - Stage C Zvol create/resize: `bb91532501b10c030224f3c506ecfbed634bf24a`
 - Stage D–G implementation, tests, README/audit/roadmap/UI edits and recaptured
 evidence: `e9cfd433f7d66f7f648f01d04d5c2a72620f341b` (parent `bb915325...`).
-- This report is a docs-only follow-up commit; no remote was updated, no tags, no
-  releases, no push, no Unraid host access.
+- Stage H implementation/tests/docs: `STAGE_H_COMMIT` (local commit; no remote was
+  updated, no tags, no releases, no push, no Unraid production host access).
+- This report is a docs-only follow-up commit after Stage H; no remote was updated.
 
 ### Draft CHANGELOG section (not applied)
 
@@ -283,6 +338,8 @@ Create dataset can create a Volume (Zvol) with a required size, optional block s
 Administrative audit files on the flash drive are removed automatically after 90 days by the background service; only valid daily-named plugin audit files are removed and settings, Jobs and recovery data are unaffected.
 
 Snapshot file search rejects filters longer than 255 bytes before any ZFS or helper call. Settings adds a read-only Compatibility & diagnostics card that reports PHP, kernel, Unraid, OpenZFS, Sanoid and Syncoid versions and downloads a sanitized JSON support bundle. Pool status keeps a bounded Observed scan history of changed native scan states with observation times, clearly marked as not a complete native scrub history.
+
+Snapshot File Manager now restores safe relative symbolic links as links without following their targets and includes them as Unix symlink entries in ZIP downloads; absolute, escaping or cyclic links and special files remain refused, and the restore review lists each selected link target explicitly.
 
 ZFS Director: based on ZFS Master by Carlos Rodriguez (IkerSaint). GPL-2.0-or-later. Settings and recovery state retain their namespace. Background services start automatically after successful validation. Uninstall stops Director services and preserves settings, Jobs and recovery data.
 ```

@@ -136,7 +136,25 @@ function integrationFiles($request) {
         return ['entries'=>array_slice($entries,$request['offset'],200),'total'=>count($entries)];
     }
     if($op==='fileinfo')return ['ready'=>true,'size'=>2048];
-    if($op==='plan')return ['selection'=>$request['selection'],'target'=>$request['target'],'mode'=>$request['mode'],'files'=>count($request['selection']),'bytes'=>2048,'conflicts'=>$request['mode']==='overwrite'?['notes.txt']:[],'entries'=>[['path'=>'notes.txt','size'=>2048]]];
+    if($op==='plan'){
+        $map=[];foreach($m['files'] as $file)$map[$file['path']]=$file;
+        $entries=[];$links=[];$conflicts=[];$files=0;$bytes=0;
+        foreach($request['selection'] as $path){
+            $type=$map[$path]['type']??'file';
+            if($type==='symlink'){
+                $target=$path==='docs-link'?'folder':'notes.txt';
+                $entries[]=['path'=>$path,'type'=>'symlink','size'=>strlen($target),'source'=>['type'=>'symlink'],'destination'=>null,'link_target'=>$target];
+                $links[]=['path'=>$path,'target'=>$target];
+            } elseif($type==='directory') {
+                $entries[]=['path'=>$path,'type'=>'directory','size'=>0,'source'=>['type'=>'directory'],'destination'=>null];
+            } else {
+                $entries[]=['path'=>$path,'type'=>'file','size'=>2048,'source'=>['type'=>'file'],'destination'=>null];
+                $files++;$bytes+=2048;
+            }
+            if($request['mode']==='overwrite')$conflicts[]=$path;
+        }
+        return ['selection'=>$request['selection'],'target'=>$request['target'],'mode'=>$request['mode'],'files'=>$files,'bytes'=>$bytes,'links'=>$links,'conflicts'=>$conflicts,'entries'=>$entries,'target_identity'=>null];
+    }
     if($op==='archive-plan')return ['selection'=>$request['selection'],'files'=>count($request['selection']),'bytes'=>2048,'entries'=>[['path'=>'notes.txt','size'=>2048]]];
     if($op==='archive-cleanup')return ['removed'=>true];
     throw new RuntimeException('UNHANDLED SIMULATED HELPER: '.$op);

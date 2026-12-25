@@ -85,7 +85,14 @@ sub child_stat {
     my ($dir,$name)=@_; my @s=lstat(anchor($dir).'/'.utfpath($name)); return signature(@s);
 }
 sub content_identity {
-    my ($root,$path,$stat)=@_;return $stat unless $stat && $stat->{type} eq 'file';
+    my ($root,$path,$stat)=@_;return $stat unless $stat;
+    if ($stat->{type} eq 'symlink') {
+        my $target=link_target_at($root,$path,$stat);
+        my $fresh=path_stat($root,$path);
+        file_error('Destination changed while checking conflicts') unless $fresh && $json->encode($fresh) eq $json->encode($stat);
+        return {%$stat,link_target=>$target};
+    }
+    return $stat unless $stat->{type} eq 'file';
     my $fh=open_beneath($root,$path,O_RDONLY|O_NONBLOCK,0);my $before=signature(stat($fh));
     file_error('Destination changed while checking conflicts') unless $json->encode($before) eq $json->encode($stat);
     my $sha=Digest::SHA->new(256);$sha->addfile($fh);
@@ -106,6 +113,62 @@ sub path_stat {
     open_beneath($parent,$name,O_RDONLY|O_DIRECTORY,0) if $s && $s->{type} eq 'directory';
     return $s;
 }
+sub read_link_child {
+    my ($parent,$name,$expected)=@_;
+    my $before=child_stat($parent,$name);
+    file_error('Snapshot entry is unavailable: '.$name) unless $before;
+    file_error('Snapshot entry changed') if $expected && $json->encode($before) ne $json->encode($expected);
+    file_error('Snapshot entry is not a symbolic link: '.$name) unless $before->{type} eq 'symlink';
+    my $raw=readlink(anchor($parent).'/'.utfpath($name));
+    file_error('Unable to read symbolic link: '.$name) unless defined $raw;
+    file_error('Symbolic link target is empty or too long: '.$name) if length($raw)==0 || length($raw)>4096;
+    my $target=eval { decode('UTF-8',$raw,FB_CROAK) };
+    file_error('Symbolic link target is not valid UTF-8: '.$name) if $@;
+    my $after=child_stat($parent,$name);
+    file_error('Snapshot entry changed') unless $after && $json->encode($after) eq $json->encode($before);
+    return ($before,$target);
+}
+sub link_target_at {
+    my ($root,$path,$expected)=@_;
+    my @parts=split m{/},$path; my $name=pop @parts; my $parent=$root;
+    for my $part (@parts) { $parent=open_beneath($parent,$part,O_RDONLY|O_DIRECTORY,0); }
+    my (undef,$target)=read_link_child($parent,$name,$expected);
+    return $target;
+}
+sub safe_link_target {
+    my ($root,$path,$target)=@_;
+    file_error('Invalid symbolic link target: '.$path) unless defined $target && length($target)>0 && length($target)<=4096;
+    file_error('Symbolic link target is absolute: '.$path) if substr($target,0,1) eq '/';
+    my @stack; my @dirparts=split m{/},$path; pop @dirparts;
+    for my $part (@dirparts) {
+        if ($part eq '..') { file_error('Invalid symbolic link path: '.$path) unless @stack; pop @stack; }
+        elsif ($part ne '' && $part ne '.') { push @stack,$part; }
+    }
+    # Resolve the recorded target without following it at the OS level. Any
+    # absolute target, root escape, reserved component or escaping link chain
+    # is refused; unresolved tails are still checked lexically.
+    my @queue=split m{/},$target,-1; my $hops=0;
+    while (@queue) {
+        my $part=shift @queue;
+        next if $part eq '' || $part eq '.';
+        if ($part eq '..') {
+            file_error('Symbolic link target escapes the snapshot root: '.$path) unless @stack;
+            pop @stack; next;
+        }
+        file_error('Symbolic link target uses a reserved path: '.$path) if $part eq '.zfs' || $part=~/^\.zfsm-(restore|archive)-/;
+        push @stack,$part;
+        my $sig=path_stat($root,join('/',@stack));
+        next unless $sig;
+        if ($sig->{type} eq 'symlink') {
+            file_error('Symbolic link chain is too deep: '.$path) if ++$hops>40;
+            my $next=link_target_at($root,join('/',@stack),$sig);
+            file_error('Symbolic link target is absolute: '.$path) if substr($next,0,1) eq '/';
+            pop @stack;
+            unshift @queue,split m{/},$next,-1;
+        }
+    }
+    return $target;
+}
 sub directory_entries {
     my ($root,$path)=@_; my $dir=open_beneath($root,$path,O_RDONLY|O_DIRECTORY,0);
     opendir(my $dh,anchor($dir)) or file_error('Unable to read directory'); my @rows;
@@ -116,6 +179,10 @@ sub directory_entries {
         my $s=child_stat($dir,$name); next unless $s;
         my $type=$s->{type}; my $available=($type eq 'directory'||$type eq 'file')?1:0;
         if ($available) { eval { my $h=open_beneath($dir,$name,O_RDONLY|($type eq 'directory'?O_DIRECTORY:O_NONBLOCK),0); }; $available=0 if $@; }
+        elsif ($type eq 'symlink') {
+            eval { my $link=join_path($path,$name); my $target=link_target_at($root,$link,$s); safe_link_target($root,$link,$target); $available=1; };
+            $available=0 if $@;
+        }
         push @rows,{name=>$name,path=>($path eq ''?$name:$path.'/'.$name),type=>$type,size=>$s->{size},mtime=>(lstat(anchor($dir).'/'.utfpath($name)))[9]+0,available=>$available?JSON::PP::true:JSON::PP::false};
     }
     closedir($dh); return \@rows;
@@ -134,11 +201,18 @@ sub make_plan {
         my ($path,$recurse)=@_; return if $included{$path}++;
         file_error('Selection exceeds 100000 entries; restore smaller batches') if @entries>=100000;
         my $src=path_stat($source,$path); file_error('Snapshot entry is unavailable: '.$path) unless $src;
-        file_error('Links and special files cannot be restored: '.$path) unless $src->{type} eq 'file' || $src->{type} eq 'directory';
+        my $link_target;
+        if ($src->{type} eq 'symlink') {
+            $link_target=link_target_at($source,$path,$src);
+            safe_link_target($source,$path,$link_target);
+        } elsif ($src->{type} ne 'file' && $src->{type} ne 'directory') {
+            file_error('Special files cannot be restored: '.$path);
+        }
         my $to=($target eq ''?'':$target.'/').$path; my $current=content_identity($dest,$to,path_stat($dest,$to));
-        file_error('Destination has a different type or a symbolic link: '.$to) if $current && $current->{type} ne $src->{type};
-        my $row={path=>$path,type=>$src->{type},size=>$src->{size},source=>$src,destination=>$current}; push @entries,$row;
+        file_error('Destination has a different type: '.$to) if $current && $current->{type} ne $src->{type};
+        my $row={path=>$path,type=>$src->{type},size=>$src->{size},source=>$src,destination=>$current}; $row->{link_target}=$link_target if $src->{type} eq 'symlink'; push @entries,$row;
         if ($src->{type} eq 'file') { $bytes+=$src->{size}; push @conflicts,$to if $current; }
+        if ($src->{type} eq 'symlink' && $current) { push @conflicts,$to; }
         if ($src->{type} eq 'directory' && $recurse) { for my $e (@{directory_entries($source,$path)}) { $add->($e->{path},1); } }
     };
     for my $path (@$selection) {
@@ -147,7 +221,8 @@ sub make_plan {
         $add->($path,1);
     }
     @entries=sort { $a->{path} cmp $b->{path} } @entries;
-    return {selection=>$selection,target=>$target,mode=>$mode,entries=>\@entries,bytes=>$bytes,files=>0+grep($_->{type} eq 'file',@entries),conflicts=>\@conflicts,target_identity=>$target_stat};
+    my @links=map { {path=>$_->{path},target=>$_->{link_target}} } grep { $_->{type} eq 'symlink' } @entries;
+    return {selection=>$selection,target=>$target,mode=>$mode,entries=>\@entries,bytes=>$bytes,files=>0+grep($_->{type} eq 'file',@entries),links=>\@links,conflicts=>\@conflicts,target_identity=>$target_stat};
 }
 sub join_path { return $_[0] eq ''?$_[1]:$_[0].'/'.$_[1] }
 sub mkdir_child {
@@ -216,10 +291,23 @@ sub rsync_copy {
     # One filesystem flush replaces an fsync per copied file (rsync --fsync).
     if (!$verify) { system('/bin/sync','-f',anchor($data))==0 or system('/bin/sync')==0 or file_error('Unable to flush copied files; current files were not replaced'); }
     file_error('Copied files differ from the snapshot; current files were not replaced') if $changed;
+    if ($verify) {
+        for my $row (@{$plan->{entries}}) {
+            next unless $row->{type} eq 'symlink';
+            my $src=path_stat($source,$row->{path});
+            file_error('Snapshot symbolic link changed during copy') unless $src && $src->{type} eq 'symlink';
+            file_error('Snapshot symbolic link changed during copy') unless link_target_at($source,$row->{path},$src) eq ($row->{link_target}//'');
+            my $staged=path_stat($data,$row->{path});
+            file_error('Copied symbolic link is missing or has a different type') unless $staged && $staged->{type} eq 'symlink';
+            file_error('Copied symbolic link target differs from the snapshot') unless link_target_at($data,$row->{path},$staged) eq ($row->{link_target}//'');
+        }
+    }
 }
 sub restore {
     my ($source,$dest,$args)=@_; my $plan=$args->{plan};
     file_error('Invalid restore manifest') unless ref($plan) eq 'HASH' && ref($plan->{entries}) eq 'ARRAY';
+    $plan->{links}=[] unless exists $plan->{links};
+    file_error('Invalid restore manifest') unless ref($plan->{links}) eq 'ARRAY';
     my $fresh=make_plan($source,$dest,$plan);
     file_error('Files or destination changed since confirmation; review again') unless $json->encode($fresh) eq $json->encode($plan);
     my $id=$args->{id}; file_error('Invalid restore job') unless $id=~/^\d{8}-\d{6}-[a-f0-9]{12}$/;
@@ -248,6 +336,7 @@ sub restore {
         my $destination=open_beneath($dest,$plan->{target},O_RDONLY|O_DIRECTORY,0); my $done=0; my @published;
         file_error('Restore destination was replaced during publication') unless $json->encode(signature(stat($destination))) eq $json->encode($plan->{target_identity});
         my %directories=map { $_->{type} eq 'directory' ? ($_->{path}=>$_->{destination}) : () } @{$plan->{entries}};
+        my $publish_total=$plan->{files}+scalar(@{$plan->{links}});
         for my $row (@{$plan->{entries}}) {
             my $path=$row->{path};next if grep { index($path,$_.'/')==0 } @published;
             my ($parent,$base)=reviewed_parent($destination,$path,\%directories);
@@ -268,13 +357,16 @@ sub restore {
                     file_error('A current file changed during replacement. The copied and current versions are retained; inspect this job before retrying');
                 }
             }
-            my ($sp,$sn)=ensure_parent($data,$path); move_noreplace($sp,$sn,$parent,$base);
-            $done++; emit({phase=>'publishing',files=>$done,bytes=>$plan->{bytes},percent=>90+int(9*$done/($plan->{files}||1)),current=>$path});
+            my ($sp,$sn)=ensure_parent($data,$path);
+            if ($row->{type} eq 'symlink') {
+                my $staged=content_identity($sp,$sn,child_stat($sp,$sn));
+                file_error('Copied symbolic link changed during publication: '.$path) unless $staged && $staged->{type} eq 'symlink' && ($staged->{link_target}//'') eq ($row->{link_target}//'');
+            }
+            move_noreplace($sp,$sn,$parent,$base);
+            $done++; emit({phase=>'publishing',files=>$done,bytes=>$plan->{bytes},percent=>90+int(9*$done/($publish_total||1)),current=>$path});
         }
-        # New directories move with rsync-preserved ACLs/xattrs/ownership.
-        # Existing directories keep their live metadata and unrelated files.
     }
-    emit({phase=>'completed',percent=>100,bytes=>$plan->{bytes},files=>$plan->{files},recovery=>($plan->{mode} eq 'overwrite' && @{$plan->{conflicts}} ? $name.'/replaced' : ''),staging=>$name});
+    emit({phase=>'completed',percent=>100,bytes=>$plan->{bytes},files=>$plan->{files},symlinks=>scalar(@{$plan->{links}}),recovery=>($plan->{mode} eq 'overwrite' && @{$plan->{conflicts}} ? $name.'/replaced' : ''),staging=>$name});
 }
 sub archive_name {
     my ($args)=@_;file_error('Invalid archive job') unless ($args->{id}//'')=~/^\d{8}-\d{6}-[a-f0-9]{12}$/;
@@ -286,11 +378,23 @@ sub archive_entries {
         my($path,$recursive)=@_;return if $seen{$path}++;safe_path($path);
         file_error('Selection exceeds 100000 entries; download smaller batches') if @rows>=100000;
         my $sig=path_stat($source,$path);
-        file_error('Links and special files cannot be archived: '.$path) unless $sig && ($sig->{type} eq 'directory'||$sig->{type} eq 'file');
-        my $fh=open_beneath($source,$path,O_RDONLY|O_NONBLOCK,0);my @s=stat($fh);
-        file_error('Snapshot entry changed') unless $json->encode($sig) eq $json->encode(signature(@s));
-        push @rows,{path=>$path,stat=>$sig,mtime=>$s[9]};
-        if($recursive&&$sig->{type} eq 'directory'){for my $row (@{directory_entries($source,$path)}){$walk->($row->{path},1);}}
+        file_error('Snapshot entry is unavailable: '.$path) unless $sig;
+        if ($sig->{type} eq 'symlink') {
+            my $before=$sig; my $target=link_target_at($source,$path,$before);
+            safe_link_target($source,$path,$target);
+            $sig=path_stat($source,$path);
+            file_error('Snapshot entry changed') unless $sig && $json->encode($sig) eq $json->encode($before);
+            push @rows,{path=>$path,stat=>$sig,mtime=>$sig->{mtime},link_target=>$target};
+            return;
+        }
+        if ($sig->{type} eq 'directory'||$sig->{type} eq 'file') {
+            my $fh=open_beneath($source,$path,O_RDONLY|O_NONBLOCK,0);my @s=stat($fh);
+            file_error('Snapshot entry changed') unless $json->encode($sig) eq $json->encode(signature(@s));
+            push @rows,{path=>$path,stat=>$sig,mtime=>$s[9]};
+            if($recursive&&$sig->{type} eq 'directory'){for my $row (@{directory_entries($source,$path)}){$walk->($row->{path},1);}}
+            return;
+        }
+        file_error('Special files cannot be archived: '.$path);
     };
     for my $path (@{normalize_selection($selection)}){my @parts=split m{/},$path;pop @parts;my $p='';for(@parts){$p=join_path($p,$_);$walk->($p,0);}$walk->($path,1);}
     return [sort {$a->{path} cmp $b->{path}} @rows];
@@ -309,12 +413,25 @@ sub create_archive {
     my ($zip,$done,$last)=(undef,0,0);
     for my $row (@$rows){
         my $isdir=$row->{stat}{type} eq 'directory';
-        my $fh=open_beneath($source,$row->{path},O_RDONLY|O_NONBLOCK,0);
-        file_error('Snapshot file identity changed') unless $json->encode(signature(stat($fh))) eq $json->encode($row->{stat});
+        my $islink=$row->{stat}{type} eq 'symlink';
+        my $fh; my $link_bytes;
+        if ($islink) {
+            my $fresh=path_stat($source,$row->{path});
+            file_error('Snapshot symbolic link changed') unless $fresh && $json->encode($fresh) eq $json->encode($row->{stat});
+            file_error('Snapshot symbolic link changed') unless link_target_at($source,$row->{path},$fresh) eq ($row->{link_target}//'');
+            $link_bytes=utfpath($row->{link_target});
+            file_error('Snapshot symbolic link target is invalid') unless length($link_bytes)==$row->{stat}{size};
+        } else {
+            $fh=open_beneath($source,$row->{path},O_RDONLY|O_NONBLOCK,0);
+            file_error('Snapshot file identity changed') unless $json->encode(signature(stat($fh))) eq $json->encode($row->{stat});
+        }
         my @options=(Name=>utfpath($row->{path}.($isdir?'/':'')),Efs=>1,Time=>$row->{mtime},ExtAttr=>($row->{stat}{mode}<<16)|($isdir?16:0),Level=>9,Zip64=>1);
         if(!$zip){$zip=IO::Compress::Zip->new($out,@options,AutoClose=>0) or file_error('ZIP compression could not start');}
         else{$zip->newStream(@options) or file_error('Unable to append ZIP entry; check free space');}
-        if(!$isdir){while(1){my $n=sysread($fh,my $chunk,1048576);file_error('Unable to read snapshot file') unless defined($n);last unless $n;
+        if ($islink) {
+            $zip->print($link_bytes) or file_error('ZIP write failed; check free space'); $done+=length($link_bytes);
+            if(time()!= $last){emit({phase=>'compressing',percent=>int(98*$done/($total||1)),bytes=>$done,total=>$total,current=>$row->{path}});$last=time();}
+        } elsif(!$isdir){while(1){my $n=sysread($fh,my $chunk,1048576);file_error('Unable to read snapshot file') unless defined($n);last unless $n;
             $zip->print($chunk) or file_error('ZIP write failed; check free space');$done+=$n;
             if(time()!= $last){emit({phase=>'compressing',percent=>int(98*$done/($total||1)),bytes=>$done,total=>$total,current=>$row->{path}});$last=time();}
         }}

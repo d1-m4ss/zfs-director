@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Real Linux filesystem tests. No ZFS executables, no host mounts or data."""
-import ctypes, errno, hashlib, json, os, pathlib, platform, select, shutil, signal, subprocess, tempfile, time, zipfile
+import ctypes, errno, hashlib, json, os, pathlib, platform, select, shutil, signal, stat, subprocess, tempfile, time, zipfile
 ROOT=pathlib.Path('/stand/src'); HELPER=ROOT/'scripts/zfsm-files.pl'
 RESULTS=[]; SUBCHECKS={}
 def test(name, fn):
@@ -41,6 +41,66 @@ def archive():
     p=subprocess.run(['perl',str(HELPER)],input=json.dumps(a|{'op':'archive-download','archive_identity':last['archive_identity']}).encode(),capture_output=True,timeout=20);head,data=p.stdout.split(b'\n',1);assert json.loads(head)['size']==len(data);assert hashlib.sha256(data).hexdigest()==sha(path)
     run(a|{'op':'archive-cleanup','archive_token':'b'*64},False);assert path.exists()
     run(a|{'op':'archive-cleanup'});assert not path.parent.exists();run(a|{'op':'archive-cleanup'})
+def symlink_policy():
+    d,s,t,a=fixture();(s/'folder'/'subdir').mkdir();(s/'folder'/'subdir'/'deep.txt').write_text('deep')
+    (s/'internal-link').symlink_to('folder');(s/'folder'/'inside-link').symlink_to('../notes.txt');(s/'dangling').symlink_to('missing-item')
+    (s/'escape-link').symlink_to('/etc');(s/'outside-link').symlink_to('../outside');(s/'chain-escape').symlink_to('escape-link')
+    (s/'cycle-a').symlink_to('cycle-b');(s/'cycle-b').symlink_to('cycle-a');(s/'folder'/'subdir'/'up-link').symlink_to('../../notes.txt')
+    os.mkfifo(s/'fifo')
+    rows,_=run(a|{'op':'list','path':'','sort':'name','direction':'asc','offset':0,'hidden':True,'kind':'all'})
+    listed={x['name']:x for x in rows[0]['entries']}
+    for name in ['internal-link','folder','dangling','up-link']:
+        if name in listed: assert listed[name]['type'] in ('symlink','directory') and listed[name]['available'] is True,(name,listed[name])
+    for name in ['escape-link','outside-link','chain-escape','cycle-a','cycle-b','fifo']:
+        assert listed[name]['available'] is False,(name,listed[name])
+    assert listed['internal-link']['type']=='symlink' and listed['dangling']['type']=='symlink'
+    for name in ['escape-link','outside-link','chain-escape','cycle-a']:
+        run(a|{'op':'list','path':name},False)
+    # Safe chains are restored as links without following them; unsafe chains, cycles and special files are refused.
+    plan=run(a|{'op':'plan','selection':['internal-link','folder/inside-link','dangling'],'mode':'new','target':'link-restored'})[0][0]
+    assert {x['path']:x['target'] for x in plan['links']}=={'dangling':'missing-item','folder/inside-link':'../notes.txt','internal-link':'folder'},plan
+    assert plan['files']==0 and plan['bytes']==0 and len(plan['entries'])==4
+    r,_=run(a|{'op':'restore','plan':plan});assert r[-1]['phase']=='completed'
+    out=t/'link-restored';assert (out/'internal-link').is_symlink() and os.readlink(out/'internal-link')=='folder'
+    assert (out/'folder'/'inside-link').is_symlink() and os.readlink(out/'folder'/'inside-link')=='../notes.txt'
+    assert (out/'dangling').is_symlink() and os.readlink(out/'dangling')=='missing-item'
+    assert (out/'internal-link').is_dir() and (out/'internal-link'/'inside-link').is_symlink()
+    for bad in ['escape-link','outside-link','chain-escape','cycle-a','fifo']:
+        run(a|{'op':'plan','selection':[bad],'mode':'new','target':'refused'},False)
+        run(a|{'op':'archive','selection':[bad]},False)
+    # Selecting a folder containing an unsafe link fails explicitly instead of silently skipping it.
+    (s/'bad').mkdir();(s/'bad'/'jump').symlink_to('/etc')
+    run(a|{'op':'plan','selection':['bad'],'mode':'new','target':'refused'},False)
+    run(a|{'op':'archive','selection':['bad']},False)
+    # ZIP entries carry Unix symlink mode and the exact link target as content.
+    rows,_=run(a|{'op':'archive','selection':['internal-link','folder/inside-link','dangling']});last=rows[-1];assert last['phase']=='completed'
+    with zipfile.ZipFile(t/('.zfsm-archive-'+a['id'])/'archive.zip') as z:
+        expected={'internal-link':'folder','folder/inside-link':'../notes.txt','dangling':'missing-item'}
+        for name,target in expected.items():
+            info=z.getinfo(name);mode=info.external_attr>>16
+            assert stat.S_ISLNK(mode),(name,oct(mode));assert z.read(name).decode()==target,(name,z.read(name))
+    shutil.rmtree(d)
+    # Overwrite replaces the symlink itself, retains the old link and never follows either target.
+    d,s,t,a=fixture();dest=t/'live';dest.mkdir();outside=d/'outside-sentinel';outside.write_text('KEEP')
+    (dest/'notes-link').symlink_to('old-target');(dest/'old-target').write_text('OLD TARGET')
+    (s/'notes-link').symlink_to('notes.txt');(s/'notes.txt').write_text('SNAPSHOT NOTES')
+    p=run(a|{'op':'plan','selection':['notes-link'],'mode':'overwrite','target':'live'})[0][0]
+    assert p['conflicts']==['live/notes-link'],p
+    r,_=run(a|{'op':'restore','plan':p});assert r[-1]['phase']=='completed'
+    assert (dest/'notes-link').is_symlink() and os.readlink(dest/'notes-link')=='notes.txt'
+    kept=t/('.zfsm-restore-'+a['id'])/'replaced'/'notes-link'
+    assert kept.is_symlink() and os.readlink(kept)=='old-target'
+    assert (dest/'old-target').read_text()=='OLD TARGET' and outside.read_text()=='KEEP'
+    # A destination symlink changed after the signed plan is refused before publication.
+    (dest/'notes-link').unlink();(dest/'notes-link').symlink_to('prev')
+    p=run(a|{'op':'plan','selection':['notes-link'],'mode':'overwrite','target':'live'})[0][0]
+    (dest/'notes-link').unlink();(dest/'notes-link').symlink_to('changed')
+    run(a|{'op':'restore','plan':p},False);assert os.readlink(dest/'notes-link')=='changed'
+    # A source symlink cannot overwrite a different destination type.
+    (dest/'notes-link').unlink();(dest/'notes-link').write_text('REGULAR')
+    run(a|{'op':'plan','selection':['notes-link'],'mode':'overwrite','target':'live'},False)
+    shutil.rmtree(d)
+
 def new_restore():
     d,s,t,a=fixture();p=run(a|{'op':'plan','selection':['folder','notes.txt','empty'],'mode':'new','target':'restored'})[0][0]
     r,_=run(a|{'op':'restore','plan':p});assert r[-1]['phase']=='completed'
@@ -256,6 +316,7 @@ def main():
     test('Perl openat2 real files, symlinks and traversal refusal',native_open)
     test('real ZIP contents SHA-256 streaming ownership token and cleanup',archive)
     test('real new restore SHA-256 Unicode permissions ownership and cleanup',new_restore)
+    test('symlink policy restores, archives, refuses escapes and replaces links without following',symlink_policy)
     test('restore copies only the selected entries and the metadata of the snapshot root',only_selection)
     test('a changed root of the staged copy fails the check before publication',root_drift_detected)
     test('overwrite keeps originals and unrelated files; no implicit retry',overwrite)

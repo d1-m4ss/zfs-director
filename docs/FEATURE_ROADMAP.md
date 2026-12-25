@@ -5,10 +5,11 @@ Companion document: `docs/IMPROVEMENT_AUDIT.md`.
 
 Selection rule: only confirmed gaps from the audit are considered. UI layout/text changes
 require an approved before/after mockup (project rule), so items marked **Needs mockup** are
-planned here and were not edited in this session. Stages A–G were selected and implemented: audit retention, pool vdev section labels,
+planned here and were not edited in this session. Stages A–H were selected and implemented: audit retention, pool vdev section labels,
 Zvol creation/reviewed resize, filter validation alignment, compatibility report and
-sanitized diagnostic bundle, and observed scan history; see `docs/FINAL_ENGINEERING_REPORT.md`.
-P3-SYMLINK remains deferred for a separate security decision.
+sanitized diagnostic bundle, observed scan history, and safe symbolic-link
+restore/ZIP after the policy in `docs/SYMLINK_SECURITY.md`; see
+`docs/FINAL_ENGINEERING_REPORT.md`. Special files remain intentionally refused.
 
 ## 1. Priority matrix
 
@@ -21,7 +22,7 @@ P3-SYMLINK remains deferred for a separate security decision.
 | P2-FILTER | P2 | Align snapshot file filter length validation | API accepts 1024 bytes; native helper rejects >255 with a generic error. | **Implemented in Stage D** | None |
 | P3-BUNDLE | P3 | Sanitized diagnostic bundle | No export of versions + latest diagnostics + sanitized recent jobs/audit. | **Implemented in Stage F** | Raw errors/settings/secrets excluded; host audit remains separate |
 | P3-COMPAT | P3 | Compatibility report (Unraid/OpenZFS/Sanoid versions) | No report screen/endpoint; only Sanoid/Syncoid capability probes exist. | **Implemented in Stage F** | None |
-| P3-SYMLINK | P3 | Restore symbolic links and special files | Explicitly refused by design (`make_plan`, `archive_entries`; UI marks unavailable). | Deferred — deliberate security boundary; would require a separate threat review | Security review + UI mockup |
+| P3-SYMLINK | P3 | Restore safe symbolic links (special files still refused) | Explicitly refused by design (`make_plan`, `archive_entries`; UI marks unavailable). | **Implemented in Stage H** — relative intra-snapshot links only, never followed; special files remain refused | Threat policy in `docs/SYMLINK_SECURITY.md` and UI mockup recorded |
 
 Items intentionally not implemented and why:
 
@@ -221,28 +222,47 @@ Items intentionally not implemented and why:
   stays Unknown.
 - **Rollback implications:** trivial display removal.
 
-### P3-SYMLINK — Restore of symbolic links and special files
+### P3-SYMLINK — Restore of symbolic links and special files (implemented Stage H)
 
 - **User problem:** Users cannot restore or download symlinks/special files from snapshots; they
-  are shown as unavailable.
-- **Existing implementation:** `make_plan` rejects links/special; `archive_entries` rejects;
-  `directory_entries` marks unavailable; `openat2` uses `NO_SYMLINKS` for safety.
+  were shown as unavailable.
+- **Existing implementation before Stage H:** `make_plan` rejected links/special; `archive_entries`
+  rejected; `directory_entries` marked unavailable; `openat2` used `NO_SYMLINKS` for safety.
 - **Actual gap:** Genuine functional limitation, deliberately chosen for the confinement boundary.
-- **Proposed solution (only if approved):** Restore symlinks as symlink entries without following
-  them during copy/verify/publication; reject absolute/escaping targets or preserve exactly as
-  snapshot data with explicit review; hardlinks/special handling per policy. Needs dedicated
-  threat model since restore into live filesystem can create arbitrary symlink targets used by
-  other processes.
-- **Backend changes:** `zfsm-files.pl` plan/copy/verify/publish paths, PHP manifest validation,
-  tests with link targets inside/outside; `NOT_VERIFIED` safety until reviewed.
-- **Frontend changes:** selection availability and review text — **Needs mockup**.
-- **Dependencies:** security decision + mockup; disposable native tests (openat2/renameat2).
-- **Storage risks:** High if symlink targets followed; must remain NOFOLLOW/NO_SYMLINKS through
-  operations and never chmod/chown through links; explicit review of links.
-- **Tests:** new native cases for symlink restore, escaping target rejection/preservation,
-  overwrite conflicts, archive integrity; ensure no traversal.
+- **Implemented policy (approved in `docs/SYMLINK_SECURITY.md`):** Restore only symbolic links
+  whose target is relative, stays inside the snapshot root (including existing in-snapshot
+  link chains up to 40 hops) and avoids reserved metadata paths. Absolute, escaping and cyclic
+  links, invalid targets, destination type mismatches, and all special files (FIFOs, sockets,
+  device nodes) remain explicitly refused. Links are never followed during listing, planning,
+  copying, verification, publication, backup or ZIP preparation.
+- **Backend changes:** `src/scripts/zfsm-files.pl` adds `read_link_child`, `link_target_at`,
+  `safe_link_target`, symlink fields in `directory_entries`/`make_plan`/`content_identity`,
+  staged symlink verification, `renameat2(RENAME_NOREPLACE)` publication of links and backup of
+  replaced links without touching targets, and Info-ZIP Unix symlink entries (`S_IFLNK`) in
+  archives. PHP adds `zfsmValidateLinkTargetPath`/`zfsmValidateRestorePlan` and returns `links`
+  in signed previews; restore jobs record optional `symlinks` counts. Older manifests without
+  `links` are normalized as empty during execution.
+- **Frontend changes:** Safe symlinks are selectable with badge
+  `Symbolic link · restored as a link, not followed`; unsafe links stay disabled with badge
+  `Symbolic link · not selectable (absolute, escaping or unsupported target)`; restore hint,
+  selection counts (`symlink`/`symbolic links`) and review block
+  `Symbolic links (restored as links; targets are not followed)` with `<path> → <target>` items
+  are recorded in `docs/UI_MOCKUPS.md`.
+- **Dependencies:** Policy/threat model, mockup, and disposable native tests (openat2/renameat2).
+- **Storage risks:** High if symlink targets were followed; enforcement keeps `NOFOLLOW`/
+  `NO_SYMLINKS`, never chmods/chowns through links, and rejects unsafe targets. Residual risk:
+  a relative internal link can later resolve through a different pre-existing destination symlink;
+  review discloses targets and new-folder restore avoids this.
+- **Tests:** `tests/native-linux/run.py` (`symlink_policy`: safe restore/ZIP/overwrite, absolute,
+  escape, chain, cycle, FIFO, folder refusal, ZIP external attributes, changed destination and
+  type mismatch); `tests/symlink-policy.test.mjs` (PHP validation); `tests/explorer.test.mjs` (UI
+  selection/review/bad preview); integration scenario with actual endpoint and screenshot;
+  `tests/real-zfs/scenarios.php` (8/8 PASS on real OpenZFS 2.3.9 in a disposable nested OrbStack
+  VM: safe restore, unsafe refusal, overwrite retention, ZIP symlink entries).
 - **Acceptance criteria:** Only approved link semantics; no traversal; existing restore paths
-  unchanged; review required.
+  unchanged; explicit review required. Met locally and on disposable real OpenZFS; special files
+  stay refused by design. Real Unraid hardware/OpenZFS 2.4.4 and full fixture recapture remain
+  pending.
 - **Rollback implications:** removing support restores explicit refusal; no migration.
 
 ## 3. Order of implementation
@@ -251,8 +271,13 @@ Items intentionally not implemented and why:
 2. **Stage B (done):** topology labels (`P1-TOP`) with mockup and visual capture.
 3. **Stage C (done):** Zvol creation/resize (`P1-ZVOL`) with reviewed preview, consumer checks, readback, UI tests and actual-endpoint integration; real OpenZFS host run remains pending.
 4. **Stage D–G (done):** filter validation (`P2-FILTER`), compatibility report (`P3-COMPAT`), sanitized diagnostic bundle (`P3-BUNDLE`), observed scan history (`P2-HIST`).
-5. **Remaining deferred:** symlink/special-file restore (`P3-SYMLINK`) requires a separate security threat decision; real-host verification of Zvol/scan history/OpenZFS 2.4.4 remains pending.
+5. **Stage H (done):** safe symbolic-link restore/ZIP (`P3-SYMLINK`) with policy in
+   `docs/SYMLINK_SECURITY.md`, UI mockup, native + PHP + JS + integration tests and
+   disposable real-ZFS scenario verification; special files remain refused.
+6. **Remaining pending:** real Unraid/OpenZFS 2.4.4 host verification for Zvol/scan
+   history, full visual acceptance states, and a fresh real-ZFS full fixture recapture
+   (nested TCG timing prevented capture/protection-ssh from finishing even though all
+   scenarios passed).
 
-Stages A–G are complete and committed locally. P3-SYMLINK keeps its explicit security
-gate; real-host and full visual verification remain pending. No release, push, or
-CHANGELOG version section was produced; see `docs/FINAL_ENGINEERING_REPORT.md`.
+Stages A–H are complete and committed locally. No release, push, or CHANGELOG version
+section was produced; see `docs/FINAL_ENGINEERING_REPORT.md`.

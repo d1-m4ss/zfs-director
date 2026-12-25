@@ -105,7 +105,7 @@ Status vocabulary: IMPLEMENTED, PARTIAL, MISSING, DEFECT, NOT_VERIFIED, NOT_APPL
 | Restore copy / verification / publication | IMPLEMENTED | `zfsm-files.pl`: `rsync -aHAXS --numeric-ids --no-recursive --dirs --relative --files-from`, separate root-metadata call, dry-run `--checksum` verification, second plan recheck, `renameat2(RENAME_NOREPLACE)`, destination identity checks. Regression for 2026.12.23.2 covered by `tests/native-linux/run.py` `only_selection()` and `root_drift_detected()`. |
 | Preserve owner, permissions, times | IMPLEMENTED | rsync flags + plan identity; native test verifies uid/gid/mode/mtime and root drift; `NOT_VERIFIED` for ACLs/xattrs on a real Unraid host. |
 | ACL, xattrs, hardlinks, sparse | PARTIAL / NOT_VERIFIED | Copy uses `-aHAXS` (`H` hardlinks, `A` ACLs, `X` xattrs, `S` sparse). Automated native tests check content, uid/gid, mode, mtime; no dedicated test asserts ACL/xattr/hardlink/sparse preservation. |
-| Symbolic links / special files | MISSING (deliberate refusal) | `make_plan` and `archive_entries` reject symlinks/special files with an explicit error; `directory_entries` marks them unavailable. README does not advertise symlink restore. |
+| Symbolic links / special files | IMPLEMENTED for safe links; special files refused | `safe_link_target` / `read_link_child` / `link_target_at` (`zfsm-files.pl`) allow only relative intra-snapshot links (no absolute/escape/cycles/reserved paths), never following targets; restore plan/PHP validation (`zfsmValidateRestorePlan`), verified copy/publication, backup of replaced links, ZIP Unix symlink entries. Special files (FIFO/socket/device) stay explicitly refused. Policy `docs/SYMLINK_SECURITY.md`; tests `tests/native-linux/run.py` `symlink_policy`, `tests/symlink-policy.test.mjs`, `tests/explorer.test.mjs`, integration, `tests/real-zfs/scenarios.php`. |
 | Recovery folders / interrupted restore | IMPLEMENTED | `restore-info.json` (JOBS-007), `zfsmRestoreRetainedInfo`, collision-safe `replaced` folder, hold tag release by GUID; tests `tests/retained-restore.test.mjs`, `tests/retained-restore-delete.test.mjs`, `tests/idle-protection-checks.test.mjs`. |
 | Restore cleanup after job expiry | IMPLEMENTED | `zfsmRunRestoreJob` cleanup/hold release; `tests/cleanup-request-jobs.test.mjs`. |
 
@@ -175,8 +175,9 @@ Status vocabulary: IMPLEMENTED, PARTIAL, MISSING, DEFECT, NOT_VERIFIED, NOT_APPL
 5. **PARTIAL → IMPLEMENTED (Stage G) — maintenance history.** Monitor state transitions remain in `maintenance-history.json`; Pool Status now also records bounded, observed native scan history (`scan-history-<pool>.json`, max 100 entries) and shows it separately with observation times and an explicit "not a complete native history" notice. Tests: `tests/scan-history.test.mjs`.
 
 6. **PARTIAL / NOT_VERIFIED — file metadata preservation.** rsync flags carry ACLs, xattrs,
-   hardlinks and sparse modes, but no automated test asserts each; symlinks/special files are
-   intentionally refused and the UI marks them unavailable. Documented limitation; no change.
+   hardlinks and sparse modes, but no automated test asserts each; safe relative symbolic links
+   are now supported (Stage H, policy in `docs/SYMLINK_SECURITY.md`), while special files remain
+   refused. Hardlink/sparse-specific assertions and real-host ACL/xattr checks remain open.
 
 ## 4. Security review (evidence-based)
 
@@ -260,16 +261,18 @@ Summary:
 | P2 | Filter length validation alignment | **Implemented in Stage D** | Low |
 | P3 | Diagnostic bundle (sanitized) | **Implemented in Stage F** | Low–Medium (allowlisted/parsed fields only) |
 | P3 | Compatibility/version report | **Implemented in Stage F** | Low |
-| P3 | Symlink restore support | MISSING | High (security boundary; deliberate refusal today) |
+| P3 | Symlink restore support (safe relative links) | **Implemented in Stage H** (special files remain refused) | High (security boundary; policy + native/real-ZFS scenario verification done) |
 
 ## 8. Dependencies and implementation risks
 
-- **UI policy:** project rules require showing a before/after mockup and receiving explicit
-  approval before changing frontend layout or texts. The topology label fix, Zvol form, scrub
-  history screen, and support-bundle button were therefore **not** implemented in this session;
-  only backend-safe Stage A was implemented.
-- **Real storage:** any Zvol resize/workflow and native compatibility changes require testing in
-  a disposable minimal VM with real OpenZFS; no such test was run here.
+- **UI policy:** project rules require showing a before/after mockup before changing frontend
+  layout or texts. Stages B, C, E/F, G and H recorded their mockups in `docs/UI_MOCKUPS.md`
+  before implementation (the user requested the full plan and Stage H); no unrecorded UI text
+  or layout change was made.
+- **Real storage:** Zvol/scan history still need a disposable real OpenZFS 2.4.4 Unraid VM;
+  Stage H safe symlink scenarios were additionally run on OpenZFS 2.3.9 in a disposable nested
+  QEMU VM inside OrbStack (all 8 scenarios passed; that nested TCG stand did not finish the
+  unrelated 10k-snapshot capture or SSH readback suites within their timeouts).
 - **Release:** no push, tag, release or Unraid host access was performed. `VERSION` remains
   `2026.12.23.2`; release notes draft is in the final report, not in `CHANGELOG.md` (release
   tooling expects the next version section to match a new `VERSION`).

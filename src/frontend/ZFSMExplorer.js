@@ -89,9 +89,10 @@
   }
   function syncSelection(){
    for(const check of body.querySelectorAll('input[type=checkbox]'))check.checked=chosen.has(check.dataset.path);
-   const folders=[...chosen.values()].filter(entry=>entry.type==='directory').length,files=chosen.size-folders,outside=[...chosen.keys()].filter(selected=>!currentEntries.some(entry=>entry.path===selected)).length;
-   count.querySelector('span').textContent='Selected: '+chosen.size+(chosen.size?' '+(folders&&files?'items':folders?'folder'+(folders===1?'':'s'):'file'+(files===1?'':'s')):'');
-   selectionContext.textContent=chosen.size?['Across all folders and pages',outside?outside+' outside this view':'',folders&&files?files+' files · '+folders+' folders':''].filter(Boolean).join(' · '):'';selectionContext.hidden=!chosen.size;
+   const folders=[...chosen.values()].filter(entry=>entry.type==='directory').length,links=[...chosen.values()].filter(entry=>entry.type==='symlink').length,files=chosen.size-folders-links,outside=[...chosen.keys()].filter(selected=>!currentEntries.some(entry=>entry.path===selected)).length;
+   const kinds=folders&&(files||links)||files&&links?'items':folders?'folder'+(folders===1?'':'s'):links?'symlink'+(links===1?'':'s'):'file'+(files===1?'':'s');
+   count.querySelector('span').textContent='Selected: '+chosen.size+(chosen.size?' '+kinds:'');
+   selectionContext.textContent=chosen.size?['Across all folders and pages',outside?outside+' outside this view':'',files?files+' file'+(files===1?'':'s'):'',links?links+' symbolic link'+(links===1?'':'s'):'',folders?folders+' folder'+(folders===1?'':'s'):''].filter(Boolean).join(' · '):'';selectionContext.hidden=!chosen.size;
    archive.querySelector('span').textContent='Prepare ZIP'+(chosen.size?' ('+chosen.size+')':'');archive.title='Archive all '+chosen.size+' selected paths across folders and pages. Use Review selected files to inspect the selection.';
    if(selectionOpen)renderSelectionReview();invalidatePreview();syncAvailability();
   }
@@ -109,7 +110,7 @@
   function syncContent(){const reviewing=Boolean(form.childElementCount);jobList.hidden=!jobDetails.open;selectionReview.hidden=!selectionOpen||jobDetails.open||reviewing;form.hidden=jobDetails.open||selectionOpen;wrap.hidden=reviewing||jobDetails.open||selectionOpen;bar.hidden=reviewing;footer.hidden=reviewing;}
   function closeRestore(){invalidatePreview();form.replaceChildren();syncContent();content.scrollTop=0;}
   function openSelection(){if(!chosen.size||formBusy)return;closeRestore();jobDetails.open=false;selectionOpen=true;renderSelectionReview();syncContent();content.scrollTop=0;}
-  function renderSelectionReview(){selectionReview.replaceChildren(el('h4','Selected across all folders and pages'),button('Back to files',()=>{selectionOpen=false;syncContent();count.focus({preventScroll:true});}));const list=el('ul');for(const [selected,entry]of chosen){const row=el('li'),name=el('span',selected),remove=button('Remove selected '+selected,()=>{chosen.delete(selected);syncSelection();selectionReview.querySelector('button')?.focus({preventScroll:true});},'clear',undefined,'Remove');name.prepend(icon(entry.type==='directory'?'folder':'file'));row.append(name,remove);list.append(row);}selectionReview.append(chosen.size?list:el('p','Nothing selected.'));}
+  function renderSelectionReview(){selectionReview.replaceChildren(el('h4','Selected across all folders and pages'),button('Back to files',()=>{selectionOpen=false;syncContent();count.focus({preventScroll:true});}));const list=el('ul');for(const [selected,entry]of chosen){const row=el('li'),name=el('span',selected),remove=button('Remove selected '+selected,()=>{chosen.delete(selected);syncSelection();selectionReview.querySelector('button')?.focus({preventScroll:true});},'clear',undefined,'Remove');name.prepend(icon(entry.type==='directory'?'folder':entry.type==='symlink'?'link':'file'));row.append(name,remove);list.append(row);}selectionReview.append(chosen.size?list:el('p','Nothing selected.'));}
   function go(nextPath){if(formBusy||!ready||!available)return;path=nextPath;offset=0;filter.value='';selectionOpen=false;closeRestore();filter.focus({preventScroll:true});load();}
   async function checked(fields){const answer=await options.request({...fields,...(fields.snapshot?{snapshot_guid:guid||''}:{})});if(answer.failed&&Object.keys(answer.failed).length)throw Error(Object.values(answer.failed).join('; '));return answer;}
   async function load(){
@@ -123,7 +124,7 @@
     guid=answer.snapshot_guid;restoreAllowed=answer.restore_available===true;currentEntries=answer.entries;total=answer.total;if(offset>0&&offset>=total){offset=0;await load();return;}const removed=reconcileSelection(currentEntries);
     body.replaceChildren();for(const entry of currentEntries){
      const row=el('tr');row.dataset.entry=entry.path;const select=el('td'),check=el('input');check.type='checkbox';check.dataset.path=entry.path;check.setAttribute('aria-label','Select '+entry.name);check.disabled=!entry.available;check.addEventListener('change',()=>{if(!ready||!available||formBusy)return;check.checked?chosen.set(entry.path,entry):chosen.delete(entry.path);syncSelection();});select.append(check);
-     const name=el('td'),label=entry.type==='directory'?button('Open '+entry.name,()=>go(entry.path)):el('span');label.replaceChildren(fileIcon(entry),el('span',entry.name));label.classList.add('zfsm-file-name');if(entry.type==='directory')label.disabled=!entry.available;name.append(label);if(!entry.available)name.append(el('small',entry.type==='symlink'?'Symbolic link · not followed':'Unavailable or unsupported','zfsm-muted'));
+     const name=el('td'),label=entry.type==='directory'?button('Open '+entry.name,()=>go(entry.path)):el('span');label.replaceChildren(fileIcon(entry),el('span',entry.name));label.classList.add('zfsm-file-name');if(entry.type==='directory')label.disabled=!entry.available;name.append(label);if(entry.type==='symlink'||!entry.available)name.append(el('small',entry.type==='symlink'?(entry.available?'Symbolic link · restored as a link, not followed':'Symbolic link · not selectable (absolute, escaping or unsupported target)'):'Unavailable or unsupported','zfsm-muted'));
      const size=el('td',entry.type==='directory'?'Folder':bytes(entry.size)),date=el('td',global.zfsmFormatDateTime(entry.mtime)),download=el('td');size.dataset.label='Size';date.dataset.label='Modified';
      if(entry.available&&['file','directory'].includes(entry.type)){
       const directory=entry.type==='directory',action=button((directory?'Prepare ZIP ':'Download file ')+entry.name,()=>directory?queueArchive([entry.path]):downloadFile(entry),directory?'archive':'download',directory?'Prepare this folder as a ZIP in the background. Temporary writable space is required.':'Download this saved file directly without a ZIP job.',directory?'ZIP':'Download');
@@ -181,12 +182,12 @@
    if(restore.disabled)return;invalidatePreview();form.replaceChildren();selectionOpen=false;wrap.hidden=true;bar.hidden=true;footer.hidden=true;jobDetails.open=false;content.scrollTop=0;
    const title=el('h4','Restore selected files'),grid=el('div',undefined,'zfsm-explorer-restore-fields'),modeLabel=el('label','Restore destination'),mode=el('select'),targetLabel=el('label','New folder name'),target=el('input');
    mode.setAttribute('aria-label','Restore destination');for(const [value,label]of[['new','New folder (recommended)'],['overwrite','Original location / existing folder']]){const o=el('option',label);o.value=value;mode.append(o);}target.value='restored-'+new Date().toISOString().slice(0,19).replace(/[:T]/g,'-');target.setAttribute('aria-label','Restore folder');modeLabel.append(mode);targetLabel.append(target);grid.append(modeLabel,targetLabel);
-   const hint=el('p','A selected folder includes all its contents, including hidden files. Links and special files cannot be restored.','zfsm-muted'),review=button('Review restore',async()=>{
+   const hint=el('p','A selected folder includes all its contents, including hidden files. Symbolic links are restored as links without following their targets; absolute, escaping or unsupported links and special files are refused.','zfsm-muted'),review=button('Review restore',async()=>{
     if(formBusy||!ready||!available)return;invalidatePreview();const mine=formGeneration;formBusy=true;syncAvailability();
     try{
      const selected=[...chosen.keys()];if(!selected.length)throw Error('Select files or folders first');
      const answer=await checked({cmd:'previewrestore',snapshot,selection:selected,target:target.value,mode:mode.value});
-     if(disposed||mine!==formGeneration)return;preview=answer;renderReview(answer);
+     if(disposed||mine!==formGeneration)return;const links=previewLinks(answer);preview=answer;renderReview(answer,links);
     }catch(error){if(!disposed&&mine===formGeneration)status(error.message,true);}
     finally{formBusy=false;if(!disposed)syncAvailability();}
    });
@@ -194,9 +195,16 @@
    mode.addEventListener('change',()=>{target.value=mode.value==='new'?'restored-'+new Date().toISOString().slice(0,10):'';targetLabel.firstChild.textContent=mode.value==='new'?'New folder name':'Folder inside this dataset (blank = original root)';invalidatePreview();});target.addEventListener('input',invalidatePreview);
    form.append(title,grid,hint,review,cancel);syncContent();
   }
-  function renderReview(answer){
-   const panel=el('section',undefined,'zfsm-restore-review zfsm-preview');panel.append(el('h4','Review restore'),el('p',answer.files+' files · '+bytes(answer.bytes)),el('p','Destination: '+answer.target));
+  function previewLinks(answer){
+   if(!answer||answer.links===undefined)return [];
+   if(!Array.isArray(answer.links)||answer.links.some(link=>!link||typeof link.path!=='string'||typeof link.target!=='string'))throw Error('Invalid restore preview');
+   if(answer.symlinks!==undefined&&(!Number.isSafeInteger(answer.symlinks)||answer.symlinks!==answer.links.length))throw Error('Invalid restore preview');
+   return answer.links;
+  }
+  function renderReview(answer,links){
+   const panel=el('section',undefined,'zfsm-restore-review zfsm-preview'),linkSummary=links.length?' · '+links.length+(links.length===1?' symbolic link':' symbolic links'):'';panel.append(el('h4','Review restore'),el('p',answer.files+' files'+linkSummary+' · '+bytes(answer.bytes)),el('p','Destination: '+answer.target));
    const selected=el('ul');for(const path of answer.selection)selected.append(el('li',path));panel.append(el('strong','Selected paths'),selected);
+   if(links.length){panel.append(el('strong','Symbolic links (restored as links; targets are not followed)'));const list=el('ul');list.className='zfsm-links';for(const link of links)list.append(el('li',link.path+' → '+link.target));panel.append(list);}
    if(answer.conflicts.length){panel.append(el('p','These current files will be replaced. Their previous contents will be retained in this job’s recovery folder.','zfsm-notice'));const conflicts=el('ul');conflicts.className='zfsm-conflicts';for(const path of answer.conflicts)conflicts.append(el('li',path));panel.append(conflicts);}else panel.append(el('p','No current files will be replaced.','zfsm-notice'));
    panel.append(el('p','Stop applications writing to these paths before starting. The snapshot is protected while copying; other current files are kept.','zfsm-muted'));
    const label=el('label',undefined,'zfsm-checkbox'),confirm=el('input');confirm.type='checkbox';label.append(confirm,el('span','I confirm this selection and destination'+(answer.conflicts.length?' and the listed replacements.':'.')));

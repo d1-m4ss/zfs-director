@@ -6,7 +6,7 @@
     "src/frontend/ZFSMAdminDatasetSnaps.php": "e5602619dc038dd48ce64a878189bdba1ce51634e96c7f61900a82357d7f4549",
     "src/frontend/ZFSMCreateDataset.php": "009ea5bea576530f75c7100758720ade773f296b69962a50d5c818c64c7c4947",
     "src/frontend/ZFSMDateTime.js": "fc47606ed9ba302e38c68874b9a94d232f3cce91cac1f7065e7ec0f10fdc2ffc",
-    "src/frontend/ZFSMExplorer.js": "e9d017135516240bda7655ff5ba7ef4bbd360cf658322e537df9c025d77c51d8",
+    "src/frontend/ZFSMExplorer.js": "99ac6f61f294ce787b184230b68ed4f0114e00168db7daf44b8d4709b7f2a74a",
     "src/frontend/ZFSMForms.js": "639e8056de472bc9da9b21a351c9313e6b576e0c5c94edf61484cc0aef92a671",
     "src/frontend/ZFSMInventory.js": "61d9741d4429f10c92fd6dfb02eda2440c35f8e94f880ff2585e17a94c8e15e0",
     "src/frontend/ZFSMOverview.js": "fdefc078916aa3deae7ef9798ae814866c4f6a2969d200f684d2a27bc8457349",
@@ -14,7 +14,7 @@
     "src/frontend/ZFSMProtection.css": "5497bda9ea2f9e4892df8d5f33ba5be96b9545eafbab08402bc931025d759c78",
     "src/frontend/ZFSMProtection.js": "6e43e2d1760df0b6b3d7976dc05c154bdf998891c1c2448d1c83106d64746d00",
     "src/frontend/ZFSMSnapshots.js": "c9f964c700196e31fa6298e6e43c357ca058a8a9dc3fc45c4525e35b04807b85",
-    "src/frontend/ZFSMWorkspace.css": "8605fbe8a58b2c3d4109771e8d52fbf028214319cb44655b939b6c1edb67e12f",
+    "src/frontend/ZFSMWorkspace.css": "9e25fd46cd88429c97ce8b126fca66805bc87ead8b7fbfea0ec02dcb2df58943",
     "src/frontend/ZFSMWorkspace.js": "6fa4230b73416d4b7556c287bd75b272e8c59b0e793d1c65647cab89feec24de",
     "docs/preview/data.mjs": "2e3fae832cbdcca9902e57093533f5a2a62acfa45b5b5acd6dd859a999635d73",
     "docs/preview/server.mjs": "42b46c6e56e6cfa324b57bcf3050343611387b893c1367b5b1a072db197fab0e",
@@ -68,8 +68,8 @@
     },
     {
       "file": "restore-review.png",
-      "sha256": "ac09d566297faf0225fb40f624301f2f248289814ac22c3405c7c4fc3b92c7a1",
-      "bytes": 125350,
+      "sha256": "e31e546c084b89a6bb01f0fe3e53ebd0c69d406d09458ac534674cdd19f307cd",
+      "bytes": 127624,
       "viewport": {
         "width": 1440,
         "height": 980

@@ -58,6 +58,7 @@ The Snapshot File Manager browses a selected snapshot, not the current writable 
 ![Snapshot File Manager with generated example files](docs/images/file-manager.png)
 
 For a restore, select the files, choose a destination and mode, then request a fresh review. The review shows the target, selection, size and conflicts before explicit confirmation. Overwrite recovery retains replaced content where the backend workflow provides it; inspect the result before discarding recovery material.
+Symbolic links inside the snapshot are restored as links without following their targets, and can be included in ZIP downloads as Unix symlink entries. Only safe relative links that stay inside the snapshot root are selectable; absolute, escaping, chained-escaping links and special files (FIFOs, sockets, devices) are refused. The restore review lists every selected link path and target explicitly before confirmation (see [symbolic-link policy](docs/SYMLINK_SECURITY.md)).
 
 ![Reviewing a synthetic file restore](docs/images/restore-review.png)
 

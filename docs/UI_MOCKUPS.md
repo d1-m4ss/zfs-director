@@ -113,3 +113,29 @@ matches it (confirmed by the Playwright integration screenshots
   with the notice `Observed native status only; times are observation times, not invented
   scan start dates.` No history shows `No scan states observed yet. This is not a full
   native scan history.`; unreadable/missing support shows `Observed scan history Unknown.`
+
+## Stage P3-SYMLINK — Safe symbolic link restore and ZIP
+
+Mockup recorded before implementing safe links; absolute/escaping links and special
+files remain unavailable and refused.
+
+- **Snapshot file list — safe symlink row:** a row with the link icon and filename,
+  checkbox enabled, and a muted badge below the name:
+  `Symbolic link · restored as a link, not followed`.
+  No per-row Download file / Prepare ZIP action is shown; select it for restore or ZIP.
+- **Snapshot file list — unsafe symlink row:** checkbox disabled (unchanged row
+  availability) with badge:
+  `Symbolic link · not selectable (absolute, escaping or unsupported target)`.
+  Special files keep the existing `Unavailable or unsupported` badge.
+- **Selection counter and context:** a selection containing only symlinks shows
+  `Selected: 1 symlink` / `Selected: 2 symlinks`; mixed kinds show `items` (unchanged
+  rule extended to symlinks). Selection context lists `N symbolic links` alongside
+  files and folders. The selection review uses the link icon for symlink entries.
+- **Restore form hint:** replaces the old refusal sentence with:
+  `A selected folder includes all its contents, including hidden files. Symbolic links are restored as links without following their targets; absolute, escaping or unsupported links and special files are refused.`
+- **Restore preview summary:** when links are selected, the summary reads
+  `N files · M symbolic link(s) · <bytes>` (`1 symbolic link`, `2 symbolic links`); without links it stays `N files · <bytes>`.
+  After `Selected paths`, a new block has heading
+  `Symbolic links (restored as links; targets are not followed)` and one item per link
+  rendered as text: `<path> → <target>`. Conflict and confirmation wording is
+  unchanged.
