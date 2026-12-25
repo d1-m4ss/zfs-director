@@ -84,7 +84,7 @@ async function explorer(entries=[],settings={}) {
  let timer=0;
  w.setTimeout=(fn,ms)=>{timers.set(++timer,{fn,ms});return timer;};w.clearTimeout=id=>timers.delete(id);
  w.zfsmFormatDateTime=String;w.eval(readFileSync('src/frontend/ZFSMExplorer.js','utf8'));
- const model={entries,restore:true,guid:'18446744073709551615',failure:null,pause:null,...settings};
+ const model={entries,restore:true,guid:'18446744073709551615',failure:null,pause:null,estimate:{},downloadErrors:[],...settings};
  const request=async data=>{
   calls.push(structuredClone(data));if(model.failure===data.cmd)throw Error('Backend unavailable');if(model.pause&&model.pause.cmd===data.cmd)await model.pause.promise;
   if(data.cmd==='snapshotfiles'){
@@ -92,13 +92,14 @@ async function explorer(entries=[],settings={}) {
    list.sort((a,b)=>(data.sort==='name'?a.name.localeCompare(b.name):a[data.sort]-b[data.sort])*(data.direction==='desc'?-1:1));
    return {snapshot:data.snapshot,path:data.path,snapshot_guid:model.guid,restore_available:model.restore,entries:list.slice(Number(data.offset),Number(data.offset)+200).map(e=>({...e})),total:list.length};
   }
+  if(data.cmd==='snapshotarchiveestimate')return {bytes:10,files:1,directories:0,symlinks:0,entries:1,limit:536870912,delivery:model.restore?'archive':'stream',reason:model.restore?null:'readonly',...model.estimate};
   if(data.cmd==='snapshotfileinfo')return {ready:true,size:model.entries.find(row=>row.path===data.path)?.size};
   if(data.cmd==='archivesnapshotfiles')return {succeeded:{archive:0},failed:{},job:{id:'archive1',type:'archive',state:'queued',snapshot:data.snapshot}};
   if(data.cmd==='previewrestore')return {id:'preview1',token:'signed',selection:data.selection,files:data.selection.length,bytes:10,target:'/mnt/cache/data/restored',conflicts:[],links:model.previewLinks||[],symlinks:(model.previewLinks||[]).length};
   if(data.cmd==='restoresnapshotfiles')return {succeeded:{restore:0},failed:{},job:{id:'restore1',type:'restore',state:'queued'}};
   throw Error('Unexpected command '+data.cmd);
  };
- const app=w.zfsmCreateSnapshotExplorer({host:root,snapshot:'cache/data@base',request,download:async data=>{downloads.push(structuredClone(data));},getConfig:()=>({destructive_mode:1}),onClose(){},onJobs(){}});await settle();
+ const app=w.zfsmCreateSnapshotExplorer({host:root,snapshot:'cache/data@base',request,download:async(data,onError)=>{downloads.push(structuredClone(data));model.downloadErrors.push(onError);},getConfig:()=>({destructive_mode:1}),onClose(){},onJobs(){}});await settle();
  return {instance,w,root,calls,downloads,model,app,flush:async()=>{for(const {fn} of [...timers.values()])fn();timers.clear();await settle();},timers,tick:async ms=>{for(const [id,item] of [...timers])if(item.ms===ms){timers.delete(id);item.fn();}await settle();},close:()=>{app.dispose();instance.window.close();}};
 }
 for(const count of [0,1,14,200,1001])test('top controls and page totals for '+count+' files',async()=>{
@@ -276,4 +277,127 @@ test('the server keeps the timeout reason when the file request cannot be delive
    foreach(['Process input timed out','Unable to send process input'] as $reason){$GLOBALS['reason']=$reason;try{zfsmExplorerOpen([]);}catch(RuntimeException $e){echo $e->getMessage(),';';}}`});
   assert.equal(run.text,'File request timed out;Unable to send file request;',run.errors);
  }finally{php.exit();}
+});
+
+const panel=f=>f.root.querySelector('.zfsm-explorer-download');
+const commands=(f,cmd)=>f.calls.filter(c=>c.cmd===cmd);
+const big={bytes:13207024435,files:1842,directories:5,symlinks:0,entries:1847,delivery:'stream',reason:'size'};
+const nested=[entry('design',{type:'directory'}),entry('a',{type:'directory'}),entry('deep',{path:'a/b/deep',type:'directory'}),entry('b',{path:'a/b',type:'directory'})];
+const select=(f,name)=>{const check=f.root.querySelector('[aria-label="Select '+name+'"]');check.checked=true;check.dispatchEvent(new f.w.Event('change'));};
+const holdEstimate=f=>{let release;f.model.pause={cmd:'snapshotarchiveestimate',promise:new Promise(r=>release=r)};return release;};
+const zip=f=>button(f.root,'Download selected as ZIP');
+
+test('Prepare ZIP asks for the size first and queues a small selection as before, the count ahead of the paths',async()=>{
+ const f=await explorer([entry('notes.txt')]);try{
+  select(f,'notes.txt');zip(f).click();await settle();
+  assert.deepEqual(f.calls.slice(1).map(c=>c.cmd),['snapshotarchiveestimate','archivesnapshotfiles']);
+  for(const call of f.calls.slice(1)){assert.deepEqual(Object.keys(call),['cmd','snapshot','snapshot_guid','selection_count','selection']);assert.equal(call.selection_count,1);assert.equal(call.snapshot_guid,'18446744073709551615');}
+  assert.equal(panel(f),null);assert.match(f.root.textContent,/ZIP preparation queued/);
+ }finally{f.close();}
+});
+test('a large selection shows the download panel with its size and contents, and queues nothing',async()=>{
+ const f=await explorer(nested,{estimate:big});try{
+  select(f,'design');zip(f).click();await settle();
+  const p=panel(f);assert.ok(p);assert.equal(p.querySelector('h4').textContent,'Download as ZIP');assert.equal(p.querySelector('.zfsm-download-size').textContent,'12.3 GiB');
+  assert.equal(p.querySelector('.zfsm-muted').textContent,'5 folders · 1,842 files');
+  assert.deepEqual([...p.querySelectorAll('p')].map(n=>n.textContent),['This selection is larger than 512 MiB, so the ZIP is sent straight to your browser. No temporary file is written to the pool.','Keep this browser open until the download finishes. An interrupted download has to start again.']);
+  assert.ok(p.querySelectorAll('p')[1].classList.contains('zfsm-notice'));
+  assert.deepEqual([...p.querySelectorAll('button')].map(n=>[n.textContent,n.classList.contains('zfsm-primary'),n.disabled]),[['Download now',true,false],['Cancel',false,false]]);
+  for(const part of ['.zfsm-explorer-list','.zfsm-explorer-toolbar','.zfsm-explorer-controls'])assert.equal(f.root.querySelector(part).hidden,true,part);
+  assert.equal(commands(f,'archivesnapshotfiles').length,0);assert.equal(f.downloads.length,0);
+ }finally{f.close();}
+});
+test('folder counts leave out the parent folders of the selection, and links are counted when present',async()=>{
+ const f=await explorer(nested,{estimate:{...big,files:1,directories:3,symlinks:2}});try{
+  button(f.root,'Open a').click();await settle();button(f.root,'Open b').click();await settle();select(f,'deep');zip(f).click();await settle();
+  assert.equal(panel(f).querySelector('.zfsm-muted').textContent,'1 folder · 1 file · 2 symbolic links');
+  button(panel(f),'Cancel').click();f.model.estimate={...big,files:2,directories:0,symlinks:0};button(f.root,'Snapshot root').click();await settle();zip(f).click();await settle();
+  assert.equal(panel(f).querySelector('.zfsm-muted').textContent,'2 files');
+ }finally{f.close();}
+});
+test('a read-only dataset enables Prepare ZIP and streams any size; restore stays disabled',async()=>{
+ const f=await explorer([entry('folder',{type:'directory'}),entry('notes.txt')],{restore:false,estimate:{bytes:88290099,files:212,directories:1}});try{
+  const row=button(f.root,'Prepare ZIP folder');assert.equal(row.disabled,false);select(f,'folder');assert.equal(zip(f).disabled,false);assert.equal(button(f.root,'Restore selected').disabled,true);
+  row.click();await settle();
+  assert.equal(panel(f).querySelector('p').textContent,'This dataset is read-only, so the ZIP is sent straight to your browser. No temporary file is written to the pool.');
+  assert.equal(panel(f).querySelector('.zfsm-download-size').textContent,'84.2 MiB');assert.equal(panel(f).querySelector('.zfsm-muted').textContent,'1 folder · 212 files');
+  assert.equal(commands(f,'archivesnapshotfiles').length,0);assert.deepEqual(commands(f,'snapshotarchiveestimate')[0].selection,['folder']);
+ }finally{f.close();}
+});
+test('Download now hands the same fields to the browser download, closes the panel and shows a late refusal',async()=>{
+ const f=await explorer([entry('notes.txt')],{estimate:big});try{
+  f.w.document.body.append(f.root);select(f,'notes.txt');zip(f).click();await settle();button(panel(f),'Download now').click();await settle();
+  assert.deepEqual(f.downloads,[{cmd:'downloadsnapshotselection',snapshot:'cache/data@base',snapshot_guid:'18446744073709551615',selection_count:1,selection:['notes.txt']}]);
+  assert.deepEqual(Object.keys(f.downloads[0]),['cmd','snapshot','snapshot_guid','selection_count','selection']);
+  assert.equal(panel(f),null);assert.equal(f.root.querySelector('.zfsm-explorer-list').hidden,false);assert.equal(f.w.document.activeElement,zip(f));assert.match(f.root.textContent,/Download requested/);
+  f.model.downloadErrors[0]('Snapshot entry is unavailable');assert.match(f.root.querySelector('[role=alert]').textContent,/Snapshot entry is unavailable/);
+ }finally{f.close();}
+});
+test('Cancel returns to the files with the selection, and losing the inventory leaves only Cancel usable',async()=>{
+ const f=await explorer([entry('notes.txt')],{estimate:big});try{
+  select(f,'notes.txt');zip(f).click();await settle();f.app.setAvailable(false);
+  assert.equal(button(panel(f),'Download now').disabled,true);assert.equal(button(panel(f),'Cancel').disabled,false);
+  button(panel(f),'Cancel').click();assert.equal(panel(f),null);assert.equal(f.root.querySelector('.zfsm-explorer-controls').hidden,false);assert.deepEqual(Array.from(f.app.getState().selection),['notes.txt']);assert.equal(f.downloads.length,0);
+ }finally{f.close();}
+});
+test('while the size is read the button is busy and a second click or a restore does nothing',async()=>{
+ const f=await explorer([entry('folder',{type:'directory'})]);try{
+  select(f,'folder');const release=holdEstimate(f);zip(f).click();zip(f).click();button(f.root,'Prepare ZIP folder').click();await settle();
+  assert.equal(zip(f).getAttribute('aria-busy'),'true');assert.equal(zip(f).disabled,true);assert.equal(button(f.root,'Restore selected').disabled,true);assert.equal(commands(f,'snapshotarchiveestimate').length,1);
+  release();await settle();assert.equal(zip(f).getAttribute('aria-busy'),null);assert.equal(zip(f).disabled,false);assert.equal(commands(f,'archivesnapshotfiles').length,1);
+ }finally{f.close();}
+});
+for(const [name,act]of [['changed selection',f=>button(f.root,'Clear selection').click()],['closed File Manager',f=>f.app.dispose()]])test('a size answer after a '+name+' is dropped',async()=>{
+ const f=await explorer([entry('notes.txt')],{estimate:big});try{
+  select(f,'notes.txt');const release=holdEstimate(f);zip(f).click();act(f);release();await settle();
+  assert.equal(panel(f),null);assert.equal(commands(f,'archivesnapshotfiles').length,0);assert.equal(f.downloads.length,0);
+ }finally{f.close();}
+});
+test('a refused or malformed size answer is shown and nothing is queued',async()=>{
+ const f=await explorer([entry('notes.txt')],{estimate:{delivery:'other'}});try{
+  select(f,'notes.txt');zip(f).click();await settle();assert.match(f.root.querySelector('[role=alert]').textContent,/Invalid download size response/);
+  f.model.failure='snapshotarchiveestimate';zip(f).click();await settle();assert.match(f.root.querySelector('[role=alert]').textContent,/Backend unavailable/);
+  assert.equal(commands(f,'archivesnapshotfiles').length,0);assert.equal(panel(f),null);
+ }finally{f.close();}
+});
+test('the restore preview sends the selection count ahead of the paths',async()=>{
+ const f=await explorer([entry('notes.txt')]);try{
+  select(f,'notes.txt');button(f.root,'Restore selected').click();button(f.root,'Review restore').click();await settle();
+  const call=commands(f,'previewrestore')[0];assert.equal(call.selection_count,1);assert.deepEqual(Object.keys(call).slice(-2),['selection_count','selection']);
+ }finally{f.close();}
+});
+
+// The real workspace: its request timeouts and the form that hands a download to the browser.
+async function workspace(settings={},pool={}){
+ const dom=new JSDOM('<main></main>',{url:'http://fixture.local',runScripts:'outside-only',pretendToBeVisual:true}),w=dom.window,root=w.document.querySelector('main'),calls=[],forms=[],timers=[];
+ w.matchMedia=()=>({matches:false,addEventListener(){},removeEventListener(){}});w.ResizeObserver=class{observe(){}disconnect(){}};w.scrollTo=()=>{};w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};w.zfsmFormatDateTime=String;
+ w.setTimeout=(fn,ms)=>{timers.push({fn,ms,cleared:false});return timers.length;};w.clearTimeout=id=>{if(timers[id-1])timers[id-1].cleared=true;};
+ w.HTMLFormElement.prototype.submit=function(){forms.push({target:this.target,fields:[...this.querySelectorAll('input')].map(i=>[i.name,i.value])});};
+ for(const file of ['ZFSMDateTime','ZFSMInventory','ZFSMForms','ZFSMSnapshots','ZFSMExplorer','ZFSMPoolView','ZFSMOverview','ZFSMWorkspace'])if(file!=='ZFSMDateTime')w.eval(readFileSync('src/frontend/'+file+'.js','utf8'));
+ const snapshot={name:'cache/data@selected',guid:'101',creation:1700000000},child={name:'cache/data',guid:'2',type:'filesystem',encryption:'off',keystatus:'none',child:{},directories:[],snapshots:[snapshot]};
+ const data={pools:{cache:{Health:'ONLINE',Size:1000,Used:10,Snapshots:1,...pool}},datasets:{cache:{name:'cache',guid:'1',type:'filesystem',child:{'cache/data':child},directories:[],snapshots:[]}},devices:{cache:''},errors:{}};
+ w.fetch=async(url,init)=>{
+  const body=new URLSearchParams(init.body),cmd=body.get('cmd');calls.push({cmd,timeout:timers.at(-1).ms});
+  const answer=cmd==='conversionjobs'?{jobs:[],worker_running:false}:cmd==='inventory'||cmd==='inventorysnapshots'?{op:'getAll',data}:cmd==='snapshotfiles'?{snapshot:body.get('snapshot'),path:'',snapshot_guid:'101',restore_available:true,entries:[entry('notes.txt'),entry('plan.pdf')],total:2}:cmd==='snapshotarchiveestimate'?{bytes:600000000,files:2,directories:0,symlinks:0,entries:2,limit:536870912,delivery:'stream',reason:'size'}:{failed:{demo:'not simulated'}};
+  return {ok:true,json:async()=>structuredClone(answer)};
+ };
+ const app=w.zfsmCreateWorkspace({root,url:'/api',csrf:'token',config:{refresh_interval:30,destructive_mode:1,...settings}});
+ const wait=async()=>{for(let i=0;i<10;i++)await settle();};
+ const click=label=>{const control=[...root.querySelectorAll('button')].find(b=>b.dataset.node===label||b.textContent===label||b.getAttribute('aria-label')===label);assert.ok(control,label);control.click();};
+ const open=async()=>{await wait();click('cache/data');click('Snapshots');await wait();root.querySelector('[data-file-manager="cache/data@selected"]').click();await wait();};
+ return {w,root,calls,forms,timers,app,wait,click,open,close:()=>{app.stop();w.close();}};
+}
+test('the size request waits as long as a folder listing, and the streamed download frame outlives the old 120 s timer',async()=>{
+ const f=await workspace();try{
+  await f.open();f.click('Select page');f.click('Download selected as ZIP');await f.wait();
+  const timeout=cmd=>f.calls.find(c=>c.cmd===cmd)?.timeout;assert.equal(timeout('snapshotarchiveestimate'),130000);assert.equal(timeout('snapshotarchiveestimate'),timeout('snapshotfiles'));
+  f.click('Download now');await f.wait();
+  assert.equal(f.forms.length,1);
+  assert.deepEqual(f.forms[0].fields,[['csrf_token','token'],['cmd','downloadsnapshotselection'],['snapshot','cache/data@selected'],['snapshot_guid','101'],['selection_count','2'],['selection[]','notes.txt'],['selection[]','plan.pdf']]);
+  const frame=f.w.document.querySelector('iframe[title="Snapshot download"]');assert.equal(frame.name,f.forms[0].target);
+  // Removing a frame before the headers arrive cancels the request (measured in Chrome).
+  assert.equal(f.timers.filter(t=>t.ms===120000).length,0);assert.ok(frame.isConnected);
+  frame.contentDocument.body.textContent=JSON.stringify({failed:{request:'Snapshot was replaced'}});frame.dispatchEvent(new f.w.Event('load'));
+  assert.match(f.root.querySelector('.zfsm-file-dialog [role=alert]').textContent,/Snapshot was replaced/);assert.equal(frame.isConnected,false);
+ }finally{f.close();}
 });

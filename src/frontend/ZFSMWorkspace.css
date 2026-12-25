@@ -466,8 +466,15 @@ html:has(#zfsm-workspace dialog[open]), html:has(#zfsm-workspace dialog[open]) b
 #zfsm-workspace .zfsm-explorer-loading strong{display:block;font-weight:500;color:var(--text-primary)}
 #zfsm-workspace .zfsm-explorer-loading small{display:block;margin-top:var(--space-2);max-width:380px;font-size:12px;line-height:1.45;color:var(--text-muted)}
 #zfsm-workspace .zfsm-spinner{width:20px;height:20px;flex:0 0 20px;border-radius:50%;border:2px solid var(--border-subtle);border-top-color:var(--accent);animation:zfsm-refresh-spin 1s linear infinite}
-@media(prefers-reduced-motion:reduce){#zfsm-workspace .zfsm-spinner{animation:none}}
+@media(prefers-reduced-motion:reduce){#zfsm-workspace .zfsm-spinner,#zfsm-workspace .zfsm-explorer button[aria-busy="true"]::before{animation:none}}
 #zfsm-workspace .zfsm-explorer [hidden]{display:none!important}
+#zfsm-workspace .zfsm-explorer button[aria-busy="true"]>svg{display:none}
+#zfsm-workspace .zfsm-explorer button[aria-busy="true"]::before{content:'';width:10px;height:10px;flex:0 0 10px;margin-right:var(--space-2);border-radius:50%;border:2px solid var(--border-subtle);border-top-color:var(--accent);animation:zfsm-refresh-spin 1s linear infinite}
+#zfsm-workspace .zfsm-explorer-download{max-width:620px}
+#zfsm-workspace .zfsm-explorer-download h4:focus{outline:none}
+#zfsm-workspace .zfsm-download-size{font-size:20px;font-weight:600;margin:var(--space-4) 0 2px;font-variant-numeric:tabular-nums}
+#zfsm-workspace .zfsm-explorer-download p{margin:var(--space-4) 0;line-height:1.5;font-size:13px}
+#zfsm-workspace .zfsm-download-actions{display:flex;gap:var(--space-4);margin-top:var(--space-6)}
 /* Workspace overview and shared compact controls. Theme tokens come from Unraid. */
 #zfsm-workspace .zfsm-acl-table th,#zfsm-workspace .zfsm-acl-table td{white-space:nowrap}
 #zfsm-workspace .zfsm-browser-tools button{font-size:11px;padding:var(--space-2) var(--space-4)}

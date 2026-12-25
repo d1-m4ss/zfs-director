@@ -66,7 +66,7 @@
   const loader=el('div',undefined,'zfsm-explorer-loading'),failure=el('div',undefined,'zfsm-explorer-failure');loader.setAttribute('role','status');loader.setAttribute('aria-live','polite');loader.setAttribute('aria-atomic','false');loader.hidden=true;failure.hidden=true;wrap.append(loader,failure,table);
   const footer=el('div',undefined,'zfsm-explorer-controls'),selectionBar=el('div',undefined,'zfsm-buttons zfsm-explorer-selection'),paginationBar=el('div',undefined,'zfsm-buttons zfsm-explorer-pagination'),count=button('Review selected files',openSelection,'details','See and remove selected paths across all folders and pages.','Selected: 0'),selectionContext=el('small',undefined,'zfsm-explorer-selection-context'),previous=button('Previous page',()=>{offset=Math.max(0,offset-200);load();},'chevron-left',undefined,'Previous'),next=button('Next page',()=>{offset+=200;load();},'chevron-right',undefined,'Next'),pageCount=el('span',undefined,'zfsm-muted'),all=button('Select page',()=>{for(const row of currentEntries)if(row.available)chosen.set(row.path,row);syncSelection();},'check',undefined,'Select page'),clear=button('Clear selection',()=>{chosen.clear();syncSelection();},'clear',undefined,'Clear selection');
   const restore=button('Restore selected',openRestore,'restore','Recover selected files or folders. Hidden descendants are included when a folder is selected.','Restore files');
-  const archive=button('Download selected as ZIP',()=>queueArchive([...chosen.keys()]),'archive','Prepare a ZIP with maximum Deflate compression in the background. Selected folders include hidden contents. Temporary ZIP files expire after one hour.','Prepare ZIP');
+  const archive=button('Download selected as ZIP',()=>queueArchive([...chosen.keys()],archive),'archive','Prepare a ZIP with maximum Deflate compression in the background. Selected folders include hidden contents. Temporary ZIP files expire after one hour.','Prepare ZIP');
   const bulk=el('div',undefined,'zfsm-buttons zfsm-explorer-bulk');selectionBar.append(all,clear,count,selectionContext);bulk.append(restore,archive);paginationBar.append(previous,pageCount,next);footer.append(selectionBar,paginationBar,bulk);footer.setAttribute('aria-label','File selection and pagination');const form=el('div',undefined,'zfsm-explorer-restore'),content=el('div',undefined,'zfsm-explorer-body'),selectionReview=el('section',undefined,'zfsm-explorer-selection-review');jobList.hidden=true;selectionReview.hidden=true;selectionReview.setAttribute('aria-label','Selected paths');content.append(jobList,selectionReview,form,wrap);host.append(result,footer,content,el('footer','Selection persists across folders and pages · Restores require a separate preview and confirmation.','zfsm-explorer-footer'));
   const trackedJobs=new Map(),downloading=new Set();let jobFingerprint='',archiveBusy=false;
   let currentEntries=[];
@@ -88,17 +88,17 @@
   function invalidatePreview(){preview=null;formGeneration++;form.querySelector('.zfsm-restore-review')?.remove();}
   function syncAvailability(){
    const usable=ready&&available;
-   restore.disabled=!usable||!chosen.size||!restoreAllowed||formBusy||Number(options.getConfig().destructive_mode)!==1;
-   archive.disabled=archiveBusy||!usable||!chosen.size||!restoreAllowed;
+   restore.disabled=!usable||!chosen.size||!restoreAllowed||formBusy||archiveBusy||Number(options.getConfig().destructive_mode)!==1;
+   archive.disabled=archiveBusy||!usable||!chosen.size;
    all.disabled=!usable||!currentEntries.some(entry=>entry.available);clear.disabled=!chosen.size||formBusy;
    count.disabled=!chosen.size||formBusy;
    previous.disabled=!usable||offset===0;next.disabled=!usable||offset+200>=total;body.inert=!usable;
    for(const row of body.querySelectorAll('tr[data-entry]')){
     const entry=currentEntries.find(entry=>entry.path===row.dataset.entry),select=row.querySelector('input[type=checkbox]');
     if(select)select.disabled=!usable||!entry?.available||formBusy;
-    for(const action of row.querySelectorAll('button'))action.disabled=!usable||!entry?.available||downloading.has(entry.path)||(action.dataset.archive!==undefined&&(archiveBusy||!restoreAllowed));
+    for(const action of row.querySelectorAll('button'))action.disabled=!usable||!entry?.available||downloading.has(entry.path)||(action.dataset.archive!==undefined&&archiveBusy);
    }
-   for(const action of form.querySelectorAll('button,input,select'))action.disabled=!usable||formBusy;
+   for(const action of form.querySelectorAll('button,input,select'))action.disabled=action.dataset.dismiss===undefined&&(!usable||formBusy);
    const start=form.querySelector('[data-start-restore]'),confirmation=form.querySelector('.zfsm-restore-review input[type=checkbox]');
    if(start)start.disabled=!usable||formBusy||!preview||!confirmation?.checked;
   }
@@ -109,8 +109,10 @@
    count.querySelector('span').textContent='Selected: '+chosen.size+(chosen.size?' '+kinds:'');
    selectionContext.textContent=chosen.size?['Across all folders and pages',outside?outside+' outside this view':'',files?files+' file'+(files===1?'':'s'):'',links?links+' symbolic link'+(links===1?'':'s'):'',folders?folders+' folder'+(folders===1?'':'s'):''].filter(Boolean).join(' · '):'';selectionContext.hidden=!chosen.size;
    archive.querySelector('span').textContent='Prepare ZIP'+(chosen.size?' ('+chosen.size+')':'');archive.title='Archive all '+chosen.size+' selected paths across folders and pages. Use Review selected files to inspect the selection.';
+   const download=form.querySelector('.zfsm-explorer-download');if(download&&download.dataset.selection!==selectionKey())closeRestore();
    if(selectionOpen)renderSelectionReview();invalidatePreview();syncAvailability();
   }
+  function selectionKey(){return JSON.stringify([...chosen.keys()]);}
   function entryIdentity(entry){return JSON.stringify([entry.type,entry.size,entry.mtime,entry.dev??null,entry.ino??null]);}
   function reconcileSelection(entries){
    const visible=new Map(entries.map(entry=>[entry.path,entry]));let removed=0;
@@ -142,7 +144,7 @@
      const name=el('td'),label=entry.type==='directory'?button('Open '+entry.name,()=>go(entry.path)):el('span');label.replaceChildren(fileIcon(entry),el('span',entry.name));label.classList.add('zfsm-file-name');if(entry.type==='directory')label.disabled=!entry.available;name.append(label);if(entry.type==='symlink'||!entry.available)name.append(el('small',entry.type==='symlink'?(entry.available?'Symbolic link · restored as a link, not followed':'Symbolic link · not selectable (absolute, escaping or unsupported target)'):'Unavailable or unsupported','zfsm-muted'));
      const size=el('td',entry.type==='directory'?'Folder':bytes(entry.size)),date=el('td',global.zfsmFormatDateTime(entry.mtime)),download=el('td');size.dataset.label='Size';date.dataset.label='Modified';
      if(entry.available&&['file','directory'].includes(entry.type)){
-      const directory=entry.type==='directory',action=button((directory?'Prepare ZIP ':'Download file ')+entry.name,()=>directory?queueArchive([entry.path]):downloadFile(entry),directory?'archive':'download',directory?'Prepare this folder as a ZIP in the background. Temporary writable space is required.':'Download this saved file directly without a ZIP job.',directory?'ZIP':'Download');
+      const directory=entry.type==='directory',action=button((directory?'Prepare ZIP ':'Download file ')+entry.name,()=>directory?queueArchive([entry.path],action):downloadFile(entry),directory?'archive':'download',directory?'Prepare this folder as a ZIP in the background.':'Download this saved file directly without a ZIP job.',directory?'ZIP':'Download');
       if(directory)action.dataset.archive='';download.append(action);
      }
      row.append(select,name,size,date,download);body.append(row);
@@ -164,11 +166,41 @@
    }catch(error){if(!disposed)status(error.message,true);}
    finally{downloading.delete(entry.path);if(!disposed)syncAvailability();}
   }
-  async function queueArchive(selection){
-   if(archiveBusy||!selection.length||!ready||!available||!restoreAllowed)return;archiveBusy=true;syncAvailability();
-   try{const result=await checked({cmd:'archivesnapshotfiles',snapshot,selection});if(disposed)return;trackedJobs.set(result.job.id,result.job);renderJobStatus();status(result.worker_warning||'ZIP preparation queued. Progress appears above.',Boolean(result.worker_warning));}
+  // The size decides the delivery: a temporary ZIP on the dataset, or a stream to the browser.
+  async function queueArchive(selection,source){
+   if(archiveBusy||!selection.length||!ready||!available)return;archiveBusy=true;source.setAttribute('aria-busy','true');syncAvailability();
+   const expected=guid,key=selectionKey(),stale=()=>disposed||expected!==guid||key!==selectionKey();
+   // The count goes before the paths: PHP drops the last fields of an oversized request.
+   const fields={snapshot,snapshot_guid:expected,selection_count:selection.length,selection};
+   try{
+    const estimate=await checked({cmd:'snapshotarchiveestimate',...fields});if(stale()||!available)return;
+    if(!['archive','stream'].includes(estimate.delivery)||!['bytes','files','directories','symlinks','limit'].every(name=>Number.isSafeInteger(estimate[name])&&estimate[name]>=0))throw Error('Invalid download size response');
+    if(estimate.delivery==='stream'){openDownload(fields,estimate,source);return;}
+    const result=await checked({cmd:'archivesnapshotfiles',...fields});if(disposed)return;trackedJobs.set(result.job.id,result.job);renderJobStatus();status(result.worker_warning||'ZIP preparation queued. Progress appears above.',Boolean(result.worker_warning));
+   }
    catch(error){if(!disposed)status(error.message,true);}
-   finally{archiveBusy=false;if(!disposed)syncAvailability();}
+   finally{archiveBusy=false;source.removeAttribute('aria-busy');if(!disposed)syncAvailability();}
+  }
+  // The server counts the parent folders of the selection too; they are not what was selected.
+  function contents(selection,estimate){
+   const parents=new Set();for(const item of selection){const parts=item.split('/');while(parts.length>1){parts.pop();parents.add(parts.join('/'));}}
+   const outside=[...parents].filter(parent=>!selection.some(item=>parent===item||parent.startsWith(item+'/'))).length;
+   return [[estimate.directories-outside,'folder'],[estimate.files,'file'],[estimate.symlinks,'symbolic link']].filter(([n])=>n>0).map(([n,word])=>n.toLocaleString()+' '+word+(n===1?'':'s')).join(' · ');
+  }
+  function openDownload(fields,estimate,source){
+   invalidatePreview();form.replaceChildren();selectionOpen=false;jobDetails.open=false;content.scrollTop=0;
+   const panel=el('div',undefined,'zfsm-explorer-download'),title=el('h4','Download as ZIP'),actions=el('div',undefined,'zfsm-download-actions');title.tabIndex=-1;panel.dataset.selection=selectionKey();
+   const back=()=>{closeRestore();syncAvailability();(source.isConnected?source:archive).focus({preventScroll:true});};
+   const start=button('Download now',async()=>{
+    if(!ready||!available)return;back();
+    try{await options.download({cmd:'downloadsnapshotselection',...fields},message=>{if(!disposed)status(message,true);});if(!disposed)status('Download requested. Check browser Downloads for the saved file.');}
+    catch(error){if(!disposed)status(error.message,true);}
+   });start.className='zfsm-primary';
+   const cancel=button('Cancel',back);cancel.dataset.dismiss='';actions.append(start,cancel);
+   panel.append(title,el('div',bytes(estimate.bytes),'zfsm-download-size'),el('div',contents(fields.selection,estimate),'zfsm-muted'),
+    el('p',(estimate.reason==='readonly'?'This dataset is read-only':'This selection is larger than '+bytes(estimate.limit))+', so the ZIP is sent straight to your browser. No temporary file is written to the pool.'),
+    el('p','Keep this browser open until the download finishes. An interrupted download has to start again.','zfsm-notice'),actions);
+   form.append(panel);syncContent();title.focus({preventScroll:true});
   }
   function updateJobs(jobs){if(disposed)return;for(const job of jobs)if(job.snapshot===snapshot&&['restore','archive'].includes(job.type))trackedJobs.set(job.id,job);renderJobStatus();}
   function needsAttention(job){return !['queued','running','completed','cancelled'].includes(job.state);}
@@ -201,7 +233,7 @@
     if(formBusy||!ready||!available)return;invalidatePreview();const mine=formGeneration;formBusy=true;syncAvailability();
     try{
      const selected=[...chosen.keys()];if(!selected.length)throw Error('Select files or folders first');
-     const answer=await checked({cmd:'previewrestore',snapshot,selection:selected,target:target.value,mode:mode.value});
+     const answer=await checked({cmd:'previewrestore',snapshot,snapshot_guid:guid,target:target.value,mode:mode.value,selection_count:selected.length,selection:selected});
      if(disposed||mine!==formGeneration)return;const links=previewLinks(answer);preview=answer;renderReview(answer,links);
     }catch(error){if(!disposed&&mine===formGeneration)status(error.message,true);}
     finally{formBusy=false;if(!disposed)syncAvailability();}

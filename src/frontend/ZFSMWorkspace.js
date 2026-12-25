@@ -78,7 +78,7 @@ function zfsmCreateWorkspace(options) {
         function append(key,value){if(value&&typeof value==='object'){for(const [child,item] of Object.entries(value))append(key+'['+child+']',item);}else body.append(key,value===null||value===undefined?'':String(value));}
         append('csrf_token',options.csrf||'');for(const [key,value] of Object.entries(fields))append(key,value);
         const controller=new AbortController();controllers.add(controller);
-        const timeout=setTimeout(()=>controller.abort(),fields.cmd.startsWith('protection')?130000:['snapshotfiles','previewrestore','restoresnapshotfiles','snapshotfileinfo','previewdestroy','previewrollback'].includes(fields.cmd)?130000:['inventory','inventorysnapshots','pooldiagnostics'].includes(fields.cmd)?60000:fields.cmd==='scrubpool'?30000:15000);
+        const timeout=setTimeout(()=>controller.abort(),fields.cmd.startsWith('protection')?130000:['snapshotfiles','snapshotarchiveestimate','previewrestore','restoresnapshotfiles','snapshotfileinfo','previewdestroy','previewrollback'].includes(fields.cmd)?130000:['inventory','inventorysnapshots','pooldiagnostics'].includes(fields.cmd)?60000:fields.cmd==='scrubpool'?30000:15000);
         try{
             const response=await fetch(options.url,{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/x-www-form-urlencoded;charset=UTF-8','X-CSRF-Token':options.csrf||''},body,signal:controller.signal});
             if(!response.ok)throw new Error('HTTP '+response.status);
@@ -598,9 +598,13 @@ function zfsmCreateWorkspace(options) {
         const archive=fields.cmd==='downloadsnapshotarchive',frame=archive?null:node('iframe');
         if(frame){frame.hidden=true;frame.name='zfsm-download-'+Date.now()+'-'+Math.random().toString(16).slice(2);frame.title='Snapshot download';}
         const form=node('form');form.hidden=true;form.method='POST';form.action=options.url;form.target=archive?'_blank':frame.name;if(archive)form.rel='noopener';
-        for(const [name,value]of Object.entries({...fields,csrf_token:options.csrf||''})){const input=node('input');input.type='hidden';input.name=name;input.value=value;form.append(input);}
-        if(frame){frame.addEventListener('load',()=>{try{const text=frame.contentDocument?.body?.textContent?.trim();if(text){const response=JSON.parse(text);if(response.failed)onError(Object.values(response.failed).join('; '));}}catch(_){onError('Download could not start. Check the browser session and try again.');}});document.body.append(frame);}
-        document.body.append(form);try{form.submit();}finally{form.remove();}if(frame)setTimeout(()=>frame.remove(),120000);
+        // The token goes first: PHP drops the last fields of an oversized request.
+        for(const [name,value]of Object.entries({csrf_token:options.csrf||'',...fields}))for(const item of Array.isArray(value)?value:[value]){const input=node('input');input.type='hidden';input.name=Array.isArray(value)?name+'[]':name;input.value=item;form.append(input);}
+        // A streamed selection sends its headers only after reading every folder. Removing the frame
+        // before that cancels the request and loses its error, so it goes only once it has answered.
+        const stream=fields.cmd==='downloadsnapshotselection';
+        if(frame){frame.addEventListener('load',()=>{let answered=true;try{const text=frame.contentDocument?.body?.textContent?.trim();answered=Boolean(text);if(text){const response=JSON.parse(text);if(response.failed)onError(Object.values(response.failed).join('; '));}}catch(_){onError('Download could not start. Check the browser session and try again.');}if(stream&&answered)frame.remove();});document.body.append(frame);}
+        document.body.append(form);try{form.submit();}finally{form.remove();}if(frame&&!stream)setTimeout(()=>frame.remove(),120000);
         loadJobs();
     }
     function operationComplete(answer,action,ctx,metadata){
