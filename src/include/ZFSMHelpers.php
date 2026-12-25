@@ -196,11 +196,11 @@ function zfsmAbortProcess($process, $pipes) {
 	@proc_close($process);
 }
 
-function runProcess($command, $args = array(), $stdin = null) {
+function runProcess($command, $args = array(), $stdin = null, $separateError = false) {
 	$descriptor_spec = array(
 		0 => array('pipe', 'r'),
 		1 => array('pipe', 'w'),
-		2 => array('redirect', 1)
+		2 => $separateError ? array('pipe', 'w') : array('redirect', 1)
 	);
 	$cmd = array_merge(array($command), array_values($args));
 	if (is_resource($GLOBALS['zfsm_operation_lock_handle'] ?? null)) $descriptor_spec[3]=$GLOBALS['zfsm_operation_lock_handle'];
@@ -222,15 +222,69 @@ function runProcess($command, $args = array(), $stdin = null) {
 		return array('code' => ZFSM_ERR_UNABLE_TO_CREATE_PROC, 'output' => 'Unable to start '.basename($command));
 	}
 
+	$output = ''; $captured_error = ''; $code = -1;
 	try {
-		$prefetched = zfsmProcessInput($process, $pipes, $stdin ?? '', $inventory_deadline);
-		fclose($pipes[0]); unset($pipes[0]);
-		stream_set_blocking($pipes[1], true);
-		$remaining_output = stream_get_contents($pipes[1]);
-		if ($remaining_output === false) throw new RuntimeException('Unable to read process output');
-		$output = $prefetched[1].$remaining_output;
-		fclose($pipes[1]); unset($pipes[1]);
-		$code = proc_close($process); $process = null;
+		if ($separateError) {
+			// Drain stdout and stderr concurrently with bounded memory. stderr is
+			// discarded on success and appended (max 64 KiB) only for a failed command.
+			$stdin_text = is_string($stdin) ? $stdin : ''; $offset = 0; $length = strlen($stdin_text);
+			foreach ([0, 1, 2] as $index) if (isset($pipes[$index])) stream_set_blocking($pipes[$index], false);
+			$out_limit = 67108864; $err_limit = 65536;
+			while (true) {
+				$read = array(); foreach ([1, 2] as $index) if (isset($pipes[$index]) && !feof($pipes[$index])) $read[] = $pipes[$index];
+				$write = array(); if (isset($pipes[0]) && $offset < $length) $write[] = $pipes[0];
+				$except = null;
+				if ($read || $write) {
+					$ready = @stream_select($read, $write, $except, 0, 100000);
+					if ($ready === false) throw new RuntimeException('Unable to communicate with process');
+				} else usleep(10000);
+				foreach ($read as $pipe) {
+					$chunk = fread($pipe, 65536);
+					if ($chunk === false) throw new RuntimeException('Unable to read process output');
+					if ($chunk === '') continue;
+					if ($pipe === $pipes[1]) {
+						if (strlen($output) + strlen($chunk) > $out_limit) throw new RuntimeException('Process output exceeds the supported size');
+						$output .= $chunk;
+					} elseif (strlen($captured_error) < $err_limit) {
+						$captured_error .= substr($chunk, 0, $err_limit - strlen($captured_error));
+					}
+				}
+				if ($write) {
+					$written = @fwrite($pipes[0], substr($stdin_text, $offset, 65536));
+					if ($written === false || $written === 0) throw new RuntimeException('Unable to send process input');
+					$offset += $written;
+				}
+				if (isset($pipes[0]) && $offset >= $length) { fclose($pipes[0]); unset($pipes[0]); }
+				$status = proc_get_status($process);
+				if (!$status['running']) { $code = $status['exitcode']; break; }
+			}
+			foreach ([1, 2] as $index) {
+				if (!isset($pipes[$index])) continue;
+				while (!feof($pipes[$index])) {
+					$chunk = fread($pipes[$index], 65536);
+					if ($chunk === false) throw new RuntimeException('Unable to read process output');
+					if ($chunk === '') break;
+					if ($index === 1) {
+						if (strlen($output) + strlen($chunk) > $out_limit) throw new RuntimeException('Process output exceeds the supported size');
+						$output .= $chunk;
+					} elseif (strlen($captured_error) < $err_limit) {
+						$captured_error .= substr($chunk, 0, $err_limit - strlen($captured_error));
+					}
+				}
+				fclose($pipes[$index]); unset($pipes[$index]);
+			}
+			if (isset($pipes[0])) { fclose($pipes[0]); unset($pipes[0]); }
+			$closed = proc_close($process); $process = null; if ($code < 0) $code = $closed;
+		} else {
+			$prefetched = zfsmProcessInput($process, $pipes, $stdin ?? '', $inventory_deadline);
+			fclose($pipes[0]); unset($pipes[0]);
+			stream_set_blocking($pipes[1], true);
+			$remaining_output = stream_get_contents($pipes[1]);
+			if ($remaining_output === false) throw new RuntimeException('Unable to read process output');
+			$output = $prefetched[1].$remaining_output;
+			fclose($pipes[1]); unset($pipes[1]);
+			$code = proc_close($process); $process = null;
+		}
 	} catch (Throwable $error) {
 		if (is_resource($process)) zfsmAbortProcess($process, $pipes);
 		if ($inventory_deadline !== null) throw new RuntimeException('ZFS inventory transport failed or timed out');
@@ -238,6 +292,7 @@ function runProcess($command, $args = array(), $stdin = null) {
 		return ['code'=>ZFSM_ERR_UNABLE_TO_CREATE_PROC, 'output'=>'Unable to communicate with '.basename($command)];
 	}
 	if ($inventory_deadline !== null && in_array($code, array(124, 137), true)) throw new RuntimeException('ZFS inventory timed out while running '.basename($command));
+	if ($separateError && $code !== 0 && trim($captured_error) !== '') $output .= (($output === '' || str_ends_with($output, "\n")) ? '' : "\n").$captured_error;
 
 	$answer=array('code' => $code, 'output' => trim((string)$output));
 	if(function_exists('zfsmAuditRecordFailure'))zfsmAuditRecordFailure($command,$args,$answer);

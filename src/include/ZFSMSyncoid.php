@@ -80,7 +80,7 @@ function zfsmSyncoidSsh(array $j,array $zfsArgs): array {
 }
 function zfsmSyncoidCall(array $j,bool $remote,array $args,int $seconds=15,string $name=''): array {
     if(!$remote)return zfsmProtectionProbe('zfs',$args,$seconds,$name);
-    $ssh=zfsmSyncoidSsh($j,$args);return zfsmProtectionProbe($ssh['binary'],$ssh['args'],$seconds,$name);
+    $ssh=zfsmSyncoidSsh($j,$args);return zfsmProtectionProbe($ssh['binary'],$ssh['args'],$seconds,$name,true);
 }
 function zfsmSyncoidCapabilities(array $j,array $d): array {
     $receive=zfsmSyncoidCall($j,$j['mode']==='remote',['receive'],15,'destination receive capability');$send=zfsmSyncoidCall($j,false,['send'],15,'source send capability');

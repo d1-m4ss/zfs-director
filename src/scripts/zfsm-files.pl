@@ -21,6 +21,23 @@ sub safe_path {
     file_error('Invalid relative path') if @parts>128 || grep { $_ eq '' || $_ eq '.' || $_ eq '..' || $_ eq '.zfs' || /^\.zfsm-(restore|archive)-/ } @parts;
     return $p;
 }
+sub safe_component_name {
+    my ($part,$path,$context)=@_;
+    file_error($context.' contains control characters: '.$path) if $part=~/[\x00-\x1F\x7F]/;
+    file_error($context.' contains Windows-unsafe characters: '.$path) if $part=~m{[<>:"|?*]};
+    file_error($context.' ends with a dot or space: '.$path) if $part=~/[ .]$/;
+    file_error($context.' uses a reserved Windows device name: '.$path) if $part=~/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
+}
+sub safe_zip_path {
+    my ($p)=@_;
+    safe_path($p);
+    file_error('Archive path is empty') if $p eq '';
+    file_error('Archive path uses an unsafe backslash: '.$p) if index($p,'\\')>=0;
+    my @parts=split m{/},$p,-1;
+    file_error('Archive path uses an unsafe drive prefix: '.$p) if @parts && $parts[0]=~/^[A-Za-z]:/;
+    for my $part (@parts) { safe_component_name($part,$p,'Archive path'); }
+    return $p;
+}
 sub normalize_selection {
     my ($input)=@_;
     file_error('Select at least one file or folder (up to 1000 selections)') unless ref($input) eq 'ARRAY' && @$input && @$input<=1000;
@@ -135,10 +152,17 @@ sub link_target_at {
     my (undef,$target)=read_link_child($parent,$name,$expected);
     return $target;
 }
-sub safe_link_target {
-    my ($root,$path,$target)=@_;
+sub link_target_syntax {
+    my ($path,$target)=@_;
     file_error('Invalid symbolic link target: '.$path) unless defined $target && length($target)>0 && length($target)<=4096;
     file_error('Symbolic link target is absolute: '.$path) if substr($target,0,1) eq '/';
+    file_error('Symbolic link target contains a backslash: '.$path) if index($target,'\\')>=0;
+    file_error('Symbolic link target uses a drive prefix: '.$path) if $target=~/^[A-Za-z]:/;
+    return $target;
+}
+sub safe_link_target {
+    my ($root,$path,$target)=@_;
+    link_target_syntax($path,$target);
     my @stack; my @dirparts=split m{/},$path; pop @dirparts;
     for my $part (@dirparts) {
         if ($part eq '..') { file_error('Invalid symbolic link path: '.$path) unless @stack; pop @stack; }
@@ -147,7 +171,7 @@ sub safe_link_target {
     # Resolve the recorded target without following it at the OS level. Any
     # absolute target, root escape, reserved component or escaping link chain
     # is refused; unresolved tails are still checked lexically.
-    my @queue=split m{/},$target,-1; my $hops=0;
+    my @queue=split m{/},$target,-1; my $hops=1;
     while (@queue) {
         my $part=shift @queue;
         next if $part eq '' || $part eq '.';
@@ -156,13 +180,14 @@ sub safe_link_target {
             pop @stack; next;
         }
         file_error('Symbolic link target uses a reserved path: '.$path) if $part eq '.zfs' || $part=~/^\.zfsm-(restore|archive)-/;
+        safe_component_name($part,$path,'Symbolic link target');
         push @stack,$part;
         my $sig=path_stat($root,join('/',@stack));
         next unless $sig;
+        file_error('Symbolic link target is a special file: '.$path) if $sig->{type} eq 'special';
         if ($sig->{type} eq 'symlink') {
             file_error('Symbolic link chain is too deep: '.$path) if ++$hops>40;
-            my $next=link_target_at($root,join('/',@stack),$sig);
-            file_error('Symbolic link target is absolute: '.$path) if substr($next,0,1) eq '/';
+            my $next=link_target_syntax($path,link_target_at($root,join('/',@stack),$sig));
             pop @stack;
             unshift @queue,split m{/},$next,-1;
         }
@@ -375,7 +400,7 @@ sub archive_name {
 sub archive_entries {
     my ($source,$selection)=@_;my (%seen,@rows);my $walk;
     $walk=sub {
-        my($path,$recursive)=@_;return if $seen{$path}++;safe_path($path);
+        my($path,$recursive)=@_;return if $seen{$path}++;safe_zip_path($path);
         file_error('Selection exceeds 100000 entries; download smaller batches') if @rows>=100000;
         my $sig=path_stat($source,$path);
         file_error('Snapshot entry is unavailable: '.$path) unless $sig;
@@ -412,6 +437,7 @@ sub create_archive {
     emit({phase=>'compressing',percent=>0,bytes=>0,total=>$total});
     my ($zip,$done,$last)=(undef,0,0);
     for my $row (@$rows){
+        safe_zip_path($row->{path});
         my $isdir=$row->{stat}{type} eq 'directory';
         my $islink=$row->{stat}{type} eq 'symlink';
         my $fh; my $link_bytes;

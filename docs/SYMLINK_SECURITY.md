@@ -12,9 +12,21 @@ decision required by `docs/FEATURE_ROADMAP.md` before changing the earlier refus
   bytes, relative, and resolves lexically and through existing snapshot links without
   leaving the snapshot root. Existing snapshot link chains are checked up to 40 hops.
   Reserved metadata paths (`.zfs`, `.zfsm-restore-*`, `.zfsm-archive-*`) are refused.
-- **Refused:** absolute targets, targets escaping the snapshot root, link chains that
-  escape or cycle, invalid/oversized targets, special files (FIFOs, sockets, device
-  nodes) and existing destination type mismatches.
+- **Refused:** absolute targets, targets containing backslashes or Windows drive
+  prefixes (initial target and every chain hop), targets escaping the snapshot root,
+  link chains that escape or cycle, invalid/oversized targets, symlinks whose resolved
+  target is a special file, special files (FIFOs, sockets, device nodes) and existing
+  destination type mismatches.
+- **Archive names / Windows normalization:** ZIP entry names additionally reject
+  backslashes, Windows drive prefixes, control characters, Windows-unsafe characters
+  (`< > : " | ? *`), components ending in a dot or space (Win32 strips them, so `.. `
+  becomes `..`), and reserved Windows device names (CON/PRN/AUX/NUL/COM1-9/LPT1-9).
+  This is independent of Linux restore path handling; display/restore of Linux-only
+  names such as `back\slash.txt` is unchanged, but such names are refused for ZIP.
+  Symlink targets apply the same component rules at every chain hop.
+- **Chain limit:** a link is allowed if at most **40 symbolic links are resolved in
+  total including the selected link itself** (Linux resolution limit). The 41st
+  resolution is refused.
 - Support is deliberately limited to symbolic links. Special files remain explicit
   refusal, not silently skipped, when a selected folder contains them.
 
@@ -29,6 +41,11 @@ decision required by `docs/FEATURE_ROADMAP.md` before changing the earlier refus
 - **Copy:** rsync receives the same selection manifest and never uses link-following
   options (`-aHAXS`, no `--copy-links`/`--copy-dirlinks`). Verification re-reads source
   and staged links with `lstat` + `readlink` via pinned parents and compares targets.
+  Archive creation revalidates source link signatures/targets immediately before each
+  entry is written; restore re-runs `make_plan` after copy and before publication.
+  Negative tests mutate the source after plan and while archive is paused before entry
+  writing, kill publication after the first link, and force ZIP ENOSPC with a symlink
+  entry.
 - **Publication:** staging and destination entries are rechecked with `lstat`,
   `readlink` and `renameat2(RENAME_NOREPLACE)`. Existing symlinks are moved to
   `replaced` as links themselves; target contents are never opened, chmodded or
@@ -56,4 +73,7 @@ decision required by `docs/FEATURE_ROADMAP.md` before changing the earlier refus
 - Hardlinks and ACL/xattr/sparse preservation continue to rely on existing rsync flags
   and are unchanged by this policy; special files are not supported.
 - Real Unraid/OpenZFS 2.4.4 validation remains pending; the policy was exercised on
-  native Linux helper tests and in a disposable nested VM with real OpenZFS 2.3.9.
+  native Linux helper tests (including TOCTOU source mutation, interrupted overwrite
+  publication, ZIP ENOSPC and 40/41-hop chain boundary) and in a disposable nested VM
+  with real OpenZFS 2.3.9 (`tests/real-zfs/scenarios.php`, 11/11 checks including
+  safe/unsafe chains, FIFO target, backslash target and Zip Slip names).

@@ -16,6 +16,14 @@ test('restore plan validation accepts only internal relative symbolic links and 
   same(false,zfsmValidateLinkTargetPath('folder/link','../../outside'));
   same(false,zfsmValidateLinkTargetPath('folder/link','sub/../../../outside'));
   same(false,zfsmValidateLinkTargetPath('folder/link','.zfs/snapshot/base'));
+  same(false,zfsmValidateLinkTargetPath('folder/link','..\\\\outside'));
+  same(false,zfsmValidateLinkTargetPath('folder/link','C:/outside'));
+  same(false,zfsmValidateLinkTargetPath('folder/link','C:outside'));
+  same(false,zfsmValidateLinkTargetPath('folder/link','.. '));
+  same(false,zfsmValidateLinkTargetPath('folder/link','trail.'));
+  same(false,zfsmValidateLinkTargetPath('folder/link','CON'));
+  same(false,zfsmValidateLinkTargetPath('folder/link','folder:stream'));
+  same(false,zfsmValidateLinkTargetPath('folder/link','bad<name'));
   same(false,zfsmValidateLinkTargetPath('folder/link','.zfsm-restore-job/data'));
   same(false,zfsmValidateLinkTargetPath('link',''));
   same(false,zfsmValidateLinkTargetPath('link',str_repeat('x',4097)));

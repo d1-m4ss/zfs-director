@@ -131,11 +131,11 @@ function zfsmProtectionCronFile(): string {
     return $sources[0];
 }
 // $name labels the probe in its timeout error. Pass a constant, never native output or arguments.
-function zfsmProtectionProbe(string $binary,array $args,int $seconds=15,string $name=''): array {
+function zfsmProtectionProbe(string $binary,array $args,int $seconds=15,string $name='',bool $separateError=false): array {
     if($seconds<1||$seconds>90)throw new InvalidArgumentException('Invalid read-only probe budget.');
     $previous=$GLOBALS['zfsm_inventory_deadline']??null;
     $deadline=microtime(true)+$seconds;$GLOBALS['zfsm_inventory_deadline']=$previous===null?$deadline:min($previous,$deadline);
-    try{return runProcess($binary,$args);}catch(RuntimeException$e){if($name==='')throw $e;throw new RuntimeException($e->getMessage().' ('.$name.')',0,$e);}finally{if($previous===null)unset($GLOBALS['zfsm_inventory_deadline']);else $GLOBALS['zfsm_inventory_deadline']=$previous;}
+    try{return runProcess($binary,$args,null,$separateError);}catch(RuntimeException$e){if($name==='')throw $e;throw new RuntimeException($e->getMessage().' ('.$name.')',0,$e);}finally{if($previous===null)unset($GLOBALS['zfsm_inventory_deadline']);else $GLOBALS['zfsm_inventory_deadline']=$previous;}
 }
 function zfsmProtectionCronUpdater(): ?string {
     foreach(['/usr/local/sbin/update_cron','/usr/sbin/update_cron','/sbin/update_cron']as$candidate){$path=realpath($candidate);if($path!==false&&zfsmProtectionTrustedFile($path,true))return $path;}return null;

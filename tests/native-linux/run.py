@@ -49,8 +49,11 @@ def symlink_policy():
     os.mkfifo(s/'fifo')
     rows,_=run(a|{'op':'list','path':'','sort':'name','direction':'asc','offset':0,'hidden':True,'kind':'all'})
     listed={x['name']:x for x in rows[0]['entries']}
-    for name in ['internal-link','folder','dangling','up-link']:
-        if name in listed: assert listed[name]['type'] in ('symlink','directory') and listed[name]['available'] is True,(name,listed[name])
+    for name in ['internal-link','folder','dangling']:
+        assert listed[name]['type'] in ('symlink','directory') and listed[name]['available'] is True,(name,listed[name])
+    subrows,_=run(a|{'op':'list','path':'folder/subdir','sort':'name','direction':'asc','offset':0,'hidden':True,'kind':'all'})
+    sublisted={x['name']:x for x in subrows[0]['entries']}
+    assert sublisted['up-link']['type']=='symlink' and sublisted['up-link']['available'] is True,sublisted['up-link']
     for name in ['escape-link','outside-link','chain-escape','cycle-a','cycle-b','fifo']:
         assert listed[name]['available'] is False,(name,listed[name])
     assert listed['internal-link']['type']=='symlink' and listed['dangling']['type']=='symlink'
@@ -99,6 +102,89 @@ def symlink_policy():
     # A source symlink cannot overwrite a different destination type.
     (dest/'notes-link').unlink();(dest/'notes-link').write_text('REGULAR')
     run(a|{'op':'plan','selection':['notes-link'],'mode':'overwrite','target':'live'},False)
+    shutil.rmtree(d)
+
+def symlink_adversarial():
+    d,s,t,a=fixture()
+    # Zip Slip names: Windows separators and drive prefixes are refused for archives.
+    (s/'back\\slash.txt').write_text('not selected')
+    (s/'C:').mkdir();(s/'C:'/'evil.txt').write_text('drive path')
+    (s/'.. ').mkdir();(s/'.. '/'evil.txt').write_text('win32 dot-space traversal')
+    (s/'trail.').write_text('win32 trailing dot')
+    (s/'CON').write_text('win32 reserved device')
+    (s/'colon:stream').write_text('win32 ADS colon')
+    # A symlink to a special file is not a safe restore/archive target.
+    os.mkfifo(s/'fifo-target');(s/'link-special').symlink_to('fifo-target')
+    # 40 links are allowed; the 41st is refused (bounded chain).
+    # 40 symlink resolutions including the initial link are allowed; 41 are refused.
+    for i in range(39):(s/f'hop-{i}').symlink_to(f'hop-{i+1}')
+    (s/'hop-39').symlink_to('notes.txt')
+    for i in range(40):(s/f'bad-hop-{i}').symlink_to(f'bad-hop-{i+1}')
+    (s/'bad-hop-40').symlink_to('notes.txt')
+    (s/'backslash-target').symlink_to('folder\\..\\outside')
+    (s/'bad-target').symlink_to('folder\\..\\outside');(s/'chain-bad').symlink_to('bad-target')
+    (s/'trailing-target').symlink_to('.. ');(s/'colon-target').symlink_to('folder:stream')
+    rows,_=run(a|{'op':'list','path':'','sort':'name','direction':'asc','offset':0,'hidden':True,'kind':'all'})
+    listed={x['name']:x for x in rows[0]['entries']}
+    assert listed['link-special']['type']=='symlink' and listed['link-special']['available'] is False
+    assert listed['hop-0']['available'] is True,listed['hop-0']
+    assert listed['bad-hop-0']['available'] is False
+    assert listed['backslash-target']['available'] is False
+    assert listed['chain-bad']['available'] is False
+    assert run(a|{'op':'plan','selection':['hop-0'],'mode':'new','target':'hop-ok'})[0][0]['links']==[{'path':'hop-0','target':'hop-1'}]
+    for bad in ['link-special','bad-hop-0','backslash-target','chain-bad','trailing-target','colon-target']:
+        run(a|{'op':'plan','selection':[bad],'mode':'new','target':'unsafe'},False)
+        run(a|{'op':'archive','selection':[bad]},False)
+    for bad in ['link-special','bad-hop-0','backslash-target','chain-bad','trailing-target','colon-target']:
+        assert listed[bad]['available'] is False,(bad,listed[bad])
+    for bad in ['back\\slash.txt','C:/evil.txt','.. /evil.txt','trail.','CON','colon:stream']:
+        _,err=run(a|{'op':'archive','selection':[bad]},False)
+        assert err.returncode!=0 and (b'unsafe' in err.stderr or b'Windows' in err.stderr or b'ends with' in err.stderr),err.stderr
+    assert not (t/('.zfsm-archive-'+a['id'])/'archive.zip').exists()
+    # Symlink paths are never opened/followed as files or directories.
+    run(a|{'op':'fileinfo','path':'hop-0'},False)
+    run(a|{'op':'download','path':'hop-0'},False)
+    run(a|{'op':'list','path':'hop-0'},False)
+    shutil.rmtree(d)
+
+    # Source mutation between validation and ZIP writing: no archive is published.
+    d,s,t,a=fixture();(s/'changing-link').symlink_to('notes.txt')
+    p,event=wrapper(a|{'op':'archive','selection':['changing-link']},phase='compressing')
+    (s/'changing-link').unlink();(s/'changing-link').symlink_to('/etc')
+    os.kill(p.pid,signal.SIGCONT);p.wait(timeout=10);out,err=p.stdout.read(),p.stderr.read()
+    assert p.returncode!=0 and b'Snapshot symbolic link changed' in out+err,(p.returncode,out,err)
+    assert not (t/('.zfsm-archive-'+a['id'])/'archive.zip').exists()
+    shutil.rmtree(d)
+
+    # Source mutation after a signed plan is revalidated before any restore copy.
+    d,s,t,a=fixture();(s/'source-link').symlink_to('notes.txt')
+    plan=run(a|{'op':'plan','selection':['source-link'],'mode':'new','target':'restored'})[0][0]
+    (s/'source-link').unlink();(s/'source-link').symlink_to('/etc')
+    run(a|{'op':'restore','plan':plan},False)
+    assert not (t/'restored').exists() and not list(t.glob('.zfsm-restore-*'))
+    shutil.rmtree(d)
+
+    # Killing publication after the first symlink leaves a retained recovery copy; retry refuses.
+    d,s,t,a=fixture();dest=t/'live';dest.mkdir();(dest/'a-link').symlink_to('old-a');(dest/'z-link').symlink_to('old-z');(dest/'old-a').write_text('KEEP-A');(dest/'old-z').write_text('KEEP-Z')
+    (s/'a-link').symlink_to('folder');(s/'z-link').symlink_to('notes.txt')
+    plan=run(a|{'op':'plan','selection':['a-link','z-link'],'mode':'overwrite','target':'live'})[0][0]
+    p,event=wrapper(a|{'op':'restore','plan':plan},current=True)
+    os.killpg(p.pid,signal.SIGKILL);p.wait(timeout=5)
+    assert (dest/'a-link').is_symlink() and os.readlink(dest/'a-link')=='folder'
+    assert (dest/'z-link').is_symlink() and os.readlink(dest/'z-link')=='old-z'
+    kept=t/('.zfsm-restore-'+a['id']);assert (kept/'replaced'/'a-link').is_symlink() and os.readlink(kept/'replaced'/'a-link')=='old-a'
+    assert (kept/'data'/'z-link').is_symlink() and (dest/'old-a').read_text()=='KEEP-A' and (dest/'old-z').read_text()=='KEEP-Z'
+    run(a|{'op':'restore','plan':plan},False)
+    shutil.rmtree(d)
+
+    # ENOSPC after a symlink entry leaves only a partial cache, never archive.zip.
+    d,s,t,a=fixture('/limited');(s/'link').symlink_to('notes.txt');(s/'random.bin').write_bytes(os.urandom(1000000))
+    with (d/'filler').open('wb') as f:
+        free=os.statvfs(d).f_bavail*os.statvfs(d).f_frsize
+        f.write(b'x'*max(0,free-65536))
+    _,p=run(a|{'op':'archive','selection':['link','random.bin']},False)
+    staging=t/('.zfsm-archive-'+a['id']);assert not (staging/'archive.zip').exists() and p.returncode!=0
+    run(a|{'op':'archive-cleanup'});assert not staging.exists()
     shutil.rmtree(d)
 
 def new_restore():
@@ -242,6 +328,15 @@ def journal_contention():
         out,err=p.communicate(timeout=15);assert p.returncode==0,err
     assert json.loads(job.read_text())['counter']==80;assert not list(jobs.glob('*.tmp*'))
 
+def separate_process_error():
+    d=pathlib.Path(tempfile.mkdtemp(dir='/test'));runner=d/'probe.php'
+    runner.write_text("<?php require '/stand/src/include/ZFSMError.php'; require '/stand/src/include/ZFSMHelpers.php'; $ok=runProcess('/bin/sh',['-c','printf \"stdout-line\\n\"; printf \"warning-stderr\\n\" >&2; exit 0'],null,true); $bad=runProcess('/bin/sh',['-c','printf \"failed-out\\n\"; printf \"failure-stderr\\n\" >&2; exit 7'],null,true); $huge=runProcess('/usr/bin/perl',['-e','print STDERR \"x\" x 200000; exit 1'],null,true); echo json_encode(['ok'=>$ok,'bad'=>$bad,'huge'=>$huge]);")
+    p=subprocess.run(['php',str(runner)],capture_output=True,timeout=15);assert p.returncode==0,p.stderr.decode()
+    out=json.loads(p.stdout.decode());assert out['ok']=={'code':0,'output':'stdout-line'},out
+    assert out['bad']['code']==7 and out['bad']['output']=='failed-out\nfailure-stderr',out
+    assert out['huge']['code']==1 and len(out['huge']['output'])==65536 and set(out['huge']['output'])=={'x'},(out['huge']['code'],len(out['huge']['output']))
+    shutil.rmtree(d)
+
 def archive_enospc():
     d,s,t,a=fixture('/limited');(s/'random.bin').write_bytes(os.urandom(1000000))
     with (d/'filler').open('wb') as f:
@@ -317,6 +412,7 @@ def main():
     test('real ZIP contents SHA-256 streaming ownership token and cleanup',archive)
     test('real new restore SHA-256 Unicode permissions ownership and cleanup',new_restore)
     test('symlink policy restores, archives, refuses escapes and replaces links without following',symlink_policy)
+    test('symlink adversarial: Zip Slip names, special targets, ready chains, TOCTOU and interrupted publication',symlink_adversarial)
     test('restore copies only the selected entries and the metadata of the snapshot root',only_selection)
     test('a changed root of the staged copy fails the check before publication',root_drift_detected)
     test('overwrite keeps originals and unrelated files; no implicit retry',overwrite)
@@ -332,6 +428,7 @@ def main():
     test('nested tmpfs mount cannot be browsed or archived',mount_boundary)
     test('kernel flock serializes 80 concurrent PHP journal updates',journal_contention)
     test('real ZIP ENOSPC keeps partial cache inspectable and cleanup owned',archive_enospc)
+    test('separate process diagnostics keep shell warnings out of successful output and include stderr on failure',separate_process_error)
     test('concurrent restore publication never overwrites another job',concurrent_restore)
     test('folder helper deletes a retained restore folder and refuses everything inside it',directory_cases)
     test('native audit cursor pagination bounds identity redaction and retained history',audit_cases)
