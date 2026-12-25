@@ -5,9 +5,10 @@ Companion document: `docs/IMPROVEMENT_AUDIT.md`.
 
 Selection rule: only confirmed gaps from the audit are considered. UI layout/text changes
 require an approved before/after mockup (project rule), so items marked **Needs mockup** are
-planned here and were not edited in this session. Three stages were selected and implemented: **Stage A — bounded audit storage**
-(backend), **Stage B — pool vdev section labels** (UI) and **Stage C — Zvol
-creation and reviewed resize** (UI + backend); see `docs/FINAL_ENGINEERING_REPORT.md`.
+planned here and were not edited in this session. Stages A–G were selected and implemented: audit retention, pool vdev section labels,
+Zvol creation/reviewed resize, filter validation alignment, compatibility report and
+sanitized diagnostic bundle, and observed scan history; see `docs/FINAL_ENGINEERING_REPORT.md`.
+P3-SYMLINK remains deferred for a separate security decision.
 
 ## 1. Priority matrix
 
@@ -16,10 +17,10 @@ creation and reviewed resize** (UI + backend); see `docs/FINAL_ENGINEERING_REPOR
 | P1-TOP | P1 | Show vdev section labels in pool Status topology | `ZFSMPoolDiagnostics.php` returns `section`; `ZFSMPoolView.js` ignores it; header lines are skipped, flattening log/cache/spare/special/dedup rows. | **Implemented in Stage B** | None remaining; visual verified (`docs/images/pool-status.png`) |
 | P1-ZVOL | P1 | Zvol creation and safe resize | No create-volume form/`-V` support; `volsize` not editable; no resize preview/readback. | **Implemented in Stage C** | Real OpenZFS host verification remains `NOT_VERIFIED` |
 | P2-AUDIT | P2 | Bounded audit storage (90 days) | `zfsmAuditAppend` wrote daily files forever; no cleanup. | **Implemented in Stage A** | None; validated by unit tests and worker call review |
-| P2-HIST | P2 | Structured scrub/resilver history | Only monitor severity transitions are stored (200 max); UI explicitly says not a complete native history. | Deferred — storage design + UI mockup | User mockup approval; retention/space budget decision |
-| P2-FILTER | P2 | Align snapshot file filter length validation | API accepts 1024 bytes; native helper rejects >255 with a generic error. | Deferred — minor; candidate for next backend bundle | None |
-| P3-BUNDLE | P3 | Sanitized diagnostic bundle | No export of versions + latest diagnostics + sanitized recent jobs/audit. | Deferred — data-exposure review + UI trigger | User mockup approval; security review of included fields |
-| P3-COMPAT | P3 | Compatibility report (Unraid/OpenZFS/Sanoid versions) | No report screen/endpoint; only Sanoid/Syncoid capability probes exist. | Deferred — needs UI mockup or API contract | User mockup approval |
+| P2-HIST | P2 | Observed scrub/resilver history | Only monitor severity transitions are stored (200 max); UI explicitly says not a complete native history. | **Implemented in Stage G** | Real-host observation still pending; bounded observed states only |
+| P2-FILTER | P2 | Align snapshot file filter length validation | API accepts 1024 bytes; native helper rejects >255 with a generic error. | **Implemented in Stage D** | None |
+| P3-BUNDLE | P3 | Sanitized diagnostic bundle | No export of versions + latest diagnostics + sanitized recent jobs/audit. | **Implemented in Stage F** | Raw errors/settings/secrets excluded; host audit remains separate |
+| P3-COMPAT | P3 | Compatibility report (Unraid/OpenZFS/Sanoid versions) | No report screen/endpoint; only Sanoid/Syncoid capability probes exist. | **Implemented in Stage F** | None |
 | P3-SYMLINK | P3 | Restore symbolic links and special files | Explicitly refused by design (`make_plan`, `archive_entries`; UI marks unavailable). | Deferred — deliberate security boundary; would require a separate threat review | Security review + UI mockup |
 
 Items intentionally not implemented and why:
@@ -131,7 +132,7 @@ Items intentionally not implemented and why:
 - **Rollback implications:** Removing the call stops pruning; existing files remain; no schema
   change. Deleted old audit files cannot be recovered (same as any retention cleanup).
 
-### P2-HIST — Structured scrub/resilver history
+### P2-HIST — Observed scrub/resilver history (implemented Stage G)
 
 - **User problem:** Users can see current scrub/resilver progress and a short severity-transition
   log, but not a true history of scans (type, start/end, duration, bytes, errors, pause).
@@ -156,7 +157,7 @@ Items intentionally not implemented and why:
 - **Rollback implications:** History display can be removed; file remains harmless; no effect on
   scrub control.
 
-### P2-FILTER — Snapshot file filter length consistency
+### P2-FILTER — Snapshot file filter length consistency (implemented Stage D)
 
 - **User problem:** Very long file-name filter strings are accepted by the PHP endpoint contract
   and then rejected by the native helper with a generic failure.
@@ -176,7 +177,7 @@ Items intentionally not implemented and why:
   filter works; no helper spawn; existing tests pass.
 - **Rollback implications:** trivial.
 
-### P3-BUNDLE — Sanitized diagnostic bundle
+### P3-BUNDLE — Sanitized diagnostic bundle (implemented Stage F)
 
 - **User problem:** Troubleshooting requires collecting versions, pool diagnostics, settings
   (redacted), recent jobs and audit manually from files on the server.
@@ -200,7 +201,7 @@ Items intentionally not implemented and why:
   values sourced only from verified reads; consistent size bound; UI review approved.
 - **Rollback implications:** remove command + UI; no stored data.
 
-### P3-COMPAT — Compatibility and version report
+### P3-COMPAT — Compatibility and version report (implemented Stage F)
 
 - **User problem:** Users cannot see the versions/prerequisites that Director relies on, beyond
   the Sanoid/Syncoid settings card, when diagnosing compatibility.
@@ -249,9 +250,9 @@ Items intentionally not implemented and why:
 1. **Stage A (done):** audit retention (`P2-AUDIT`).
 2. **Stage B (done):** topology labels (`P1-TOP`) with mockup and visual capture.
 3. **Stage C (done):** Zvol creation/resize (`P1-ZVOL`) with reviewed preview, consumer checks, readback, UI tests and actual-endpoint integration; real OpenZFS host run remains pending.
-4. **Next:** filter validation alignment (`P2-FILTER`) backend-only; then compatibility report (`P3-COMPAT`), scrub history (`P2-HIST`), diagnostic bundle (`P3-BUNDLE`), symlink restore (`P3-SYMLINK`) only under their stated conditions.
+4. **Stage D–G (done):** filter validation (`P2-FILTER`), compatibility report (`P3-COMPAT`), sanitized diagnostic bundle (`P3-BUNDLE`), observed scan history (`P2-HIST`).
+5. **Remaining deferred:** symlink/special-file restore (`P3-SYMLINK`) requires a separate security threat decision; real-host verification of Zvol/scan history/OpenZFS 2.4.4 remains pending.
 
-Stages A, B and C are complete and committed locally. Remaining candidates keep
-their stated gate conditions. No release, push, or CHANGELOG version section was
-produced; see `docs/FINAL_ENGINEERING_REPORT.md` for exact status and the release-notes
-draft.
+Stages A–G are complete and committed locally. P3-SYMLINK keeps its explicit security
+gate; real-host and full visual verification remain pending. No release, push, or
+CHANGELOG version section was produced; see `docs/FINAL_ENGINEERING_REPORT.md`.

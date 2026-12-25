@@ -91,3 +91,25 @@ This section was written before the Stage C implementation; the implemented word
 matches it (confirmed by the Playwright integration screenshots
 `volume-resize-review.png` and `volume-properties.png` in the ignored
 `artifacts/visual/2026-12-25-zvol/screenshots/` directory).
+
+## Stage D–G — Supporting improvements
+
+- **Player file filter limit (P2-FILTER, backend only):** no visible UI text change; the
+  existing search field continues to show `Filter names…`. Requests over 255 bytes are
+  rejected with `Invalid browsing options` before ZFS lookup/helper launch instead of
+  failing in the native helper.
+- **Compatibility & diagnostics Settings card (P3-COMPAT/P3-BUNDLE):** below the
+  Sanoid / Syncoid Safety & diagnostics card, a new card has heading
+  `Compatibility & diagnostics`, description `Read-only versions and a sanitized support
+  bundle for troubleshooting. No secrets or file contents are included.`, buttons
+  `Check compatibility` and `Download diagnostic bundle`. After checking, a definition
+  list shows `Plugin`, `PHP`, `Kernel`, `Unraid`, `OpenZFS`, `Sanoid`, `Syncoid`,
+  `Architecture` with native values or `Unknown`, and status `Collected <time>`.
+  The download is named `zfs-director-diagnostics-<timestamp>.json` and contains only
+  sanitized parsed diagnostics, job summaries and allowlisted audit entries.
+- **Observed scan history (P2-HIST):** in Pool Status, below `Maintenance transitions`,
+  a collapsed `Observed scan history` block lists observed native scan changes newest
+  first: `<time> · <state> (<kind>) · <errors> errors · <repaired> repaired · <native text>`,
+  with the notice `Observed native status only; times are observation times, not invented
+  scan start dates.` No history shows `No scan states observed yet. This is not a full
+  native scan history.`; unreadable/missing support shows `Observed scan history Unknown.`

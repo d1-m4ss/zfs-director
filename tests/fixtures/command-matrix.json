@@ -41,6 +41,12 @@
   "destructive": false,
   "observed": false
  },
+ "compatreport": {
+  "kind": "read",
+  "lock": "none",
+  "destructive": false,
+  "observed": false
+ },
  "conversionjobs": {
   "kind": "read",
   "lock": "none",
@@ -81,6 +87,12 @@
   "kind": "admin",
   "lock": "operation",
   "destructive": true,
+  "observed": false
+ },
+ "diagnosticsbundle": {
+  "kind": "read",
+  "lock": "none",
+  "destructive": false,
   "observed": false
  },
  "downloadsnapshotarchive": {

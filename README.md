@@ -238,6 +238,8 @@ Finished jobs are deleted automatically after **7 days** by default. Change it i
 
 Administrative audit files on the flash drive are removed automatically after **90 days**; the daily cleanup runs with the background service. Only plugin audit files with a valid daily name are removed; other files in the audit folder stay. Settings, Jobs and recovery data are unaffected.
 
+**Settings → Compatibility & diagnostics** shows read-only PHP, kernel, Unraid, OpenZFS, Sanoid and Syncoid versions on request and downloads a sanitized support bundle (parsed pool diagnostics, job summaries and allowed audit entries; no secrets or file contents). Pool Status also keeps a bounded **Observed scan history** of native scan changes with observation times; it is not a complete native scrub history.
+
 
 ## Requirements and state
 

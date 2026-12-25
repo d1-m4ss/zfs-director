@@ -12,6 +12,8 @@ function zfsmCommandRegistry(): array {
         // Read-only views and previews: no audit record, no lock.
         'acleditorinfo'=>['kind'=>'read','lock'=>'none','destructive'=>false,'observed'=>false,'label'=>null],
         'conversionjobs'=>['kind'=>'read','lock'=>'none','destructive'=>false,'observed'=>false,'label'=>null],
+        'compatreport'=>['kind'=>'read','lock'=>'none','destructive'=>false,'observed'=>false,'label'=>null],
+        'diagnosticsbundle'=>['kind'=>'read','lock'=>'none','destructive'=>false,'observed'=>false,'label'=>null],
         'downloadsnapshotarchive'=>['kind'=>'read','lock'=>'none','destructive'=>false,'observed'=>true,'label'=>'Download ZIP'],
         'downloadsnapshotfile'=>['kind'=>'read','lock'=>'none','destructive'=>false,'observed'=>true,'label'=>'Download snapshot file'],
         'getdatasetproperties'=>['kind'=>'read','lock'=>'none','destructive'=>false,'observed'=>false,'label'=>null],

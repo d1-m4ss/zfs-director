@@ -96,8 +96,54 @@ function zfsmRecordMaintenanceTransition($directory,$diagnostic,$severity,$reaso
     $entries[]=['pool'=>$diagnostic['pool'],'severity'=>$severity,'health'=>$diagnostic['health']??'UNKNOWN','time'=>gmdate('c'),'reasons'=>$reasons,'scan'=>$diagnostic['scan']['state']??'unknown','trim'=>$diagnostic['trim']['state']??'unknown'];
     zfsmJobAtomicWrite($file,['version'=>1,'entries'=>array_slice($entries,-200)]);
 }
+function zfsmScanHistoryFile($directory,$pool) {
+    if(!zfsmValidPoolName($pool))throw new InvalidArgumentException('Invalid pool name');
+    return rtrim($directory,'/').'/scan-history-'.$pool.'.json';
+}
+function zfsmScanHistoryEntry($diagnostic,$now) {
+    $pool=$diagnostic['pool']??'';if(!zfsmValidPoolName($pool))return null;
+    $scan=is_array($diagnostic['scan']??null)?$diagnostic['scan']:[];
+    $state=$scan['state']??'unknown';
+    if(!in_array($state,['running','paused','resilvering','finished','canceled'],true))return null;
+    $kind=is_string($scan['kind']??null)&&in_array($scan['kind'],['scrub','resilver','error scrub'],true)?$scan['kind']:null;
+    $text=preg_replace('/[\x00-\x1F\x7F]+/',' ',trim((string)($scan['text']??'')))??'';
+    if(strlen($text)>400)$text=substr($text,0,400);
+    $errors=isset($scan['errors'])&&is_int($scan['errors'])&&$scan['errors']>=0?$scan['errors']:null;
+    $repaired=is_string($scan['repaired']??null)&&$scan['repaired']!==''?substr($scan['repaired'],0,64):null;
+    $percent=isset($scan['percent'])&&is_numeric($scan['percent'])?round((float)$scan['percent'],2):null;
+    return ['pool'=>$pool,'state'=>$state,'kind'=>$kind,'observed_at'=>gmdate('c',$now),'errors'=>$errors,'repaired'=>$repaired,'percent'=>$percent,'text'=>$text];
+}
+function zfsmReadScanHistory($directory,$pool) {
+    if(!zfsmValidPoolName($pool))return ['status'=>'unknown','entries'=>null,'reason'=>'Invalid pool name'];
+    $file=zfsmScanHistoryFile($directory,$pool);
+    if(!file_exists($file))return ['status'=>'known','entries'=>[]];
+    try{
+        if(is_link($file)||!is_file($file)||filesize($file)>262144)throw new RuntimeException('Untrusted scan history');
+        $data=json_decode(file_get_contents($file),true,32,JSON_THROW_ON_ERROR);
+        if(($data['version']??null)!==1||($data['pool']??null)!==$pool||!is_array($data['entries']??null)||count($data['entries'])>100)throw new RuntimeException('Invalid scan history');
+        $entries=[];
+        foreach($data['entries'] as$e){
+            if(!is_array($e)||!in_array($e['state']??null,['running','paused','resilvering','finished','canceled'],true)||!in_array($e['kind']??null,[null,'scrub','resilver','error scrub'],true)||!is_string($e['observed_at']??null)||strlen($e['observed_at'])>40||strtotime($e['observed_at'])===false||!is_string($e['text']??null)||strlen($e['text'])>400||!array_key_exists('errors',$e)||!($e['errors']===null||(is_int($e['errors'])&&$e['errors']>=0))||!($e['repaired']===null||(is_string($e['repaired'])&&strlen($e['repaired'])<=64))||!($e['percent']===null||is_numeric($e['percent']))||preg_match('/[\x00-\x1F\x7F]/',$e['text']))throw new RuntimeException('Invalid scan history entry');
+            $entries[]=['state'=>$e['state'],'kind'=>$e['kind'],'observed_at'=>$e['observed_at'],'errors'=>$e['errors'],'repaired'=>$e['repaired'],'percent'=>$e['percent']===null?null:round((float)$e['percent'],2),'text'=>$e['text']];
+        }
+        return ['status'=>'known','entries'=>array_reverse($entries)];
+    }catch(Throwable$error){return ['status'=>'unknown','entries'=>null,'reason'=>'Observed scan history is unreadable; current diagnostics remain independent.'];}
+}
+function zfsmRecordScanHistory($directory,$diagnostic,$now=null) {
+    $entry=zfsmScanHistoryEntry($diagnostic,$now??time());if($entry===null)return;
+    $pool=$entry['pool'];$file=zfsmScanHistoryFile($directory,$pool);$data=['version'=>1,'pool'=>$pool,'fingerprint'=>'','entries'=>[]];
+    if(file_exists($file)){
+        if(is_link($file)||!is_file($file)||filesize($file)>262144)throw new RuntimeException('Scan history requires inspection; existing bytes retained.');
+        try{$stored=json_decode(file_get_contents($file),true,32,JSON_THROW_ON_ERROR);if(is_array($stored)&&($stored['version']??null)===1&&($stored['pool']??null)===$pool&&is_array($stored['entries']??null))$data=$stored;else throw new RuntimeException('Invalid scan history');}
+        catch(Throwable$error){if(!@rename($file,$file.'.corrupt-'.bin2hex(random_bytes(6))))throw new RuntimeException('Cannot preserve invalid scan history');$data=['version'=>1,'pool'=>$pool,'fingerprint'=>'','entries'=>[]];}
+    }
+    $fingerprint=hash('sha256',json_encode([$entry['state'],$entry['kind'],$entry['text']],JSON_THROW_ON_ERROR));
+    if(($data['fingerprint']??'')===$fingerprint)return;
+    $entries=array_slice(array_merge($data['entries'],[$entry]),-100);
+    zfsmJobAtomicWrite($file,['version'=>1,'pool'=>$pool,'fingerprint'=>$fingerprint,'entries'=>$entries]);
+}
 function zfsmReadMaintenanceDiagnostics($pool,$config) {
     $diagnostic=zfsmReadPoolDiagnostics($pool);$alerts=[];
     try{if(is_file(dirname($GLOBALS['plugin_config']).'/protection/config.json'))$alerts=zfsmProtectionLagAlerts($pool,zfsmProtectionReadStore(),zfsmJobsWithLastResults(zfsmJobPage(1,200)['jobs']),(int)($config['replication_lag_hours']??24),null,true);}catch(Throwable $error){$diagnostic['monitor_warning']='Protection alert evidence is unavailable.';}
-    $diagnostic=zfsmMaintenanceEvaluate($diagnostic,$config,$alerts);$diagnostic['maintenance_history']=zfsmReadMaintenanceHistory(dirname($GLOBALS['plugin_state']).'/monitor',$pool);return $diagnostic;
+    $diagnostic=zfsmMaintenanceEvaluate($diagnostic,$config,$alerts);$monitor_dir=dirname($GLOBALS['plugin_state']).'/monitor';$diagnostic['maintenance_history']=zfsmReadMaintenanceHistory($monitor_dir,$pool);$diagnostic['scan_history']=zfsmReadScanHistory($monitor_dir,$pool);return $diagnostic;
 }

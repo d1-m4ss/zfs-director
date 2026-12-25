@@ -114,7 +114,11 @@ function zfsmMonitorPools() {
         if (zfsmWorkerStopRequested()) break;
         if (!zfsmValidPoolName($pool)) throw new RuntimeException('Invalid ZFS pool inventory');
         $GLOBALS['zfsm_inventory_deadline'] = microtime(true)+8;
-        try { zfsmMonitorTransition($directory,zfsmReadMaintenanceDiagnostics($pool,$config)); }
-        finally { unset($GLOBALS['zfsm_inventory_deadline']); }
+        $diagnostic=null;
+        try { $diagnostic=zfsmReadMaintenanceDiagnostics($pool,$config); zfsmMonitorTransition($directory,$diagnostic); }
+        finally {
+            if(is_array($diagnostic))try{zfsmRecordScanHistory($directory,$diagnostic);}catch(Throwable$error){error_log('ZFS Director: scan history could not be persisted; current diagnostics remain independent.');}
+            unset($GLOBALS['zfsm_inventory_deadline']);
+        }
     }
 }

@@ -40,6 +40,7 @@ require_once __ROOT__."/include/ZFSMSnapshotReferences.php";
 require_once __ROOT__."/include/ZFSMEncryptionState.php";
 require_once __ROOT__."/include/ZFSMACL.php";
 require_once __ROOT__."/include/ZFSMACLEditor.php";
+require_once __ROOT__."/include/ZFSMCompatibility.php";
 $unraid_helpers = '/usr/local/emhttp/webGui/include/Helpers.php';
 $unraid_publish = '/usr/local/emhttp/webGui/include/publish.php';
 if (is_file($unraid_helpers)) require_once $unraid_helpers;

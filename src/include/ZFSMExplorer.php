@@ -80,8 +80,8 @@ function zfsmExplorerCall($args) {
 }
 function zfsmExplorerList($snapshot,$path,$filter,$sort,$direction,$offset,$hidden,$expected_guid='',$kind='all') {
     if(!in_array($kind,['all','file','directory'],true))throw new InvalidArgumentException('Invalid file type filter');
+    if(!is_string($filter)||strlen($filter)>255||!in_array($sort,['name','size','mtime'],true)||!in_array($direction,['asc','desc'],true)||!preg_match('/^[0-9]{1,6}$/D',(string)$offset))throw new InvalidArgumentException('Invalid browsing options');
     $ctx=zfsmExplorerContext($snapshot,$expected_guid);$path=zfsmExplorerPath($path);
-    if(!is_string($filter)||strlen($filter)>1024||!in_array($sort,['name','size','mtime'],true)||!in_array($direction,['asc','desc'],true)||!preg_match('/^[0-9]{1,6}$/D',(string)$offset))throw new InvalidArgumentException('Invalid browsing options');
     $answer=zfsmExplorerCall($ctx+['op'=>'list','path'=>$path,'filter'=>$filter,'sort'=>$sort,'direction'=>$direction,'offset'=>(int)$offset,'hidden'=>zfsmExplorerFlag($hidden),'kind'=>$kind]);
     return $answer+['snapshot'=>$snapshot,'snapshot_guid'=>$ctx['snapshot_guid'],'path'=>$path,'read_only'=>true,'restore_available'=>$ctx['readonly']==='off'];
 }

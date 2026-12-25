@@ -133,6 +133,10 @@ try {
 			echo json_encode(zfsmSanoidImportPreview(zfsmPostString('id'),$request_token),JSON_THROW_ON_ERROR);break;
 		case 'protectionimport':
 			zfsmReturnAnswer(zfsmSanoidImportCommit($_POST,$request_token));break;
+		case 'compatreport':
+			echo json_encode(zfsmCompatibilityReport(),JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE|JSON_THROW_ON_ERROR);break;
+		case 'diagnosticsbundle':
+			echo json_encode(zfsmDiagnosticBundle(),JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE|JSON_THROW_ON_ERROR);break;
 		case 'protectiondata':
 			echo json_encode(zfsmProtectionData(),JSON_THROW_ON_ERROR);break;
 		case 'protectionpolicypreview':

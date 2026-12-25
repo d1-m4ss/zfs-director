@@ -77,7 +77,7 @@ Status vocabulary: IMPLEMENTED, PARTIAL, MISSING, DEFECT, NOT_VERIFIED, NOT_APPL
 | Zvol inventory / snapshots / destroy / promote / clone / holds | IMPLEMENTED | Inventory includes `volume` objects; snapshot and destroy paths handle volumes; `zfsmValidateDeletionJob` covers both; usage verifies zvol VM identity (`ZFSMUsageOwnership.php`). Tests `tests/usage-ownership.test.mjs`, `tests/native-linux/usage-ownership.mjs`. |
 | Zvol creation (volsize, volblocksize, sparse) | IMPLEMENTED (Stage C) | `cleanZFSCreateDatasetParams` validates type/volsize/volblocksize/sparse; `createDataset` builds `zfs create -p -V <bytes> [-b <bytes>] [-s]` and reads back type, volsize, volblocksize and GUID before reporting success. `ZFSMForms.js` create dialog now has Type = Filesystem / Volume (Zvol) and volume-only fields. Tests: `tests/volume-management.test.mjs` (PHP and JSDOM), integration scenario in `tests/integration/run.mjs`. |
 | Zvol resize / safe size change | IMPLEMENTED (Stage C) | `volsize` is read in dataset columns/properties and edited via the Properties dialog with `previewspaceproperty` → signed preview → `editdatasetproperty` commit; `zfsmVolumeSizeScope` validates block-size multiple, detects VM/mount consumers and marks shrink danger; `zfsmCommitVolumeSize` consumes the preview, runs `zfs set volsize` and verifies GUID/size/volblocksize readback. Tests: `tests/volume-management.test.mjs`, integration scenario. Real ZFS resize remains `NOT_VERIFIED` on hardware. |
-| Zvol consumer checks for management | PARTIAL / IMPLEMENTED (Stage C) | Preview checks VM disk references (via bounded usage proof) and host mounts of `/dev/zvol/<name>` or resolved `/dev/zdN`; known consumers block resize, unknown VM discovery allows growth with an explicit warning but blocks shrink. Consumer detection is not exhaustive (e.g. arbitrary raw block-device users outside VM/mountinfo), documented as risk. File Manager/Restore/ACL/quota keep refusing or marking volumes not applicable. |
+| Zvol consumer checks for management | PARTIAL / IMPLEMENTED (Stage C + review fixes) | Preview checks VM disk references (bounded usage proof) and host mounts matching `/dev/zvol/<name>`, resolved `/dev/zdN` and partition aliases `/dev/zdNpM`; known consumers block resize; unknown VM or mount inventory allows growth with warnings but blocks shrink; shrink also requires Destructive Mode in backend and UI. Consumer detection is not exhaustive (e.g. arbitrary raw block users not represented in VM/mountinfo), documented as risk. File Manager/Restore/ACL/quota keep refusing or marking volumes not applicable. |
 | Zvol device validation | IMPLEMENTED (read-only) | `zfsmUsageVerifyVolume` verifies `zpool`/`zfs list` identity and path while checking references. |
 
 ### 4.4 Snapshot management
@@ -143,10 +143,10 @@ Status vocabulary: IMPLEMENTED, PARTIAL, MISSING, DEFECT, NOT_VERIFIED, NOT_APPL
 | Pool health / scrub / resilver / device errors | IMPLEMENTED | `ZFSMPoolDiagnostics.php`, `ZFSMMaintenance.php`, `ZFSMMonitor.php`; `zfsmParsePoolScan`; tests `tests/maintenance.test.mjs`, `tests/rc-trim-status.test.mjs`. |
 | Checksum / unrepairable error reporting | IMPLEMENTED (parser + display) | Numeric error counters and `Permanent errors` text are parsed and shown; no automatic repair or counter clear (correct separation of detection from repair). Tests `tests/rc-trim-status.test.mjs`, `tests/real-zfs-fixtures.test.mjs`. |
 | Capacity warnings | IMPLEMENTED | Configurable warning/critical thresholds in `zfsmMaintenanceEvaluate`; validated settings; tests `tests/maintenance-alerts.test.mjs`, `tests/maintenance-ui.test.mjs`. |
-| Maintenance history | PARTIAL | `zfsmMonitorTransition` records severity/reason transitions (max 200) in `monitor/maintenance-history.json`; UI explicitly says it is not a complete native scrub/TRIM history. No per-scan duration/result archive. |
+| Maintenance history | IMPLEMENTED (Stage G) | `zfsmMonitorTransition` records severity transitions (max 200); `zfsmRecordScanHistory`/`zfsmReadScanHistory` records only changed non-idle observed native scan states per pool (max 100) with observation time, state, kind, errors, repaired, percent and bounded native text. UI shows `Observed scan history` and explicitly says it is observation-based, not a full native scrub/TRIM history; corrupt history returns Unknown. Tests: `tests/scan-history.test.mjs`, `tests/maintenance-ui.test.mjs`. |
 | Maintenance scheduling | IMPLEMENTED (read-only native) | Reads Unraid `zfs_scrub` cron entries, validates timezone proof; never writes native cron; tests `tests/native-maintenance.test.mjs`. |
-| Kernel / OpenZFS compatibility reporting | MISSING | No version/compatibility report screen or endpoint; only runtime tool capability probes for Sanoid/Syncoid. |
-| Diagnostic bundle export | MISSING | No support bundle/export function; logs/audit/jobs are separate on-disk artifacts. |
+| Kernel / OpenZFS compatibility reporting | IMPLEMENTED (Stage F) | Read-only `compatreport` command returns plugin/PHP/architecture/kernel/Unraid/OpenZFS/Sanoid/Syncoid versions (Unknown when unavailable); Settings card checks on request. Tests: `tests/diagnostics-bundle.test.mjs`, integration scenario. |
+| Diagnostic bundle export | IMPLEMENTED (Stage F) | Read-only `diagnosticsbundle` command returns sanitized JSON with compatibility report, parsed pool diagnostics (no raw native text), summary job fields and allowlisted audit entries; UI downloads `zfs-director-diagnostics-<time>.json`. Tests: `tests/diagnostics-bundle.test.mjs`, integration scenario. |
 | Advanced scrubbing controls (pause/stop) | MISSING | Only start/resume via `zpool scrub`; no cancel/pause. No evidence of user request; listed as gap. |
 
 ## 3. Confirmed defects and risks found
@@ -162,19 +162,17 @@ Status vocabulary: IMPLEMENTED, PARTIAL, MISSING, DEFECT, NOT_VERIFIED, NOT_APPL
    Stage A adds `zfsmAuditRetentionDays` (90), `zfsmAuditRetentionSweep`, `zfsmAuditRetentionRun`
    and a worker `files`-lane maintenance call. Test: `tests/audit-retention.test.mjs`.
 
-3. **DEFECT (Low) — input validation mismatch for snapshot file filter length.**
-   `zfsmExplorerList` accepts a filter up to 1024 bytes (`src/include/ZFSMExplorer.php`) while
-   `zfsm-files.pl` `filter_page` rejects anything over 255 bytes. The user receives an error
-   dialog instead of the filter being applied or refused at the API boundary. No incorrect data
-   returned; recorded, not changed in Stage A to keep the diff focused.
+3. **DEFECT (Low, fixed in Stage D) — input validation mismatch for snapshot file filter length.**
+   `zfsmExplorerList` now validates filter length ≤255 before context/helper work, matching
+   `zfsm-files.pl`; test `tests/acceptance-explorer-filter.test.mjs` verifies 255 reaches lookup
+   while 256/1024/1025 are rejected with no ZFS or helper calls.
 
 4. **FIXED (Stage C) — Zvol lifecycle management.** Inventory, snapshots, destroy, clone, holds, usage
    and VM identity checks already worked; Stage C adds volume creation (`-V`, optional `-b`, `-s`),
    native geometry readback, and reviewed `volsize` resize with consumer checks and danger-marked
    shrink. Covered by `tests/volume-management.test.mjs` and an actual-endpoint integration scenario.
 
-5. **PARTIAL — maintenance history.** Only monitor state transitions are persisted; no structured
-   history of native scrubs/resilvers (start time, duration, bytes, errors). See roadmap P2.
+5. **PARTIAL → IMPLEMENTED (Stage G) — maintenance history.** Monitor state transitions remain in `maintenance-history.json`; Pool Status now also records bounded, observed native scan history (`scan-history-<pool>.json`, max 100 entries) and shows it separately with observation times and an explicit "not a complete native history" notice. Tests: `tests/scan-history.test.mjs`.
 
 6. **PARTIAL / NOT_VERIFIED — file metadata preservation.** rsync flags carry ACLs, xattrs,
    hardlinks and sparse modes, but no automated test asserts each; symlinks/special files are
@@ -258,10 +256,10 @@ Summary:
 | P1 | Show vdev section/group labels in Pool Status topology | **Implemented in Stage B** | Low–Medium (display only; verified via `docs/images/pool-status.png`) |
 | P1 | Zvol creation and resize with consumer checks | **Implemented in Stage C** (real-host ZFS `NOT_VERIFIED`) | High (new native mutations; simulated tests + integration pass) |
 | P2 | Bound audit log storage (90-day retention) | **Implemented in Stage A** (pending final validation) | Low–Medium (plugin-owned files; safety checks + tests) |
-| P2 | Structured scrub/resilver history | PARTIAL | Medium (state storage + UI) |
-| P2 | Filter length validation alignment | DEFECT (Low) | Low |
-| P3 | Diagnostic bundle (sanitized) | MISSING | Medium (data exposure review; new UI trigger) |
-| P3 | Compatibility/version report | MISSING | Low–Medium |
+| P2 | Observed scrub/resilver history | **Implemented in Stage G** | Low–Medium (bounded observed transitions; UI) |
+| P2 | Filter length validation alignment | **Implemented in Stage D** | Low |
+| P3 | Diagnostic bundle (sanitized) | **Implemented in Stage F** | Low–Medium (allowlisted/parsed fields only) |
+| P3 | Compatibility/version report | **Implemented in Stage F** | Low |
 | P3 | Symlink restore support | MISSING | High (security boundary; deliberate refusal today) |
 
 ## 8. Dependencies and implementation risks
