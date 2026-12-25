@@ -31,6 +31,18 @@ test('snapshot clock survives signed preview, save, state readback and native in
  $args=zfsmSanoidPrepare($saved,[$source]);$dir=substr($args[0],strlen('--configdir='));$native=zfsmSanoidParse(file_get_contents($dir.'/sanoid.conf'))[$source];ensure($native['daily_hour']==='3'&&$native['daily_min']==='0'&&$native['autoprune']==='no','Native snapshot config is unsafe or has the wrong time');
  $data=zfsmProtectionData();ensure($data['snapshot_defaults']['daily_hour']===22,'Installed default missing from API');$policy=array_values(array_filter($data['policies'],fn($row)=>$row['id']==='def'))[0];ensure($policy['snapshot_effective']['daily_hour']===3,'Saved API has a different clock');`);
 });
+test('control preview returns the effective periods the listing shows, or says it cannot',async t=>{
+ await scenario(t,`$listed=fn()=>array_values(array_filter(zfsmProtectionData()['policies'],fn($row)=>$row['id']==='def'))[0]['snapshot_effective'];
+ $control=fn()=>zfsmProtectionControlPreview(['type'=>'policy','id'=>'def','action'=>'disable'],'secret')['review'];
+ $defaults='/etc/sanoid/sanoid.defaults.conf';file_put_contents($defaults,"[template_default]\\nhourly=24\\ndaily=7\\nautosnap=yes\\nautoprune=no\\n");
+ $review=$control();ensure(($review['snapshot_effective']['daily']??null)===7&&$review['snapshot_effective']===$listed(),'Preview differs from the listing');ensure(count($review['warnings'])===1,'Unexpected warning');
+ file_put_contents($defaults,"[template_default]\\nhourly=24\\ndaily=30\\nautosnap=yes\\nautoprune=no\\n");ensure($control()['snapshot_effective']['daily']===30,'Preview is not fresh');
+ $unknown='Effective snapshot periods could not be calculated. Only the values saved in this policy are shown.';
+ $check=function($why)use($control,$unknown){$review=$control();ensure(array_key_exists('snapshot_effective',$review)&&$review['snapshot_effective']===null,'Guessed periods: '.$why);ensure(in_array($unknown,$review['warnings'],true),'Silent: '.$why);};
+ rename($defaults,$defaults.'.away');$check('no defaults');rename($defaults.'.away',$defaults);
+ $store=zfsmProtectionReadStore();$store['policies']['def']['use_template']='gone';zfsmProtectionWriteStore($store);$check('missing template');
+ ensure(!array_key_exists('snapshot_effective',zfsmProtectionControlPreview(['type'=>'replication','id'=>'abc','action'=>'disable'],'secret')['review']),'Replication has no periods');`);
+});
 test('native Unraid collector uses trusted Bash argv for activation and rollback',async t=>{
  await scenario(t,`file_put_contents('/usr/local/sbin/update_cron',"#/bin/bash\\n# Captured Unraid header has no interpreter marker\\n");zfsmProtectionPublishSchedules($store,$store);$calls=integrationModel()['calls'];$bash=array_values(array_filter($calls,fn($c)=>$c['command']==='/bin/bash'));ensure(count($bash)===1&&$bash[0]['args']===['/usr/local/sbin/update_cron'],'Collector was not invoked through explicit Bash argv');foreach($calls as$c)ensure($c['command']!=='/usr/local/sbin/update_cron','Malformed header was executed directly');$m=integrationModel();$m['fail_command']='/bin/bash /usr/local/sbin/update_cron';$m['calls']=[];integrationSave($m);rejected(fn()=>zfsmProtectionPublishSchedules($store,$store),'rollback failed');$calls=integrationModel()['calls'];$bash=array_values(array_filter($calls,fn($c)=>$c['command']==='/bin/bash'));ensure(count($bash)===2,'Activation and rollback must use the same trusted interpreter');foreach($bash as$c)ensure($c['args']===['/usr/local/sbin/update_cron'],'Shell command text must not be used');`);
 });

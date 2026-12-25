@@ -440,10 +440,20 @@ function zfsmProtectionRunPreview(array $request,string $secret): array {
 function zfsmProtectionRunCommit(array $request,string $secret): array {
     $d=zfsmProtectionRequire();$p=zfsmProtectionConsumePreview($request,$secret,zfsmProtectionFingerprint().$d['fingerprint']);if(($p['type']??null)!=='run')throw new InvalidArgumentException('Fresh run inspection is required.');$answer=zfsmQueueProtection($p['value']);try{zfsmStartWorker();}catch(Throwable$e){$answer['worker_warning']='Worker is unavailable; the durable job remains queued.';}return $answer;
 }
+// The periods as the listing computes them, or null when a source of inherited values is missing.
+function zfsmProtectionPolicyPeriods(array $policy): ?array {
+    try{$templates=zfsmSanoidRead()['templates'];$defaults=zfsmSanoidSnapshotDefaults();
+        if(!$defaults)return null;
+        foreach(array_filter(explode(',',$policy['use_template']??''))as$name)if($name!=='default'&&!isset($templates[$name]))return null;
+        return zfsmSanoidSnapshotEffective($policy,$templates,$defaults);
+    }catch(Throwable$e){return null;}
+}
 function zfsmProtectionControlPreview(array $input,string $secret): array {
     $d=zfsmProtectionRequire();$type=$input['type']??'';$id=$input['id']??'';$action=$input['action']??'';
     if(!in_array($type,['policy','replication'],true)||!is_string($id)||!preg_match('/^[a-f0-9]{1,32}$/D',$id)||!in_array($action,['enable','disable','remove'],true))throw new InvalidArgumentException('Only managed definitions can be changed.');$s=zfsmProtectionReadStore();$def=$s[$type==='policy'?'policies':'replications'][$id]??null;if(!$def)throw new RuntimeException('Managed definition is missing.');
-    return zfsmProtectionPreview(['type'=>'definition_control','value'=>['type'=>$type,'id'=>$id,'action'=>$action],'definition'=>$def,'warnings'=>['Removing the definition does not remove snapshots, datasets or history.']],$secret,zfsmProtectionFingerprint().$d['fingerprint']);
+    $review=['type'=>'definition_control','value'=>['type'=>$type,'id'=>$id,'action'=>$action],'definition'=>$def,'warnings'=>['Removing the definition does not remove snapshots, datasets or history.']];
+    if($type==='policy'){$review['snapshot_effective']=zfsmProtectionPolicyPeriods($def);if($review['snapshot_effective']===null)$review['warnings'][]='Effective snapshot periods could not be calculated. Only the values saved in this policy are shown.';}
+    return zfsmProtectionPreview($review,$secret,zfsmProtectionFingerprint().$d['fingerprint']);
 }
 function zfsmProtectionControlCommit(array $request,string $secret): array {
     $d=zfsmProtectionRequire();$p=zfsmProtectionConsumePreview($request,$secret,zfsmProtectionFingerprint().$d['fingerprint']);if(($p['type']??null)!=='definition_control')throw new InvalidArgumentException('Fresh definition review is required.');return zfsmProtectionDefinitionControl($p['value']);

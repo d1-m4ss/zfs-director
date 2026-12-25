@@ -687,6 +687,16 @@ test('policy control review shows scope and exclusions',async()=>{
   [{recursive:true,process_children_only:true},'Descendants only',undefined],
  ]){const {t,dlg}=await control('policy','remove',{...plan,...changes});try{assert.equal(detailValue(dlg,'Scope'),scope);assert.equal(detailValue(dlg,'Excluded datasets'),excluded);}finally{t.app.stop();t.w.close();}}
 });
+test('control review states the retention of the fresh preview, not the one of the listing',async()=>{
+ const stale={hourly:24,daily:7},fresh={hourly:0,daily:30,daily_hour:2,daily_min:15};
+ for(const [effective,retention]of [[fresh,'30 days (daily)'],[null,'Inherited / off'],[undefined,'Inherited / off']]){
+  const warning='Effective snapshot periods could not be calculated.',definition={id:'abc',name:'Data',dataset:'cache/a',enabled:true,autosnap:true,autoprune:true,schedule:'* * * * *',use_template:'gone'};
+  const t=await mount(true,fx=>fx.cmd==='protectioncontrolpreview'?{preview_id:'d'.repeat(32),token:'t',review:{type:'definition_control',definition,...(effective===undefined?{}:{snapshot_effective:effective}),warnings:effective?[removal]:[removal,warning]}}:undefined);
+  try{Object.assign(t.data.policies[0],{snapshot_effective:stale,hourly:undefined,daily:undefined,use_template:'gone'});await t.app.render('policies');click(t.root.querySelector('[data-policy-id=abc]'),'Disable');await wait();const dlg=t.root.querySelector('dialog');
+   assert.equal(detailValue(dlg,'Retention'),retention);assert.doesNotMatch(detailValue(dlg,'Old snapshot deletion'),/24 hours|7 days/);assert.doesNotMatch(detailValue(dlg,'Snapshot creation'),/Hourly/i);assert.equal(readable(dlg).includes(warning),!effective);
+  }finally{t.app.stop();t.w.close();}
+ }
+});
 test('control review keeps every backend field in Technical details',async()=>{
  for(const type of ['policy','replication']){const {t,dlg}=await control(type,'disable',{...(type==='policy'?plan:job),future_safety_flag:'keep-me'});try{assert.match(dlg.querySelector('details pre').textContent,/"future_safety_flag": "keep-me"/);assert.doesNotMatch(readable(dlg),/keep-me/);if(type==='replication')assert.equal(detailValue(dlg,'Old snapshot deletion'),undefined);}finally{t.app.stop();t.w.close();}}
 });
