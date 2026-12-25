@@ -191,18 +191,30 @@ function zfsmProcessInput($process, $pipes, $input, $deadline = null, $limits = 
 
 /**
  * True for a rotating disk, false for flash storage, null when the block device cannot be resolved.
- * Reads sysfs and Unraid's disks.ini only, so no disk is touched or woken.
+ * Reads sysfs, device links and Unraid's disks.ini only, so no disk is touched or woken.
  */
-function zfsmDeviceRotational(string $name, string $sys, string $disks_ini, int $depth = 0): ?bool {
+function zfsmDeviceRotational(string $name, string $sys, string $disks_ini, string $dev = '/dev', int $depth = 0): ?bool {
 	// A loop device or a zvol is backed by storage that this entry does not show.
-	if ($depth > 8 || !preg_match('/^[A-Za-z][A-Za-z0-9_-]{0,63}$/D', $name) || preg_match('/^(loop|zd)[0-9]/', $name)) return null;
+	if ($depth > 8 || strlen($name) > 255 || !preg_match('/^[A-Za-z0-9][A-Za-z0-9:._+-]*$/D', $name) || preg_match('/^(loop|zd)[0-9]/', $name)) return null;
 	// An Unraid array device has no sysfs link to its disk; emhttp names it in disks.ini.
 	if (preg_match('/^md([0-9]+)p1$/D', $name, $md)) {
 		$disks = is_file($disks_ini) ? (@parse_ini_file($disks_ini, true) ?: []) : [];
-		$device = null;
-		foreach ($disks as $disk) if (($disk['deviceSb'] ?? null) === $name) $device = $disk['device'] ?? null;
-		$device ??= $disks['disk'.$md[1]]['device'] ?? null;
-		return is_string($device) && $device !== '' ? zfsmDeviceRotational($device, $sys, $disks_ini, $depth + 1) : null;
+		$entry = null;
+		foreach ($disks as $disk) if (($disk['deviceSb'] ?? null) === $name) $entry = $disk;
+		$entry ??= $disks['disk'.$md[1]] ?? null;
+		// An emulated or missing disk is read from the other array members, which this entry does not show.
+		$device = ($entry['status'] ?? null) === 'DISK_OK' ? ($entry['device'] ?? null) : null;
+		return is_string($device) && $device !== '' ? zfsmDeviceRotational($device, $sys, $disks_ini, $dev, $depth + 1) : null;
+	}
+	if (!file_exists($sys.'/class/block/'.$name)) {
+		// zpool may show a udev or mapper name; follow its link to the node it stands for.
+		foreach (['disk/by-id', 'disk/by-partuuid', 'disk/by-path', 'mapper'] as $directory) {
+			$link = $dev.'/'.$directory.'/'.$name;
+			if (!is_link($link)) continue;
+			$target = realpath($link);
+			return $target !== false && dirname($target) === realpath($dev) ? zfsmDeviceRotational(basename($target), $sys, $disks_ini, $dev, $depth + 1) : null;
+		}
+		return null;
 	}
 	$path = realpath($sys.'/class/block/'.$name);
 	if ($path === false) return null;
@@ -211,12 +223,14 @@ function zfsmDeviceRotational(string $name, string $sys, string $disks_ini, int 
 	if ($slaves) {
 		$result = false;
 		foreach ($slaves as $slave) {
-			$one = zfsmDeviceRotational($slave, $sys, $disks_ini, $depth + 1);
+			$one = zfsmDeviceRotational($slave, $sys, $disks_ini, $dev, $depth + 1);
 			if ($one === true) return true;
 			if ($one === null) $result = null;
 		}
 		return $result;
 	}
+	// A virtual device without slaves (nbd, rbd, drbd) reports nothing about its real storage.
+	if (str_starts_with($path, realpath($sys).'/devices/virtual/block/')) return null;
 	$value = is_file($path.'/queue/rotational') ? trim((string)file_get_contents($path.'/queue/rotational')) : '';
 	return $value === '1' ? true : ($value === '0' ? false : null);
 }
@@ -225,12 +239,12 @@ function zfsmDeviceRotational(string $name, string $sys, string $disks_ini, int 
  * 'hdd' when any member rotates, 'ssd' only when every member is proven not to, otherwise 'unknown'.
  * $devices is the newline separated member list of `zpool status`.
  */
-function zfsmPoolMedia($devices, string $sys = '/sys', string $disks_ini = '/var/local/emhttp/disks.ini'): string {
+function zfsmPoolMedia($devices, string $sys = '/sys', string $disks_ini = '/var/local/emhttp/disks.ini', string $dev = '/dev'): string {
 	$result = null;
 	foreach (explode("\n", (string)$devices) as $name) {
 		// Layout rows are not devices; a distributed spare lives on disks that are already listed.
 		if ($name === '' || preg_match('/^(mirror|raidz[1-3]?|draid[1-3]?(:[0-9]+[dcs])*|spare|replacing|indirect)-[0-9]+(-[0-9]+)?$/D', $name)) continue;
-		$one = zfsmDeviceRotational($name, $sys, $disks_ini);
+		$one = zfsmDeviceRotational($name, $sys, $disks_ini, $dev);
 		if ($one === true) return 'hdd';
 		$result = $one === null || $result === 'unknown' ? 'unknown' : 'ssd';
 	}
