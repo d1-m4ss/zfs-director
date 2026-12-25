@@ -1,6 +1,8 @@
 <?php
 /* Branding renamed to ZFS Director on 2026-10-16; GPL-2.0-or-later. */
 /** Authenticated, read-only snapshot access and signed restore previews. */
+// Larger selections are not prepared as a temporary ZIP on the dataset; they are streamed.
+const ZFSM_ARCHIVE_LIMIT=536870912;
 function zfsmExplorerPath($path) {
     if (!is_string($path) || strlen($path)>4096 || str_contains($path,"\0") || str_starts_with($path,'/') || !preg_match('//u',$path)) throw new InvalidArgumentException('Invalid relative path');
     if ($path==='') return $path;
@@ -134,18 +136,54 @@ function zfsmExplorerDownload($snapshot,$path,$expected_guid) {
     $ctx=zfsmExplorerContext($snapshot,$expected_guid);$path=zfsmExplorerPath($path);
     zfsmStreamDownload($ctx+['op'=>'download','path'=>$path],basename($path),'application/octet-stream');
 }
+// PHP silently drops fields beyond max_input_vars, which would give a partial ZIP.
+function zfsmSelectionCount($selection,$count) {
+    if($count===null)return;
+    if((!is_int($count)&&!is_string($count))||!preg_match('/^[0-9]{1,7}$/D',(string)$count)||!is_array($selection)||(int)$count!==count($selection))throw new InvalidArgumentException('The selection did not arrive completely; select fewer items and try again');
+}
+function zfsmArchiveSelection($selection,$count) {
+    zfsmSelectionCount($selection,$count);
+    if(!is_array($selection)||!$selection||count($selection)>1000)throw new InvalidArgumentException('Select between 1 and 1000 files or folders');
+    foreach($selection as$path){zfsmExplorerPath($path);if($path==='')throw new InvalidArgumentException('Select files or folders inside the snapshot');}
+    return array_values($selection);
+}
+function zfsmArchiveEstimate($snapshot,$selection,$guid,$count=null) {
+    if($guid==='')throw new InvalidArgumentException('Reopen the snapshot before downloading');
+    $ctx=zfsmExplorerContext($snapshot,$guid);
+    $answer=zfsmExplorerCall($ctx+['op'=>'archive-estimate','selection'=>zfsmArchiveSelection($selection,$count)]);
+    $numbers=[];
+    foreach(['bytes','files','directories','symlinks','entries']as$key){if(!is_int($answer[$key]??null)||$answer[$key]<0)throw new RuntimeException('Invalid file response');$numbers[$key]=$answer[$key];}
+    $reason=$ctx['readonly']!=='off'?'readonly':($numbers['bytes']>ZFSM_ARCHIVE_LIMIT?'size':null);
+    return $numbers+['limit'=>ZFSM_ARCHIVE_LIMIT,'delivery'=>$reason===null?'archive':'stream','reason'=>$reason];
+}
+function zfsmArchiveFileName($dataset,$short) {
+    $parts=explode('/',$dataset);
+    $name=preg_replace('#[\x00-\x1F\x7F\\\\/:*?"<>|]#','_',end($parts).'-'.$short);
+    return zfsmExplorerShortText(ltrim($name,'. '),200).'.zip';
+}
+function zfsmArchiveStream($snapshot,$selection,$guid,$count=null) {
+    if($guid==='')throw new InvalidArgumentException('Reopen the snapshot before downloading');
+    $ctx=zfsmExplorerContext($snapshot,$guid);
+    $request=$ctx+['op'=>'archive-stream','selection'=>zfsmArchiveSelection($selection,$count)];
+    zfsmStreamDownload($request,zfsmArchiveFileName($ctx['dataset'],explode('@',$snapshot,2)[1]),'application/zip');
+}
 function zfsmStreamDownload($request,$filename,$type) {
+    set_time_limit(0); // Large transfers outlast max_execution_time.
     $p=null;$pipes=[];$headers_started=false;$previous_abort=ignore_user_abort(true);
     try {
         [$p,$pipes,$prefetched]=zfsmExplorerOpen($request);
         stream_set_timeout($pipes[1],30);
         $buffer=$prefetched[1];
         while(!str_contains($buffer,"\n") && strlen($buffer)<4095){$part=fgets($pipes[1],4096-strlen($buffer));if($part===false||$part==='')break;$buffer.=$part;}
-        $at=strpos($buffer,"\n");if($at===false||$at>=4096)throw new RuntimeException('Invalid download response');$head=substr($buffer,0,$at);$buffer=substr($buffer,$at+1);$ready=json_decode($head,true);
+        $at=strpos($buffer,"\n");
+        // The helper refused before the first byte: report its reason.
+        if($at===false&&feof($pipes[1]))throw new RuntimeException(zfsmExplorerError($prefetched[2].stream_get_contents($pipes[2]),'Invalid download response'));
+        if($at===false||$at>=4096)throw new RuntimeException('Invalid download response');$head=substr($buffer,0,$at);$buffer=substr($buffer,$at+1);$ready=json_decode($head,true);
         if(!is_array($ready)||($ready['ready']??false)!==true||!is_int($ready['size']??null)||$ready['size']<0)throw new RuntimeException('File cannot be downloaded; refresh the snapshot and try again');
         zfsmRequestJobStage('transferring');zfsmRequestJobProgress(0,$ready['size']);
         while(ob_get_level())ob_end_clean();
         header('Content-Type: '.$type);header('X-Content-Type-Options: nosniff');header('Cache-Control: no-store');header('Content-Length: '.$ready['size']);
+        header('X-Accel-Buffering: no'); // Otherwise nginx spools gigabytes into a temporary file.
         header("Content-Disposition: attachment; filename=\"snapshot-download".($type==='application/zip'?'.zip':'')."\"; filename*=UTF-8''".rawurlencode($filename));
         $headers_started=true;$left=$ready['size'];
         if($buffer!==''){$bytes=substr($buffer,0,$left);echo $bytes;$left-=strlen($bytes);flush();zfsmRequestJobProgress($ready['size']-$left,$ready['size']);}
@@ -165,7 +203,8 @@ function zfsmRestoreSignature($document,$secret) {
     return hash_hmac('sha256',json_encode($document,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),$secret);
 }
 function zfsmRestorePreviewFile($id) { return zfsmJobDirectory($GLOBALS['plugin_runtime'].'/restore-previews').'/'.zfsmJobId($id).'.json'; }
-function zfsmPreviewRestore($snapshot,$selection,$target,$mode,$secret,$expected_guid='') {
+function zfsmPreviewRestore($snapshot,$selection,$target,$mode,$secret,$expected_guid='',$count=null) {
+    zfsmSelectionCount($selection,$count);
     $ctx=zfsmExplorerContext($snapshot,$expected_guid); if($ctx['readonly']!=='off')throw new RuntimeException('The current dataset is read-only');
     if(!is_array($selection)||!$selection||count($selection)>1000)throw new InvalidArgumentException('Select between 1 and 1000 files or folders');
     foreach($selection as $path)zfsmExplorerPath($path);

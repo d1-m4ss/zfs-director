@@ -440,10 +440,124 @@ sub archive_entries {
     for my $path (@{normalize_selection($selection)}){my @parts=split m{/},$path;pop @parts;my $p='';for(@parts){$p=join_path($p,$_);$walk->($p,0);}$walk->($path,1);}
     return [sort {$a->{path} cmp $b->{path}} @rows];
 }
+# Both ZIP writers reopen each entry beneath the pinned root and compare it with the walk.
+sub archive_content {
+    my ($source,$row)=@_;
+    if ($row->{stat}{type} eq 'symlink') {
+        my $fresh=path_stat($source,$row->{path});
+        file_error('Snapshot symbolic link changed') unless $fresh && $json->encode($fresh) eq $json->encode($row->{stat});
+        file_error('Snapshot symbolic link changed') unless link_target_at($source,$row->{path},$fresh) eq ($row->{link_target}//'');
+        safe_zip_link_target($source,$row->{path},$row->{link_target});
+        my $bytes=utfpath($row->{link_target});
+        file_error('Snapshot symbolic link target is invalid') unless length($bytes)==$row->{stat}{size};
+        return (undef,$bytes);
+    }
+    my $fh=open_beneath($source,$row->{path},O_RDONLY|O_NONBLOCK,0);
+    file_error('Snapshot file identity changed') unless $json->encode(signature(stat($fh))) eq $json->encode($row->{stat});
+    return ($fh,undef);
+}
+sub archive_estimate {
+    my ($rows)=@_; my %count=(file=>0,directory=>0,symlink=>0); my $bytes=0;
+    for my $row (@$rows) { $count{$row->{stat}{type}}++; $bytes+=$row->{stat}{size}; }
+    return {bytes=>$bytes,files=>$count{file},directories=>$count{directory},symlinks=>$count{symlink},entries=>scalar(@$rows)};
+}
+# Streamed ZIP. Non-empty files are raw "stored" Deflate blocks with a data descriptor, so
+# streaming readers accept them and the exact length is still known before the first byte.
+# Everything else is Store with a complete header. ZIP64 only where a value does not fit.
+use constant ZIP_MAX=>0xFFFFFFFF;
+sub zip_entry {
+    my ($row)=@_; my $type=$row->{stat}{type}; my $isdir=$type eq 'directory';
+    my $size=$isdir?0:$row->{stat}{size}; my $deferred=$type eq 'file' && $size>0;
+    my $csize=$deferred?$size+5*int(($size+65534)/65535):$size;
+    my @t=localtime($row->{mtime});
+    my $dos=$t[5]<80?33<<16:(($t[5]-80)<<25)|(($t[4]+1)<<21)|($t[3]<<16)|($t[2]<<11)|($t[1]<<5)|($t[0]>>1);
+    return {row=>$row,name=>utfpath($row->{path}.($isdir?'/':'')),size=>$size,csize=>$csize,deferred=>$deferred,big=>$csize>=ZIP_MAX,
+        flags=>0x800|($deferred?8:0),method=>$deferred?8:0,dos=>$dos,time=>pack('vvCV',0x5455,5,1,$row->{mtime}<0?0:$row->{mtime}),
+        external=>(($row->{stat}{mode}&0xFFFF)<<16)|($isdir?16:0)};
+}
+sub zip_local {
+    my ($e,$crc)=@_; my $known=$e->{deferred}?0:$e->{size};
+    my $extra=($e->{big}?pack('vvQ<Q<',1,16,$known,$known):'').$e->{time};
+    my $size=$e->{big}?ZIP_MAX:$known;
+    return pack('VvvvVVVVvv',0x04034b50,$e->{big}?45:20,$e->{flags},$e->{method},$e->{dos},$e->{deferred}?0:$crc,$size,$size,length($e->{name}),length($extra)).$e->{name}.$extra;
+}
+sub zip_descriptor { my ($e,$crc)=@_; return pack($e->{big}?'VVQ<Q<':'VVVV',0x08074b50,$crc,$e->{csize},$e->{size}) }
+sub zip_central {
+    my ($e,$crc,$offset)=@_; my $far=$offset>=ZIP_MAX;
+    my $wide=($e->{big}?pack('Q<Q<',$e->{size},$e->{csize}):'').($far?pack('Q<',$offset):'');
+    my $extra=($wide ne ''?pack('vv',1,length($wide)).$wide:'').$e->{time};
+    return pack('VvvvvVVVVvvvvvVV',0x02014b50,(3<<8)|45,($e->{big}||$far)?45:20,$e->{flags},$e->{method},$e->{dos},$crc,
+        $e->{big}?ZIP_MAX:$e->{csize},$e->{big}?ZIP_MAX:$e->{size},length($e->{name}),length($extra),0,0,0,$e->{external},$far?ZIP_MAX:$offset).$e->{name}.$extra;
+}
+sub zip_trailer {
+    my ($count,$length,$offset)=@_; my $end='';
+    if ($count>=0xFFFF || $length>=ZIP_MAX || $offset>=ZIP_MAX) {
+        $end=pack('VQ<vvVVQ<Q<Q<Q<',0x06064b50,44,(3<<8)|45,45,0,0,$count,$count,$length,$offset).pack('VVQ<V',0x07064b50,0,$offset+$length,1);
+    }
+    return $end.pack('VvvvvVVv',0x06054b50,0,0,$count>=0xFFFF?0xFFFF:$count,$count>=0xFFFF?0xFFFF:$count,$length>=ZIP_MAX?ZIP_MAX:$length,$offset>=ZIP_MAX?ZIP_MAX:$offset,0);
+}
+# A reader that went away is not an error worth reporting.
+sub zip_flush {
+    my ($buffer)=@_; my $at=0;
+    while ($at<length($$buffer)) {
+        my $n=syswrite(STDOUT,$$buffer,length($$buffer)-$at,$at);
+        if (!defined $n) { next if $!{EINTR}; exit 1; }
+        $at+=$n;
+    }
+    $$buffer='';
+}
+sub stream_archive {
+    my ($source,$args)=@_;
+    require Compress::Raw::Zlib;
+    my @entries=map { zip_entry($_) } @{archive_entries($source,$args->{selection})};
+    # Snapshot sizes are immutable, so the headers alone give the exact length.
+    my ($offset,$length)=(0,0);
+    for my $e (@entries) {
+        $length+=length(zip_central($e,0,$offset));
+        $offset+=length(zip_local($e,0))+$e->{csize}+($e->{deferred}?length(zip_descriptor($e,0)):0);
+    }
+    my $total=$offset+$length+length(zip_trailer(scalar(@entries),$length,$offset));
+    local $SIG{PIPE}='DEFAULT';
+    emit({ready=>JSON::PP::true,size=>0+$total});
+    my ($buffer,$written,@central)=('',0);
+    my $out=sub { $buffer.=$_[0]; $written+=length($_[0]); zip_flush(\$buffer) if length($buffer)>=1048576; };
+    for my $e (@entries) {
+        my ($fh,$link)=archive_content($source,$e->{row});
+        my $start=$written; my $crc=defined($link)?Compress::Raw::Zlib::crc32($link):0;
+        $out->(zip_local($e,$crc));
+        $out->($link) if defined $link;
+        my $left=$e->{deferred}?$e->{size}:0;
+        while ($left) {
+            my $want=$left<65535?$left:65535; my $block='';
+            while (length($block)<$want) {
+                my $n=sysread($fh,$block,$want-length($block),length($block));
+                file_error('Unable to read snapshot file') unless defined($n);
+                file_error('Snapshot file is shorter than recorded') unless $n;
+            }
+            $left-=$want; $crc=Compress::Raw::Zlib::crc32($block,$crc);
+            $out->(pack('Cvv',$left?0:1,$want,0xFFFF^$want)); $out->($block);
+        }
+        if ($e->{row}{stat}{type} eq 'file') {
+            my $n=sysread($fh,my $rest,1);
+            file_error('Snapshot file is longer than recorded') unless defined($n) && !$n;
+        }
+        $out->(zip_descriptor($e,$crc)) if $e->{deferred};
+        push @central,zip_central($e,$crc,$start);
+    }
+    my $directory=$written; $out->($_) for @central;
+    $out->(zip_trailer(scalar(@central),$written-$directory,$directory));
+    file_error('ZIP length differs from the announced length') unless $written==$total;
+    zip_flush(\$buffer);
+}
 sub create_archive {
     my ($source,$dest,$args)=@_;
     require IO::Compress::Zip;
     my $rows=archive_entries($source,$args->{selection});my $total=0;$total+=$_->{stat}{size} for @$rows;
+    # Checked before anything is created on the dataset. Manifests of older versions have no limit.
+    if (defined($args->{limit})) {
+        file_error('Invalid archive size limit') unless $args->{limit}=~/^\d+$/;
+        file_error('This selection is larger than '.($args->{limit}/1048576).' MiB; download it directly instead') if $total>$args->{limit};
+    }
     my $container=mkdir_child($dest,archive_name($args),0700);
     sysopen(my $out,anchor($container).'/archive.part',O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0600) or file_error('Unable to create ZIP; check free space');binmode($out);
     file_error('Archive ownership token is unavailable') unless ($args->{archive_token}//'')=~/^[a-f0-9]{64}$/;
@@ -456,18 +570,7 @@ sub create_archive {
         safe_zip_path($row->{path});
         my $isdir=$row->{stat}{type} eq 'directory';
         my $islink=$row->{stat}{type} eq 'symlink';
-        my $fh; my $link_bytes;
-        if ($islink) {
-            my $fresh=path_stat($source,$row->{path});
-            file_error('Snapshot symbolic link changed') unless $fresh && $json->encode($fresh) eq $json->encode($row->{stat});
-            file_error('Snapshot symbolic link changed') unless link_target_at($source,$row->{path},$fresh) eq ($row->{link_target}//'');
-            safe_zip_link_target($source,$row->{path},$row->{link_target});
-            $link_bytes=utfpath($row->{link_target});
-            file_error('Snapshot symbolic link target is invalid') unless length($link_bytes)==$row->{stat}{size};
-        } else {
-            $fh=open_beneath($source,$row->{path},O_RDONLY|O_NONBLOCK,0);
-            file_error('Snapshot file identity changed') unless $json->encode(signature(stat($fh))) eq $json->encode($row->{stat});
-        }
+        my ($fh,$link_bytes)=archive_content($source,$row);
         my @options=(Name=>utfpath($row->{path}.($isdir?'/':'')),Efs=>1,Time=>$row->{mtime},ExtAttr=>($row->{stat}{mode}<<16)|($isdir?16:0),Level=>9,Zip64=>1);
         if(!$zip){$zip=IO::Compress::Zip->new($out,@options,AutoClose=>0) or file_error('ZIP compression could not start');}
         else{$zip->newStream(@options) or file_error('Unable to append ZIP entry; check free space');}
@@ -520,7 +623,9 @@ sub main {
     my $op=$args->{op}//'';
     if($op eq 'archive-download'||$op eq 'archive-cleanup'){archive_access(root_handle($args->{destination},$args->{destination_identity}),$args);return;}
     my $source=root_handle($args->{source},$args->{source_identity});
-    if ($op eq 'list') { my $path=safe_path($args->{path}//''); emit(filter_page(directory_entries($source,$path),$args->{filter}//'',$args->{sort}//'name',$args->{direction}//'asc',$args->{offset}//0,$args->{hidden},$args->{kind}//'all')); }
+    if ($op eq 'archive-estimate') { emit(archive_estimate(archive_entries($source,$args->{selection}))); }
+    elsif ($op eq 'archive-stream') { stream_archive($source,$args); }
+    elsif ($op eq 'list') { my $path=safe_path($args->{path}//''); emit(filter_page(directory_entries($source,$path),$args->{filter}//'',$args->{sort}//'name',$args->{direction}//'asc',$args->{offset}//0,$args->{hidden},$args->{kind}//'all')); }
     elsif ($op eq 'download' || $op eq 'fileinfo') {
         my $p=safe_path($args->{path}); file_error('Choose a file to download') if $p eq '';
         my $stat=path_stat($source,$p);file_error('Only regular files can be downloaded') unless $stat && $stat->{type} eq 'file';

@@ -107,6 +107,12 @@
   "destructive": false,
   "observed": true
  },
+ "downloadsnapshotselection": {
+  "kind": "read",
+  "lock": "none",
+  "destructive": false,
+  "observed": true
+ },
  "editacl": {
   "kind": "admin",
   "lock": "operation",
@@ -416,6 +422,12 @@
  "setquota": {
   "kind": "admin",
   "lock": "operation",
+  "destructive": false,
+  "observed": false
+ },
+ "snapshotarchiveestimate": {
+  "kind": "read",
+  "lock": "none",
   "destructive": false,
   "observed": false
  },

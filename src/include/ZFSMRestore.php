@@ -38,15 +38,14 @@ function zfsmArchivePoolGuid($pool,$deadline=null) {
     if(($r['code']??null)!==0||!is_string($r['output']??null)||!preg_match('/^[1-9][0-9]{0,19}$/D',$r['output'])||(strlen($r['output'])===20&&strcmp($r['output'],'18446744073709551615')>0))throw new RuntimeException('ZIP pool identity is unavailable; inspect the imported pool before retrying');
     return $r['output'];
 }
-function zfsmQueueArchive($snapshot,$selection,$guid) {
+function zfsmQueueArchive($snapshot,$selection,$guid,$count=null) {
     if($guid==='')throw new InvalidArgumentException('Reopen the snapshot before downloading');
     $ctx=zfsmExplorerContext($snapshot,$guid);
     if($ctx['readonly']!=='off')throw new RuntimeException('ZIP preparation needs temporary space on this dataset. It is read-only; individual file downloads remain available');
-    if(!is_array($selection)||!$selection||count($selection)>1000)throw new InvalidArgumentException('Select between 1 and 1000 files or folders');
-    foreach($selection as$path){zfsmExplorerPath($path);if($path==='')throw new InvalidArgumentException('Select files or folders inside the snapshot');}
+    $selection=zfsmArchiveSelection($selection,$count);
     $pool_guid=zfsmArchivePoolGuid(explode('/',$ctx['dataset'],2)[0]);
     $id=gmdate('Ymd-His').'-'.bin2hex(random_bytes(6));
-    zfsmJobAtomicWrite(zfsmRestoreManifestFile($id),$ctx+['op'=>'archive','id'=>$id,'selection'=>array_values($selection),'archive_token'=>bin2hex(random_bytes(32))]);
+    zfsmJobAtomicWrite(zfsmRestoreManifestFile($id),$ctx+['op'=>'archive','id'=>$id,'selection'=>$selection,'limit'=>ZFSM_ARCHIVE_LIMIT,'archive_token'=>bin2hex(random_bytes(32))]);
     $job=['schema'=>2,'type'=>'archive','id'=>$id,'state'=>'queued','stage'=>'planned','snapshot'=>$snapshot,'snapshot_guid'=>$ctx['snapshot_guid'],'dataset'=>$ctx['dataset'],'owner_guid'=>$ctx['dataset_guid'],'owner_pool_guid'=>$pool_guid,'owner_mountpoint'=>$ctx['destination'],'destination_identity'=>$ctx['destination_identity'],'source'=>$snapshot,'target'=>'ZIP download','staging'=>$ctx['destination'].'/.zfsm-archive-'.$id,'hold_tag'=>'zfsm_archive_'.$id,'hold_owned'=>false,'cancel_requested'=>false,'archive_removed'=>false,'ack_boot'=>zfsmBootId(),'created'=>gmdate('c'),'updated'=>gmdate('c')];
     $job=zfsmJobInitializeHistory($job);zfsmJobAtomicWrite(zfsmJobFile($id),$job);return $job;
 }

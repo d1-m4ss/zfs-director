@@ -326,3 +326,22 @@ echo json_encode(['missing'=>$missing,'pending'=>zfsmPendingJobs(),'page'=>zfsmJ
         assert.deepEqual(JSON.parse(r.text), {missing: 'Job not found', pending: [], page: [], recreated: true});
     } finally { await s.close(); }
 });
+
+test('a multi-gigabyte download updates its journal a few times per second, not once per chunk', async () => {
+    const s = await startIntegration({dependencyUsage: true});
+    try {
+        instrumentWrites(s.php);
+        instrumentDurableJobWrites(s.php);
+        resetDurableCount(s.php);
+        const r = await s.run({code: requestJob + `
+$job=zfsmRequestJobBegin('downloadsnapshotselection',['snapshot'=>'cache/__mock__/project@base']);
+file_put_contents('${COUNTER_FILE}',json_encode(['jobs'=>0]));
+$total=2000*1048576;$started=microtime(true);
+for($i=1;$i<=2000;$i++)zfsmRequestJobProgress($i*1048576,$total);
+echo json_encode(['seconds'=>microtime(true)-$started,'writes'=>json_decode(file_get_contents('${COUNTER_FILE}'),true)['jobs']]);`});
+        assert.equal(r.errors, '', r.text);
+        const out = JSON.parse(r.text);
+        assert.ok(out.writes >= 1 && out.writes <= Math.ceil(out.seconds * 4) + 2, JSON.stringify(out));
+        assert.equal(readDurableCount(s.php), 0, 'progress stays in RAM');
+    } finally { await s.close(); }
+});

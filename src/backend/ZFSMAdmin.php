@@ -179,7 +179,7 @@ try {
 			zfsmReturnAnswer(zfsmStartPoolScrub(zfsmPostString('pool'),zfsmPostString('confirmed')));
 			break;
 		case 'archivesnapshotfiles':
-			$job=zfsmQueueArchive(zfsmPostString('snapshot'),$_POST['selection']??[],zfsmPostString('snapshot_guid'));
+			$job=zfsmQueueArchive(zfsmPostString('snapshot'),$_POST['selection']??[],zfsmPostString('snapshot_guid'),$_POST['selection_count']??null);
 			$warning=null;try{zfsmStartWorker();}catch(Throwable$error){$warning='Worker did not start; ZIP remains queued';}
 			zfsmReturnAnswer(['succeeded'=>[$job['id']=>'ZIP preparation queued'],'failed'=>[],'job'=>$job,'worker_warning'=>$warning]);
 			break;
@@ -187,6 +187,13 @@ try {
 			$id=zfsmJobId(zfsmPostString('job_id'));
             $archive=zfsmReadJob($id);if(($archive['schema']??null)===2&&($archive['type']??null)==='archive')zfsmRequestJobDownloadContext($archive['snapshot']??'');
 			zfsmStreamDownload(zfsmArchiveReadRequest($id),'snapshot-'.$id.'.zip','application/zip');
+			break;
+		case 'snapshotarchiveestimate':
+			// selection_count is required here: an absent field may itself have been truncated.
+			echo json_encode(zfsmArchiveEstimate(zfsmPostString('snapshot'),$_POST['selection']??[],zfsmPostString('snapshot_guid'),zfsmPostString('selection_count')),JSON_THROW_ON_ERROR);
+			break;
+		case 'downloadsnapshotselection':
+			zfsmArchiveStream(zfsmPostString('snapshot'),$_POST['selection']??[],zfsmPostString('snapshot_guid'),zfsmPostString('selection_count'));
 			break;
 		case 'snapshotfileinfo':
 			echo json_encode(zfsmExplorerCall(zfsmExplorerContext(zfsmPostString('snapshot'),zfsmPostString('snapshot_guid'))+['op'=>'fileinfo','path'=>zfsmExplorerPath(zfsmPostString('path'))]),JSON_THROW_ON_ERROR);
@@ -199,7 +206,7 @@ try {
 			break;
 		case 'previewrestore':
 			if(zfsmPostString('snapshot_guid')==='')throw new InvalidArgumentException('Reopen the snapshot before restoring files');
-			echo json_encode(zfsmPreviewRestore(zfsmPostString('snapshot'),$_POST['selection']??[],zfsmPostString('target'),zfsmPostString('mode','new'),$request_token,zfsmPostString('snapshot_guid')),JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE|JSON_THROW_ON_ERROR);
+			echo json_encode(zfsmPreviewRestore(zfsmPostString('snapshot'),$_POST['selection']??[],zfsmPostString('target'),zfsmPostString('mode','new'),$request_token,zfsmPostString('snapshot_guid'),$_POST['selection_count']??null),JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE|JSON_THROW_ON_ERROR);
 			break;
 		case 'restoresnapshotfiles':
 			$job=zfsmQueueRestore(zfsmPostString('preview_id'),zfsmPostString('preview_token'),$request_token,zfsmPostString('confirmed'));
