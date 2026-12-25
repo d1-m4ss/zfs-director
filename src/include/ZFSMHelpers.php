@@ -189,6 +189,54 @@ function zfsmProcessInput($process, $pipes, $input, $deadline = null, $limits = 
 	return $output;
 }
 
+/**
+ * True for a rotating disk, false for flash storage, null when the block device cannot be resolved.
+ * Reads sysfs and Unraid's disks.ini only, so no disk is touched or woken.
+ */
+function zfsmDeviceRotational(string $name, string $sys, string $disks_ini, int $depth = 0): ?bool {
+	// A loop device or a zvol is backed by storage that this entry does not show.
+	if ($depth > 8 || !preg_match('/^[A-Za-z][A-Za-z0-9_-]{0,63}$/D', $name) || preg_match('/^(loop|zd)[0-9]/', $name)) return null;
+	// An Unraid array device has no sysfs link to its disk; emhttp names it in disks.ini.
+	if (preg_match('/^md([0-9]+)p1$/D', $name, $md)) {
+		$disks = is_file($disks_ini) ? (@parse_ini_file($disks_ini, true) ?: []) : [];
+		$device = null;
+		foreach ($disks as $disk) if (($disk['deviceSb'] ?? null) === $name) $device = $disk['device'] ?? null;
+		$device ??= $disks['disk'.$md[1]]['device'] ?? null;
+		return is_string($device) && $device !== '' ? zfsmDeviceRotational($device, $sys, $disks_ini, $depth + 1) : null;
+	}
+	$path = realpath($sys.'/class/block/'.$name);
+	if ($path === false) return null;
+	if (is_file($path.'/partition')) $path = dirname($path);
+	$slaves = is_dir($path.'/slaves') ? array_values(array_diff(scandir($path.'/slaves') ?: [], ['.', '..'])) : [];
+	if ($slaves) {
+		$result = false;
+		foreach ($slaves as $slave) {
+			$one = zfsmDeviceRotational($slave, $sys, $disks_ini, $depth + 1);
+			if ($one === true) return true;
+			if ($one === null) $result = null;
+		}
+		return $result;
+	}
+	$value = is_file($path.'/queue/rotational') ? trim((string)file_get_contents($path.'/queue/rotational')) : '';
+	return $value === '1' ? true : ($value === '0' ? false : null);
+}
+
+/**
+ * 'hdd' when any member rotates, 'ssd' only when every member is proven not to, otherwise 'unknown'.
+ * $devices is the newline separated member list of `zpool status`.
+ */
+function zfsmPoolMedia($devices, string $sys = '/sys', string $disks_ini = '/var/local/emhttp/disks.ini'): string {
+	$result = null;
+	foreach (explode("\n", (string)$devices) as $name) {
+		// Layout rows are not devices; a distributed spare lives on disks that are already listed.
+		if ($name === '' || preg_match('/^(mirror|raidz[1-3]?|draid[1-3]?(:[0-9]+[dcs])*|spare|replacing|indirect)-[0-9]+(-[0-9]+)?$/D', $name)) continue;
+		$one = zfsmDeviceRotational($name, $sys, $disks_ini);
+		if ($one === true) return 'hdd';
+		$result = $one === null || $result === 'unknown' ? 'unknown' : 'ssd';
+	}
+	return $result ?? 'unknown';
+}
+
 /** A failed transport must not leave a child holding the mutation lock. */
 function zfsmAbortProcess($process, $pipes) {
 	@proc_terminate($process);

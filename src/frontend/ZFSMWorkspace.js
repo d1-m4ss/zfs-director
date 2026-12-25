@@ -587,7 +587,9 @@ function zfsmCreateWorkspace(options) {
             const host=node('dialog',undefined,'zfsm-file-dialog');host.setAttribute('aria-label','Snapshot File Manager');root.append(host);explorerDialog=host;
             const close=()=>{disposeExplorer();if(tab==='files'){renderFiles(detailBody,selected());detailBody.querySelector('[aria-label="Snapshot to browse"]')?.focus({preventScroll:true});}else{renderSnapshots();[...snapshotHost.querySelectorAll('[data-file-manager]')].find(control=>control.dataset.fileManager===ctx.snapshot)?.focus({preventScroll:true});}};
             host.addEventListener('cancel',event=>{event.preventDefault();close();});
-            explorer=zfsmCreateSnapshotExplorer({host,snapshot:ctx.snapshot,snapshotGuid:String(snapshotGuid),request,getConfig:()=>config,onClose:close,onJobs:()=>navigate('jobs'),download:downloadSnapshot});explorer.snapshot=ctx.snapshot;explorer.snapshotGuid=String(snapshotGuid);explorer.updateJobs(jobs.jobs);host.showModal();host.querySelector('input[type=search]')?.focus({preventScroll:true});return;
+            explorer=zfsmCreateSnapshotExplorer({host,snapshot:ctx.snapshot,snapshotGuid:String(snapshotGuid),request,getConfig:()=>config,onClose:close,onJobs:()=>navigate('jobs'),download:downloadSnapshot,
+                // Without automatic refresh nothing may spin up disks unasked. An inventory cached without Media is unknown.
+                askBeforeRead:Number(config.refresh_interval)===0&&data?.pools?.[ctx.snapshot.split('@')[0].split('/')[0]]?.Media!=='ssd'});explorer.snapshot=ctx.snapshot;explorer.snapshotGuid=String(snapshotGuid);explorer.updateJobs(jobs.jobs);host.showModal();(host.querySelector('[data-spin-up]')||host.querySelector('input[type=search]'))?.focus({preventScroll:true});return;
         }
         openActionForm(action,ctx);
     }

@@ -99,7 +99,7 @@ async function explorer(entries=[],settings={}) {
   if(data.cmd==='restoresnapshotfiles')return {succeeded:{restore:0},failed:{},job:{id:'restore1',type:'restore',state:'queued'}};
   throw Error('Unexpected command '+data.cmd);
  };
- const app=w.zfsmCreateSnapshotExplorer({host:root,snapshot:'cache/data@base',request,download:async(data,onError)=>{downloads.push(structuredClone(data));model.downloadErrors.push(onError);},getConfig:()=>({destructive_mode:1}),onClose(){},onJobs(){}});await settle();
+ const app=w.zfsmCreateSnapshotExplorer({host:root,snapshot:'cache/data@base',request,download:async(data,onError)=>{downloads.push(structuredClone(data));model.downloadErrors.push(onError);},getConfig:()=>({destructive_mode:1}),onClose(){},onJobs(){},askBeforeRead:model.ask});await settle();
  return {instance,w,root,calls,downloads,model,app,flush:async()=>{for(const {fn} of [...timers.values()])fn();timers.clear();await settle();},timers,tick:async ms=>{for(const [id,item] of [...timers])if(item.ms===ms){timers.delete(id);item.fn();}await settle();},close:()=>{app.dispose();instance.window.close();}};
 }
 for(const count of [0,1,14,200,1001])test('top controls and page totals for '+count+' files',async()=>{
@@ -399,5 +399,40 @@ test('the size request waits as long as a folder listing, and the streamed downl
   assert.equal(f.timers.filter(t=>t.ms===120000).length,0);assert.ok(frame.isConnected);
   frame.contentDocument.body.textContent=JSON.stringify({failed:{request:'Snapshot was replaced'}});frame.dispatchEvent(new f.w.Event('load'));
   assert.match(f.root.querySelector('.zfsm-file-dialog [role=alert]').textContent,/Snapshot was replaced/);assert.equal(frame.isConnected,false);
+ }finally{f.close();}
+});
+
+const sleeping=f=>f.root.querySelector('.zfsm-explorer-sleeping');
+const sleepText='Automatic refresh is off, so this snapshot is not read until you ask. If the disks of this pool are asleep, reading the files will spin them up. This can take up to a minute.';
+test('with automatic refresh off nothing is read until the user asks, then folders open without asking',async()=>{
+ const f=await explorer([entry('folder',{type:'directory'}),entry('inside.txt',{path:'folder/inside.txt'})],{ask:true});try{
+  f.w.document.body.append(f.root);
+  assert.ok(sleeping(f));assert.equal(sleeping(f).querySelector('strong').textContent,'Files have not been read yet');assert.equal(sleeping(f).querySelector('small').textContent,sleepText);assert.ok(sleeping(f).querySelector('[data-icon="moon"]'));
+  const spin=sleeping(f).querySelector('button');assert.equal(spin.textContent,'Spin up and show files');assert.ok(spin.classList.contains('zfsm-primary'));assert.equal(spin.disabled,false);
+  for(const part of ['.zfsm-explorer-toolbar','.zfsm-explorer-controls','table'])assert.equal(f.root.querySelector(part).hidden,true,part);
+  // None of the other ways into a load may read the snapshot.
+  f.root.dispatchEvent(new f.w.KeyboardEvent('keydown',{key:'a',bubbles:true}));await f.flush();button(f.root,'Snapshot root').click();button(f.root,'Refresh files').click();f.app.setAvailable(false);f.app.setAvailable(true);
+  f.app.updateJobs([{id:'a',snapshot:'cache/data@base',type:'restore',state:'completed'}]);await settle();
+  assert.deepEqual(f.calls,[]);assert.equal(f.root.querySelector('[aria-label="Filter names"]').value,'');
+  const release=hold(f);spin.click();assert.equal(sleeping(f),null);assert.equal(loading(f).hidden,false);assert.equal(f.root.querySelector('.zfsm-explorer-toolbar').hidden,false);assert.equal(f.root.querySelector('.zfsm-explorer-controls').hidden,false);
+  assert.equal(f.w.document.activeElement,f.root.querySelector('[aria-label="Filter names"]'));release();await settle();
+  assert.equal(f.calls.length,1);assert.equal(f.calls[0].cmd,'snapshotfiles');f.model.pause=null;button(f.root,'Open folder').click();await settle();
+  assert.equal(sleeping(f),null);assert.equal(f.calls.length,2);assert.equal(f.root.querySelectorAll('tr[data-entry]').length,1);
+ }finally{f.close();}
+});
+for(const [name,settings,pool,asks]of [
+ ['hard disks',{refresh_interval:0},{Media:'hdd'},true],['an unknown disk type',{refresh_interval:0},{Media:'unknown'},true],['a cached inventory without the disk type',{refresh_interval:0},{},true],
+ ['solid state disks',{refresh_interval:0},{Media:'ssd'},false],['automatic refresh on',{refresh_interval:30},{Media:'hdd'},false],
+])test('File Manager '+(asks?'asks before reading':'reads at once')+' on '+name,async()=>{
+ const f=await workspace(settings,pool);try{
+  await f.open();const dialog=f.root.querySelector('.zfsm-file-dialog');assert.ok(dialog);
+  assert.equal(f.calls.filter(c=>c.cmd==='snapshotfiles').length,asks?0:1);assert.equal(Boolean(dialog.querySelector('.zfsm-explorer-sleeping')),asks);
+  if(asks){assert.equal(f.w.document.activeElement.textContent,'Spin up and show files');f.click('Close File Manager');await f.wait();f.root.querySelector('[data-file-manager="cache/data@selected"]').click();await f.wait();assert.ok(f.root.querySelector('.zfsm-explorer-sleeping'),'a new dialog asks again');assert.equal(f.calls.filter(c=>c.cmd==='snapshotfiles').length,0);}
+ }finally{f.close();}
+});
+test('File Manager opened from the Files tab asks too',async()=>{
+ const f=await workspace({refresh_interval:0},{Media:'hdd'});try{
+  await f.wait();f.click('cache/data');f.root.querySelector('[data-tab="files"]').click();await f.wait();const choice=f.root.querySelector('[aria-label="Snapshot to browse"]');choice.value='cache/data@selected';choice.dispatchEvent(new f.w.Event('change'));f.click('Open File Manager');await f.wait();
+  assert.ok(f.root.querySelector('.zfsm-explorer-sleeping'));assert.equal(f.calls.filter(c=>c.cmd==='snapshotfiles').length,0);
  }finally{f.close();}
 });

@@ -393,6 +393,7 @@ function zfsmCollectInventory($config, $include_snapshots, $pool) {
 	$data = array('pools' => $pools, 'devices' => array(), 'datasets' => array(), 'errors' => array());
 	foreach ($pools as $name => $info) {
 		$data['devices'][$name] = getZFSPoolDevices($name);
+		$data['pools'][$name]['Media'] = zfsmPoolMedia($data['devices'][$name]);
 		$tree = zfsmPoolDatasetTree($name, $config['dataset_exclusion'], $config['directory_listing'], $include_snapshots);
 		zfsmAttachDirectoryIdentities($tree);
 		$data['datasets'][$name] = $tree;

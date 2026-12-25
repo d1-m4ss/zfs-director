@@ -28,7 +28,7 @@
   eye:'M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7Z M15 12a3 3 0 1 0-6 0 3 3 0 0 0 6 0',
   refresh:'M20 9a8 8 0 1 0 0 7 M20 3v6h-6',up:'M12 21V4 M5 11l7-7 7 7',back:'M20 12H4 M11 5l-7 7 7 7',
   'chevron-left':'M15 5l-7 7 7 7','chevron-right':'M9 5l7 7-7 7','chevron-down':'M5 9l7 7 7-7',
-  check:'M4 4h16v16H4Z M7 12l3 3 7-7',clear:'M5 5h14v14H5Z M9 9l6 6 M15 9l-6 6',close:'M6 6l12 12 M18 6 6 18',expand:'M14 4h6v6 M20 4l-7 7 M10 20H4v-6 M4 20l7-7',
+  check:'M4 4h16v16H4Z M7 12l3 3 7-7',clear:'M5 5h14v14H5Z M9 9l6 6 M15 9l-6 6',close:'M6 6l12 12 M18 6 6 18',moon:'M20 14.5A8 8 0 1 1 9.5 4 6.5 6.5 0 0 0 20 14.5Z',expand:'M14 4h6v6 M20 4l-7 7 M10 20H4v-6 M4 20l7-7',
   details:'M5 3h14v18H5Z M8 7h8 M8 11h8 M8 15h4',space:'M12 3a9 9 0 1 0 9 9 M12 3v9h9 M16 3v5h5',
   shield:'M12 3l8 3v6c0 5-8 9-8 9s-8-4-8-9V6Z M8 12l3 3 5-6',users:'M8 3a3 3 0 1 0 0 6 3 3 0 1 0 0-6 M3 20v-5a5 5 0 0 1 10 0v5 M16 4a3 3 0 0 1 0 6 M17 13a4 4 0 0 1 4 4v3'
  };
@@ -43,7 +43,7 @@
  function bytes(value){const n=Number(value)||0;const u=['B','KiB','MiB','GiB','TiB'],p=n>0?Math.min(4,Math.floor(Math.log(n)/Math.log(1024))):0;return (n/1024**p).toLocaleString(undefined,{maximumFractionDigits:1})+' '+u[p];}
  function create(options){
   const host=options.host,snapshot=options.snapshot,events=new AbortController(),chosen=new Map();
-  let path='',hidden=false,offset=0,total=0,disposed=false,generation=0,timer=null,ready=false,guid=options.snapshotGuid||null,restoreAllowed=false,preview=null,formGeneration=0,formBusy=false,available=true,selectionOpen=false;
+  let asleep=Boolean(options.askBeforeRead),path='',hidden=false,offset=0,total=0,disposed=false,generation=0,timer=null,ready=false,guid=options.snapshotGuid||null,restoreAllowed=false,preview=null,formGeneration=0,formBusy=false,available=true,selectionOpen=false;
   const unavailableMessage='Snapshot inventory is unavailable or the snapshot disappeared. Refresh before restoring.';
   host.replaceChildren();host.classList.add('zfsm-explorer');host.tabIndex=-1;
   const top=el('header',undefined,'zfsm-explorer-header'),heading=el('h3','Snapshot File Manager'),identity=el('p',snapshot,'zfsm-muted'),notice=el('p','Read-only snapshot · Select files to download or restore.','zfsm-muted'),title=el('div');
@@ -124,14 +124,14 @@
    return removed;
   }
   function breadcrumbs(){crumbs.replaceChildren(button('Snapshot root',()=>go(''),'snapshot',undefined,'Snapshot root'));let p='';for(const part of path.split('/').filter(Boolean)){p+=(p?'/':'')+part;const dest=p;crumbs.append(el('span','/'),button(part,()=>go(dest),'folder',undefined,part));}up.disabled=!path;}
-  function syncContent(){const reviewing=Boolean(form.childElementCount);jobList.hidden=!jobDetails.open;selectionReview.hidden=!selectionOpen||jobDetails.open||reviewing;form.hidden=jobDetails.open||selectionOpen;wrap.hidden=reviewing||jobDetails.open||selectionOpen;bar.hidden=reviewing;footer.hidden=reviewing;}
+  function syncContent(){const reviewing=Boolean(form.childElementCount);jobList.hidden=!jobDetails.open;selectionReview.hidden=!selectionOpen||jobDetails.open||reviewing;form.hidden=jobDetails.open||selectionOpen;wrap.hidden=reviewing||jobDetails.open||selectionOpen;bar.hidden=reviewing||asleep;footer.hidden=reviewing||asleep;}
   function closeRestore(){invalidatePreview();form.replaceChildren();syncContent();content.scrollTop=0;}
   function openSelection(){if(!chosen.size||formBusy)return;closeRestore();jobDetails.open=false;selectionOpen=true;renderSelectionReview();syncContent();content.scrollTop=0;}
   function renderSelectionReview(){selectionReview.replaceChildren(el('h4','Selected across all folders and pages'),button('Back to files',()=>{selectionOpen=false;syncContent();count.focus({preventScroll:true});}));const list=el('ul');for(const [selected,entry]of chosen){const row=el('li'),name=el('span',selected),remove=button('Remove selected '+selected,()=>{chosen.delete(selected);syncSelection();selectionReview.querySelector('button')?.focus({preventScroll:true});},'clear',undefined,'Remove');name.prepend(icon(entry.type==='directory'?'folder':entry.type==='symlink'?'link':'file'));row.append(name,remove);list.append(row);}selectionReview.append(chosen.size?list:el('p','Nothing selected.'));}
   function go(nextPath){if(formBusy||!ready||!available)return;path=nextPath;offset=0;filter.value='';selectionOpen=false;closeRestore();filter.focus({preventScroll:true});load();}
   async function checked(fields){const answer=await options.request({...fields,...(fields.snapshot?{snapshot_guid:guid||''}:{})});if(answer.failed&&Object.keys(answer.failed).length)throw Error(Object.values(answer.failed).join('; '));return answer;}
   async function load(){
-   if(disposed)return;jobDetails.open=false;selectionOpen=false;syncContent();const mine=++generation;ready=false;refresh.disabled=true;invalidatePreview();syncAvailability();status('');startLoading();breadcrumbs();
+   if(disposed||asleep)return;jobDetails.open=false;selectionOpen=false;syncContent();const mine=++generation;ready=false;refresh.disabled=true;invalidatePreview();syncAvailability();status('');startLoading();breadcrumbs();
    const [key,direction]=sort.value.split(':');
    try{
     const answer=await checked({cmd:'snapshotfiles',snapshot,path,filter:filter.value,kind:kind.value,sort:key,direction,offset:String(offset),hidden:hidden?'1':'0'});
@@ -153,6 +153,12 @@
     status(removed?removed+' changed or missing item(s) removed from selection. Review the selection before continuing.':total?'':'No matching files in this folder.');syncSelection();
    }catch(error){if(!disposed&&mine===generation){if(/Request timed out|File request timed out/.test(error.message))showTimeout();else status(error.message,true);currentEntries=[];body.replaceChildren();syncAvailability();}}
    finally{if(!disposed&&mine===generation){stopLoading();refresh.disabled=false;syncAvailability();}}
+  }
+  // Automatic refresh is off and the disks may be asleep: nothing is read before this click.
+  function showSleeping(){
+   const panel=el('div',undefined,'zfsm-explorer-sleeping'),text=el('span');text.append(el('strong','Files have not been read yet'),el('small','Automatic refresh is off, so this snapshot is not read until you ask. If the disks of this pool are asleep, reading the files will spin them up. This can take up to a minute.'));
+   const spin=button('Spin up and show files',()=>{asleep=false;panel.remove();syncContent();filter.focus({preventScroll:true});load();});spin.className='zfsm-primary';spin.dataset.spinUp='';
+   panel.append(icon('moon'),text,spin);table.hidden=true;wrap.prepend(panel);breadcrumbs();syncContent();syncAvailability();
   }
   async function downloadFile(entry){
    if(disposed||!ready||!available||downloading.has(entry.path))return;
@@ -267,11 +273,12 @@
   sort.addEventListener('change',()=>{offset=0;load();},{signal:events.signal});
   kind.addEventListener('change',()=>{offset=0;load();},{signal:events.signal});
   host.addEventListener('keydown',event=>{
+   if(asleep)return;
    if(event.key==='Escape'&&filter.value){event.preventDefault();filter.value='';offset=0;load();return;}
    if(event.ctrlKey||event.metaKey||event.altKey||event.key.length!==1||event.target.closest('input,select,textarea')||(event.key===' '&&event.target.closest('button'))||form.contains(event.target))return;
    event.preventDefault();filter.focus({preventScroll:true});filter.value+=event.key;filter.dispatchEvent(new Event('input'));
   },{signal:events.signal});
-  filter.focus({preventScroll:true});load();return {updateJobs,dispose(){disposed=true;generation++;formGeneration++;clearTimeout(timer);clearLoaderTimers();events.abort();},setAvailable(value){available=value;syncAvailability();if(!value){invalidatePreview();status(unavailableMessage,true);}else if(result.textContent==='⚠ '+unavailableMessage)status('');},getState(){return {path,hidden,filter:filter.value,selection:[...chosen.keys()]};}};
+  if(asleep)showSleeping();else{filter.focus({preventScroll:true});load();}return {updateJobs,dispose(){disposed=true;generation++;formGeneration++;clearTimeout(timer);clearLoaderTimers();events.abort();},setAvailable(value){available=value;syncAvailability();if(!value){invalidatePreview();status(unavailableMessage,true);}else if(result.textContent==='⚠ '+unavailableMessage)status('');},getState(){return {path,hidden,filter:filter.value,selection:[...chosen.keys()]};}};
  }
  global.zfsmCreateIcon=icon;global.zfsmCreateFileIcon=fileIcon;global.zfsmCreateSnapshotExplorer=create;
 })(window);
