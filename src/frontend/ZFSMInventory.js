@@ -9,6 +9,9 @@ function createZFSMInventoryController(options) {
     let inventory = null;
     let queue = [];
     let timers = [];
+    // The first request failed; the page opened hidden; callers waiting for the queue to drain.
+    let unanswered = false, pendingOpen = false;
+    const waiting = [];
     // Browser time of the last check of each pool, of the last attempt, and pools read live in this page.
     const checked = new Map(), attempted = new Map(), live = new Set();
     const isPaused = typeof options.isPaused === 'function' ? options.isPaused : () => false;
@@ -34,7 +37,16 @@ function createZFSMInventoryController(options) {
 
     function schedule() {
         clear();
-        if (stopped || isPaused() || !inventory) return;
+        if (stopped || isPaused()) return;
+        if (!inventory) {
+            // The first answer never came: ask again. A stored request reads no disk.
+            if (!unanswered) return;
+            const set = groups.map(interval).filter(Boolean);
+            const run = () => add({stored: true});
+            run.every = set.length ? Math.min(...set) : 60000;
+            arm(run.every, run);
+            return;
+        }
         for (const name of groups) {
             if (!interval(name) || !members(name).length) continue;
             const run = () => { const pools = due(name); if (pools.length) add({pools: pools}); else schedule(); };
@@ -54,7 +66,22 @@ function createZFSMInventoryController(options) {
         if (stopped || isPaused()) return;
         queue.push(job);
         if (!busy) next();
+        // A pool that waits for its read is not current any more.
+        else if (!job.stored && options.queued) options.queued(job.pools || Object.keys(inventory?.pools || {}));
     }
+
+    // Page open and expand: solid state pools with an interval are read at once,
+    // hard disk pools only when the stored result is older than theirs.
+    function opening() {
+        pendingOpen = Boolean(document.hidden);
+        if (pendingOpen) return;
+        const pools = Object.keys(inventory?.pools || {}).filter(pool => interval(group(pool)) &&
+            (group(pool) === 'ssd' && !live.has(pool) || dueAt(pool) <= Date.now() + 999));
+        if (pools.length) add({pools: pools});
+    }
+
+    function shown() { if (pendingOpen && !document.hidden && !stopped && !isPaused()) opening(); }
+    document.addEventListener?.('visibilitychange', shown);
 
     function next() {
         let job = queue.shift();
@@ -73,9 +100,11 @@ function createZFSMInventoryController(options) {
 
     function finish() {
         busy = false;
+        if (queue.length && !stopped && !isPaused()) { next(); return; }
+        queue = [];
         options.spinner(false);
-        if (queue.length && !stopped && !isPaused()) next();
-        else { queue = []; schedule(); }
+        schedule();
+        waiting.splice(0).forEach(done => done());
     }
 
     function validate(answer) {
@@ -117,10 +146,13 @@ function createZFSMInventoryController(options) {
     function merge(answer, job) {
         const keys = ['pools', 'datasets', 'devices', 'errors'];
         const merged = {};
+        // A pool destroyed and created again under its name is another pool.
+        const recreated = (old, current) => Boolean(old) && old.Guid !== current.Guid;
         for (const key of keys) merged[key] = Object.assign({}, !answer.stored && job.pools ? inventory?.[key] : answer.data[key]);
         if (answer.stored) {
             // A stored result never replaces what this page has read itself.
             for (const pool of Object.keys(merged.pools)) {
+                if (recreated(inventory?.pools[pool], merged.pools[pool])) live.delete(pool);
                 if (!live.has(pool) || !inventory?.pools[pool]) continue;
                 merged.pools[pool] = Object.assign({}, merged.pools[pool], inventory.pools[pool]);
                 for (const key of ['datasets', 'devices']) merged[key][pool] = inventory[key][pool];
@@ -137,6 +169,12 @@ function createZFSMInventoryController(options) {
             for (const pool of Object.keys(merged.pools)) {
                 const current = answer.imported[pool];
                 if (!current) for (const key of keys) delete merged[key][pool];
+                else if (!job.pools.includes(pool) && recreated(merged.pools[pool], current)) {
+                    live.delete(pool); checked.delete(pool); attempted.delete(pool);
+                    merged.pools[pool] = Object.assign({}, current, {Media: merged.pools[pool].Media, MountPoint: '', Snapshots: null, CheckedAt: null});
+                    merged.datasets[pool] = {}; merged.devices[pool] = ''; delete merged.errors[pool];
+                    queue.push({stored: true});
+                }
                 else if (!job.pools.includes(pool)) merged.pools[pool] = Object.assign({}, merged.pools[pool], {Health: current.Health, Size: current.Size, Used: current.Used, Free: current.Free});
             }
             if (Object.keys(answer.imported).some(pool => !merged.pools[pool])) queue.push({stored: true});
@@ -153,6 +191,7 @@ function createZFSMInventoryController(options) {
         const failed = function(message) {
             if (stopped) return;
             for (const pool of asked) live.delete(pool);
+            if (!inventory) unanswered = true;
             options.failed(asked, message + ' Existing rows may be stale.');
             finish();
         };
@@ -185,7 +224,7 @@ function createZFSMInventoryController(options) {
                 for (const pool of read) checked.set(pool, Date.now());
                 options.render(inventory, true, {stored: stored, pools: settled, checked: checked});
                 finish();
-                if (stored) for (const name of groups) { const pools = due(name); if (pools.length && !document.hidden) add({pools: pools}); }
+                if (stored) opening();
             }
 
             function nextPool() {
@@ -209,10 +248,15 @@ function createZFSMInventoryController(options) {
     return {
         // Page open and expand: the stored result first, live reads only where an interval asks for them.
         load: function() { add({stored: true}); },
-        // Explicit reads: the named pools, or every pool without an argument.
-        refresh: function(pools) { if (!pools || pools.length) add({pools: pools ? [...pools] : null}); },
-        pause: function() { queue = []; clear(); },
+        // Explicit reads: the named pools, or every pool without an argument. Resolves when the queue is empty.
+        refresh: function(pools) {
+            if (!pools || pools.length) add({pools: pools ? [...pools] : null});
+            return busy ? new Promise(done => waiting.push(done)) : Promise.resolve();
+        },
+        // The page no longer treats what it read of this pool as current.
+        forget: function(pool) { live.delete(pool); },
+        pause: function() { queue = []; pendingOpen = false; clear(); },
         updateConfig: function(update) { configGeneration++; config = Object.assign({}, config, update); if (!busy && !isPaused()) schedule(); },
-        stop: function() { stopped = true; queue = []; clear(); }
+        stop: function() { stopped = true; queue = []; clear(); document.removeEventListener?.('visibilitychange', shown); }
     };
 }

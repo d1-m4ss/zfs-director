@@ -40,7 +40,7 @@ test('opening workspace refreshes once when periodic refresh is off and nothing 
   assert.equal(x.calls.some(c=>['destroydataset','snapshotdataset','renamedataset'].includes(c.cmd)),false);
   assert.match(x.root.textContent,/Updated /);
   assert.equal(x.config.refresh_hdd,0);
-  assert.equal([...x.timers.values()].some(timer=>![2500,5000].includes(timer.ms)),false,'Only Jobs and diagnostics timers remain; no inventory polling');
+  assert.equal([...x.timers.values()].some(timer=>![2500,5000].includes(timer.ms)&&!(timer.ms>590000)),false,'Only Jobs, diagnostics and the expiry of the live read (no request) remain; no inventory polling');
  }finally{x.close();}
 });
 test('cached actions stay protected until all initial inventory pages finish',async()=>{

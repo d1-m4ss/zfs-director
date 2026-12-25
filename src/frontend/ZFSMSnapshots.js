@@ -330,6 +330,7 @@
             const start = visibleSnapshots.length ? (state.page - 1) * pageSize + 1 : 0;
             const end = visibleSnapshots.length ? start + visibleSnapshots.length - 1 : 0;
             count.textContent = 'Showing ' + start + '–' + end + ' of ' + filteredSnapshots.length + ' matching snapshot' + (filteredSnapshots.length === 1 ? '' : 's') + ' (' + snapshots.length + ' total); ' + selected + ' selected across all pages';
+            count.dataset.selected = String(selected);
             for (const control of rowChecks) control.input.checked = state.selected.has(control.name);
         }
         all.addEventListener('change', function () {

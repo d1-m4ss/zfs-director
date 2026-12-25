@@ -9,33 +9,36 @@ const settle=async()=>{for(let n=0;n<120;n++)await Promise.resolve();};
 const NOW=1798000000;
 const tree=(pool,guid)=>({name:pool,type:'filesystem',guid,mountpoint:'/mnt/'+pool,used:'100',available:'900',encryption:'off',keystatus:'none',directories:[],snapshots:[{name:pool+'@one',guid:guid+'9',creation:'1'}],child:{[pool+'/data']:{name:pool+'/data',type:'filesystem',guid:guid+'1',mountpoint:'/mnt/'+pool+'/data',used:'10',available:'900',encryption:'off',keystatus:'none',directories:[],snapshots:[],child:{}}}});
 const stored={cmd:'inventory',stored:'1'};
+const RETAINED='/mnt/vault/.zfsm-restore-20261226-120000-abcdefabcdef';
 
-async function setup({hdd=0,ssd=30,ages={tank:5000,vault:7200},query='?pool=vault',jobs=[],media={tank:'ssd',vault:'hdd'},hidden=false,answers={},protection=false,collapsible=false}={}){
- const dom=new JSDOM('<main id="root"></main>',{url:'http://fixture.local/'+query,runScripts:'outside-only',pretendToBeVisual:!hidden}),w=dom.window,root=w.document.querySelector('main');
+async function setup({hdd=0,ssd=30,ages={tank:5000,vault:7200},query='?pool=vault',jobs=[],media={tank:'ssd',vault:'hdd'},hidden=false,answers={},protection=false,collapsible=false,failStored=false,retained=false}={}){
+ const dom=new JSDOM('<main id="root"></main>',{url:'http://fixture.local/'+query,runScripts:'outside-only',pretendToBeVisual:true}),w=dom.window,root=w.document.querySelector('main');
+ if(hidden)Object.defineProperty(w.document,'hidden',{configurable:true,get:()=>true});
  const timers=new Map(),calls=[];let sequence=0;
  w.setTimeout=(fn,ms)=>{timers.set(++sequence,{fn,ms});return sequence;};w.clearTimeout=id=>timers.delete(id);
  w.matchMedia=()=>({matches:false,addEventListener(){},removeEventListener(){}});w.scrollTo=()=>{};w.ResizeObserver=class{observe(){}disconnect(){}};
  w.zfsmFormatDateTime=()=>'26-12-2026 20:06';w.zfsmFormatTime=()=>'20:06';installDialogs(w);
  for(const name of ['ZFSMInventory','ZFSMForms','ZFSMSnapshots','ZFSMExplorer','ZFSMPoolView','ZFSMOverview',...(protection?['ZFSMProtection']:[]),'ZFSMWorkspace'])w.eval(readFileSync('src/frontend/'+name+'.js','utf8'));
- const state={ages:{...ages},fail:false,hold:null,guids:{tank:'2',vault:'3'}};
+ const state={ages:{...ages},fail:false,failStored,hold:null,guids:{tank:'2',vault:'3'}};
  const answer=(names,isStored)=>{
   const data={pools:{},datasets:{},devices:{},errors:{}};
   for(const name of names){
    const age=isStored?state.ages[name]:0,known=age!==null&&age!==undefined;
    data.pools[name]={Health:'ONLINE',Size:1000,Used:100,Media:media[name],MountPoint:known?'/mnt/'+name:'',Snapshots:known?1:null,CheckedAt:known?NOW-age:null};
-   data.datasets[name]=known?tree(name,state.guids[name]):{};data.devices[name]=name+'-disk';
+   data.datasets[name]=known?tree(name,state.guids[name]):{};data.pools[name].Guid=state.guids[name];
+   if(known&&retained&&name==='vault')data.datasets[name].directories=[RETAINED];data.devices[name]=name+'-disk';
   }
   return data;
  };
  const request=async fields=>{
   calls.push(structuredClone(fields));
   if(fields.cmd==='inventory'){
-   if(state.fail)throw Error('simulated timeout');
+   if(state.fail||state.failStored&&fields.stored)throw Error('simulated timeout');
    if(state.hold&&!fields.stored)await state.hold;
    const all=Object.keys(state.ages),names=fields.pools?fields.pools.filter(name=>all.includes(name)):all;
    if(fields.stored)return {op:'getAll',stored:true,now:NOW,data:answer(all,true)};
    for(const name of names)state.ages[name]=0;
-   return {op:'getAll',now:NOW,data:answer(names,false),...(fields.pools?{imported:Object.fromEntries(all.map(name=>[name,{Health:'ONLINE',Size:1000,Used:100}]))}:{})};
+   return {op:'getAll',now:NOW,data:answer(names,false),...(fields.pools?{imported:Object.fromEntries(all.map(name=>[name,{Health:'ONLINE',Size:1000,Used:100,Guid:state.guids[name]}]))}:{})};
   }
   if(fields.cmd==='pooldiagnostics')throw Error('unavailable');
   if(fields.cmd==='conversionjobs')return {jobs:structuredClone(jobs),worker_running:true,counts:{active:jobs.filter(j=>['queued','running'].includes(j.state)).length}};
@@ -53,6 +56,8 @@ async function setup({hdd=0,ssd=30,ages={tank:5000,vault:7200},query='?pool=vaul
  return {w,root,app,calls,state,timers,click,byText,inventory,reads,jobs,
   status:()=>root.querySelector('.zfsm-refresh-status').textContent,
   notice:()=>root.querySelector('.zfsm-stored-notice'),
+  async later(ms){const now=w.Date.now;w.Date.now=()=>now()+ms;},
+  async visibility(value){Object.defineProperty(w.document,'hidden',{configurable:true,get:()=>value});w.document.dispatchEvent(new w.Event('visibilitychange'));await settle();},
   async fire(){for(const [id,timer] of [...timers]){timers.delete(id);timer.fn();}await settle();},
   close(){app.stop();w.close();}};
 }
@@ -102,12 +107,29 @@ test('freshness is per pool: a stored hard disk pool does not block a fresh soli
  }finally{x.close();}
 });
 
-test('a recent stored result of an automatically refreshed pool waits for its interval without a notice',async()=>{
+test('opening reads a solid state pool with an interval at once, not after the interval',async()=>{
  const x=await setup({ages:{tank:10,vault:7200},query:'?pool=tank'});try{
+  assert.deepEqual(x.inventory(),[stored,{cmd:'inventory',pools:['tank']}]);
+  assert.equal(x.notice(),null);assert.equal(x.root.querySelector('[data-section=create]').disabled,false);
+  assert.equal([...x.timers.values()].filter(t=>t.ms===30000).length,1);
+ }finally{x.close();}
+});
+
+test('opening reads an automatically refreshed hard disk pool only when the result is older than the interval',async()=>{
+ const x=await setup({hdd:300,ssd:0,ages:{tank:10,vault:60}});try{
   assert.deepEqual(x.inventory(),[stored]);
-  assert.equal(x.notice(),null);assert.match(x.status(),/^Last checked just now/);
-  assert.equal(x.root.querySelector('[data-section=create]').disabled,true,'stored data never allows a change');
-  assert.equal([...x.timers.values()].filter(t=>t.ms===20000).length,1);
+  assert.match(x.notice().textContent,/^Showing the last check\./);assert.ok(x.byText('Refresh pool'));
+ }finally{x.close();}
+ const old=await setup({hdd:300,ssd:0,ages:{tank:10,vault:400}});try{
+  assert.deepEqual(old.inventory(),[stored,{cmd:'inventory',pools:['vault']}]);
+ }finally{old.close();}
+});
+
+test('a tab opened hidden reads what is due when it is first shown',async()=>{
+ const x=await setup({hidden:true,ages:{tank:10,vault:7200}});try{
+  assert.deepEqual(x.inventory(),[stored]);
+  await x.visibility(false);assert.deepEqual(x.inventory(),[stored,{cmd:'inventory',pools:['tank']}]);
+  await x.visibility(true);await x.visibility(false);assert.equal(x.inventory().length,2,'only the first time');
  }finally{x.close();}
 });
 
@@ -133,10 +155,10 @@ test('a pool that was never checked explains itself and reads only on Check now'
 
 test('each media group has its own timer and nothing is read while the page is hidden',async()=>{
  const x=await setup({hdd:300,ssd:30,ages:{tank:10,vault:60}});try{
-  assert.deepEqual(x.inventory(),[stored]);
-  assert.deepEqual([...x.timers.values()].map(t=>t.ms).filter(ms=>ms>5000).sort((a,b)=>a-b),[20000,240000]);
+  assert.deepEqual(x.inventory(),[stored,{cmd:'inventory',pools:['tank']}]);
+  assert.deepEqual([...x.timers.values()].map(t=>t.ms).filter(ms=>ms>5000).sort((a,b)=>a-b),[30000,240000]);
   Object.defineProperty(x.w.document,'hidden',{configurable:true,get:()=>true});
-  await x.fire();assert.equal(x.inventory().length,1);
+  await x.fire();assert.equal(x.inventory().length,2);
   Object.defineProperty(x.w.document,'hidden',{configurable:true,get:()=>false});
   const hidden=[...x.timers].find(([,t])=>t.ms===30000);assert.ok(hidden,'the SSD group waits a full interval again');
   x.timers.delete(hidden[0]);const now=x.w.Date.now;x.w.Date.now=()=>now()+30000;hidden[1].fn();await settle();
@@ -224,8 +246,12 @@ test('the policy screens name only the pools already read, and everything on Ref
   assert.ok(asked().length);for(const call of asked())assert.equal(call.stored,'1');
   await x.click('[data-section=datasets]');await x.click('[data-section=protection]');
   assert.deepEqual(asked().at(-1),{cmd:'protectiondata',stored:'1',pools:['tank']});
-  await x.click('[aria-label=Refresh]');assert.deepEqual(asked().at(-1),{cmd:'protectiondata'});
   assert.deepEqual(x.reads('vault'),[]);
+  // Refresh on this screen reads the sleeping pool for the page and the server, so it stays read.
+  await x.click('[aria-label=Refresh]');assert.deepEqual(asked().at(-1),{cmd:'protectiondata'});
+  assert.deepEqual(x.reads('vault'),[{cmd:'inventory',pools:['vault']}]);
+  await x.click('[data-section=datasets]');await x.click('[data-section=protection]');
+  assert.deepEqual(asked().at(-1),{cmd:'protectiondata',stored:'1',pools:['tank','vault']});
  }finally{x.close();}
 });
 
@@ -256,5 +282,242 @@ test('a pool that left and came back is not current until it is read',async()=>{
   x.state.ages.vault=7200;await x.click('[aria-label=Refresh]');
   await x.click('[data-pool=vault]');
   assert.match(x.status(),/^Last checked/);assert.equal(x.root.querySelector('[data-section=create]').disabled,true);
+ }finally{x.close();}
+});
+
+test('a failed first request shows the error and is retried every minute when no interval is set',async()=>{
+ const x=await setup({ssd:0,failStored:true});try{
+  assert.match(x.status(),/^Stale data — last successful refresh unknown\..*simulated timeout/);
+  assert.equal(x.root.querySelector('.zfsm-refresh-status').getAttribute('role'),'alert');
+  assert.equal(x.root.querySelector('[aria-label=Refresh]').disabled,false);
+  const retry=()=>[...x.timers.values()].filter(t=>t.ms===60000);
+  assert.equal(retry().length,1);
+  await x.fire();assert.deepEqual(x.inventory(),[stored,stored]);assert.equal(retry().length,1,'and again after a second failure');
+  x.state.failStored=false;await x.fire();
+  assert.equal(x.inventory().length,3);assert.ok(x.root.querySelector('[data-node="vault/data"]'));assert.equal(retry().length,0);
+  assert.match(x.status(),/^Last checked/);
+ }finally{x.close();}
+});
+
+test('a failed first request is retried at the shortest interval, and Refresh works before it',async()=>{
+ const x=await setup({hdd:300,failStored:true});try{
+  assert.equal([...x.timers.values()].filter(t=>t.ms===30000).length,1);
+  await x.click('[aria-label=Refresh]');
+  assert.deepEqual(x.inventory().at(-1),{cmd:'inventory'});assert.ok(x.root.querySelector('[data-node="vault/data"]'));
+  assert.equal(x.status(),'Updated 20:06');
+ }finally{x.close();}
+});
+
+test('a pool waiting in the queue for its refresh after a change is not current',async()=>{
+ const x=await setup({ssd:0,answers:{snapshotdataset:()=>({succeeded:{'vault@x':'Created'},failed:{}})}});try{
+  x.byText('Refresh pool').click();await settle();
+  await x.click('[data-pool=tank]');
+  let release;x.state.hold=new Promise(resolve=>release=resolve);
+  await x.click('[aria-label=Refresh]');
+  await x.click('[data-pool=vault]');await x.click('[data-tab=actions]');
+  [...x.root.querySelectorAll('button')].find(b=>b.getAttribute('aria-label')==='Take snapshot').click();await settle();
+  const form=x.root.querySelector('.zfsm-form');form.dispatchEvent(new x.w.Event('submit',{bubbles:true,cancelable:true}));await settle();
+  form.querySelector('[data-confirm-operation]')?.click();await settle();
+  assert.ok(x.calls.some(c=>c.cmd==='snapshotdataset'));
+  await x.click('[aria-label="Close action"]');
+  for(const label of mutations)assert.equal(disabled(x,label),true,label);
+  assert.equal(x.root.querySelector('[data-section=create]').disabled,true);
+  x.state.hold=null;release();await settle();
+  assert.deepEqual(x.inventory().at(-1),{cmd:'inventory',pools:['vault']});
+  assert.equal(disabled(x,'Take snapshot'),false);
+ }finally{x.close();}
+});
+
+test('a pool recreated under the same name is not shown with the old live tree',async()=>{
+ const x=await setup({ssd:0});try{
+  x.byText('Refresh pool').click();await settle();
+  await x.click('[data-pool=tank]');
+  x.state.guids.vault='8';x.state.ages.vault=null;
+  await x.click('[aria-label=Refresh]');
+  assert.deepEqual(x.inventory().at(-1),stored);
+  await x.click('[data-pool=vault]');
+  assert.ok(x.root.querySelector('.zfsm-unchecked'),'the old datasets and live state are gone');
+ }finally{x.close();}
+});
+
+test('a stored answer about a recreated pool replaces what the page read before',async()=>{
+ const x=await setup({ssd:0,collapsible:true,query:''});try{
+  await x.click('[data-pool=vault]');x.byText('Refresh pool').click();await settle();
+  x.state.guids.vault='8';x.state.ages.vault=7200;
+  await x.click('[data-collapse-toggle]');await x.click('[data-collapse-toggle]');
+  assert.match(x.status(),/^Last checked 2 h ago/);assert.ok(x.notice());
+  assert.equal(x.root.querySelector('[data-section=create]').disabled,true);
+ }finally{x.close();}
+});
+
+const fresh=x=>x.root.querySelector('[data-section=create]').disabled===false;
+async function readVault(options={}){const x=await setup({ssd:0,...options});x.byText('Refresh pool').click();await settle();assert.ok(fresh(x));return x;}
+
+test('a hard disk pool without refresh stops being current ten minutes after its read',async()=>{
+ const x=await readVault();try{
+  await x.later(599000);await x.fire();assert.ok(fresh(x));
+  await x.later(2000);const before=x.calls.length;await x.fire();
+  assert.equal(fresh(x),false);assert.ok(x.notice());assert.match(x.status(),/^Last checked 10 min ago/);
+  for(const tab of ['properties','snapshots','actions','overview'])await x.click('[data-tab='+tab+']');
+  assert.deepEqual(x.calls.slice(before).filter(c=>c.cmd!=='conversionjobs'&&c.cmd!=='pooldiagnostics'),[],'expiry and navigation read nothing');
+ }finally{x.close();}
+});
+
+test('the age is checked when the page is used, also if no timer ran',async()=>{
+ const x=await readVault();try{
+  await x.click('[data-tab=actions]');await x.later(601000);const before=x.calls.length;
+  await x.click('[aria-label="Take snapshot"]');
+  assert.equal(x.root.querySelector('dialog[open]'),null);assert.ok(x.notice());assert.equal(fresh(x),false);
+  assert.deepEqual(x.calls.slice(before).filter(c=>c.cmd==='getdatasetproperties'),[]);
+ }finally{x.close();}
+});
+
+test('a solid state or automatically refreshed pool does not expire',async()=>{
+ const x=await setup({ssd:0,query:'?pool=tank'});try{
+  await x.click('[aria-label=Refresh]');await x.later(3600000);await x.fire();await x.click('[data-pool=tank]');
+  assert.ok(fresh(x));
+ }finally{x.close();}
+});
+
+test('an open dialog keeps the pool current until it is closed',async()=>{
+ const x=await readVault();try{
+  await x.click('[data-tab=actions]');await x.click('[aria-label="Take snapshot"]');
+  await x.later(601000);await x.fire();assert.ok(fresh(x));
+  await x.click('[aria-label="Close action"]');
+  assert.equal(fresh(x),false);assert.ok(x.notice());
+ }finally{x.close();}
+});
+
+test('ticked snapshot rows keep the pool current until they are cleared',async()=>{
+ const x=await readVault();try{
+  await x.click('[data-tab=snapshots]');
+  const box=()=>x.root.querySelector('.zfsm-snapshot-table tbody input[type=checkbox]');
+  box().click();await settle();await x.later(601000);await x.fire();assert.ok(fresh(x));
+  box().click();await settle();assert.equal(fresh(x),false);assert.ok(x.notice());
+ }finally{x.close();}
+});
+
+test('an unsaved inline property edit keeps the pool current',async()=>{
+ const x=await readVault({answers:{}});try{
+  await x.click('[data-tab=properties]');
+  const control=x.root.querySelector('.zfsm-property-field input, .zfsm-property-field select');assert.ok(control);
+  control.dispatchEvent(new x.w.Event('input',{bubbles:true}));
+  await x.later(601000);await x.fire();assert.ok(fresh(x));
+  await x.click('[data-tab=overview]');assert.equal(fresh(x),false);
+ }finally{x.close();}
+});
+
+test('the retained files of a restore are read once per read of their pool',async()=>{
+ const x=await setup({ssd:0,retained:true,answers:{restoreinfo:()=>({directory:RETAINED})}});try{
+  x.byText('Refresh pool').click();await settle();
+  await x.click('[data-section=jobs]');x.byText('Show recovery files').click();await settle();
+  await x.click('[data-node="'+RETAINED+'"]');await x.click('[data-tab=actions]');
+  const asked=()=>x.calls.filter(c=>c.cmd==='restoreinfo').length;
+  assert.equal(asked(),1);
+  await x.click('[data-pool=tank]');await x.click('[aria-label=Refresh]');await x.click('[data-pool=vault]');
+  await x.click('[data-node="'+RETAINED+'"]');await x.click('[data-tab=actions]');
+  assert.equal(asked(),1,'another pool was operated on');
+  assert.match(x.root.querySelector('[data-retained-restore]').textContent,/Files replaced by a restore .*Delete them when you no longer need them\./);
+  await x.click('[aria-label=Refresh]');assert.equal(asked(),2);
+ }finally{x.close();}
+});
+
+test('after a scheduled job marked a pool stale, expanding shows the newer stored result',async()=>{
+ const job={id:'20261226-120000-000000000001',type:'replication',trigger:'schedule',source:'vault/data',target:'vault/backup',state:'running',actions:{}};
+ const x=await setup({ssd:0,jobs:[job],collapsible:true,query:''});try{
+  await x.click('[data-pool=vault]');x.byText('Refresh pool').click();await settle();
+  x.jobs[0].state='completed';
+  const poll=[...x.timers].find(([,t])=>t.ms===2500);x.timers.delete(poll[0]);poll[1].fn();await settle();
+  assert.ok(x.notice());
+  x.state.ages.vault=120;await x.click('[data-collapse-toggle]');await x.click('[data-collapse-toggle]');
+  assert.match(x.status(),/^Last checked 2 min ago/);
+ }finally{x.close();}
+});
+
+for(const [field,value] of [['exclusion','data']])test('saving a changed '+field+' leaves a read hard disk pool as the last check',async()=>{
+ const x=await readVault({answers:{saveconfig:()=>({succeeded:{config:'Saved'},failed:{}}),validatesettings:()=>({valid:true,errors:{}})}});try{
+  await x.click('[data-section=settings]');
+  const general=x.root.querySelector('.zfsm-general-settings');general.open=true;general.dispatchEvent(new x.w.Event('toggle'));await settle();
+  const control=x.root.querySelector('[name='+field+']');assert.ok(control,field);control.value=value;
+  control.dispatchEvent(new x.w.Event('input',{bubbles:true}));control.dispatchEvent(new x.w.Event('change',{bubbles:true}));await settle();
+  const form=control.closest('form');form.dispatchEvent(new x.w.Event('submit',{bubbles:true,cancelable:true}));await settle();
+  x.root.querySelector('[data-confirm-operation]')?.click();await settle();
+  assert.ok(x.calls.some(c=>c.cmd==='saveconfig'),'saved');
+  await x.click('[data-section=datasets]');
+  assert.equal(fresh(x),false);assert.ok(x.notice());
+  assert.deepEqual(x.reads('vault').filter(c=>c.cmd!=='getdatasetproperties'),[{cmd:'inventory',pools:['vault']}],'only the read the user asked for');
+  assert.equal(x.calls.filter(c=>c.cmd==='getdatasetproperties'&&c.zdataset==='vault').length,1,'the stored pool is not read for its overview');
+ }finally{x.close();}
+});
+
+const definitions={policy:{id:'a1',owner:'managed',name:'Vault',dataset:'vault/data',enabled:true,schedule:'* * * * *',hourly:24,daily:7,weekly:0,monthly:0,yearly:0,frequently:0,hourly_min:0,daily_hour:3,daily_min:0,autosnap:true,autoprune:false,dataset_present:null},
+ replication:{id:'b1',owner:'managed',name:'Copy',source:'vault/data',target:'vault/backup',mode:'local',schedule:'0 * * * *',enabled:true}};
+async function protectionScreen(section,extra={}){
+ let x;const read=()=>x?.state.ages.vault===0;
+ x=await setup({ssd:0,protection:true,query:'?section='+section,...extra,answers:{
+  protectiondetect:()=>({installed:true,enabled:true,compatible:true,visible:true,state:'healthy',issues:[],sanoid:{},syncoid:{},configuration_status:{}}),
+  protectiondata:()=>({datasets:[{name:'tank',guid:'2'},...(read()?[{name:'vault',guid:'3'},{name:'vault/data',guid:'31'}]:[])],unchecked:read()?[]:['vault'],stored:[],
+   policies:[definitions.policy],replications:[definitions.replication],templates:{},jobs:[],credentials:[],issues:[],scheduler:{external:[],issues:[]},snapshot_defaults:{}}),
+  protectionpolicypreview:()=>({preview_id:'p',token:'t',review:{}})}});
+ return x;
+}
+const dialog=x=>x.root.querySelector('dialog[open]');
+const inDialog=(x,label)=>[...dialog(x).querySelectorAll('button')].find(b=>b.textContent===label);
+
+test('a saved policy on a pool that was not checked can be edited',async()=>{
+ const x=await protectionScreen('protection');try{
+  x.byText('Edit').click();await settle();
+  assert.equal(dialog(x).querySelector('[name=dataset]').value,'vault/data');
+  inDialog(x,'Review changes').click();await settle();
+  assert.ok(x.calls.some(c=>c.cmd==='protectionpolicypreview'&&c.data.dataset==='vault/data'),dialog(x).textContent);
+  assert.deepEqual(x.reads('vault').filter(c=>c.cmd==='inventory'),[]);
+ }finally{x.close();}
+});
+
+test('a saved replication from a pool that was not checked can be edited',async()=>{
+ const x=await protectionScreen('replication');try{
+  x.byText('Edit').click();await settle();
+  inDialog(x,'Next').click();await settle();
+  assert.ok(dialog(x).querySelector('[name=target_parent]'),'the destination step opens: '+dialog(x).textContent);
+ }finally{x.close();}
+});
+
+test('a new policy says which pool was not checked and reads it on Check now',async()=>{
+ const x=await protectionScreen('protection');try{
+  x.byText('New policy').click();await settle();
+  assert.match(dialog(x).textContent,/vault: This pool has not been checked since the server started/);
+  inDialog(x,'Check now').click();await settle();
+  assert.deepEqual(x.reads('vault').filter(c=>c.cmd==='inventory'),[{cmd:'inventory',pools:['vault']}]);
+  assert.ok(dialog(x),'the editor stays open');
+  assert.ok([...dialog(x).querySelector('[name=dataset]').options].some(o=>o.value==='vault/data'));
+  assert.doesNotMatch(dialog(x).textContent,/has not been checked/);
+  assert.deepEqual(x.calls.filter(c=>c.cmd==='protectiondata').at(-1),{cmd:'protectiondata',stored:'1',pools:['vault']});
+ }finally{x.close();}
+});
+
+test('actions behind the result dialog are usable again once the pool was read',async()=>{
+ const x=await setup({query:'?pool=tank',answers:{snapshotdataset:()=>({succeeded:{'tank@x':'Created'},failed:{}})}});try{
+  await x.click('[data-tab=actions]');await x.click('[aria-label="Take snapshot"]');
+  const form=x.root.querySelector('.zfsm-form');form.dispatchEvent(new x.w.Event('submit',{bubbles:true,cancelable:true}));await settle();
+  form.querySelector('[data-confirm-operation]')?.click();await settle();
+  assert.ok(x.calls.some(c=>c.cmd==='snapshotdataset'));assert.ok(x.root.querySelector('dialog[open]'));
+  await x.click('[aria-label="Close action"]');
+  assert.equal(disabled(x,'Take snapshot'),false);
+ }finally{x.close();}
+});
+
+test('a queued read dropped by collapsing leaves its pool to the stored result',async()=>{
+ const x=await setup({ssd:0,query:'',collapsible:true,answers:{snapshotdataset:()=>({succeeded:{'vault@x':'Created'},failed:{}})}});try{
+  await x.click('[data-pool=vault]');x.byText('Refresh pool').click();await settle();
+  await x.click('[data-pool=tank]');
+  let release;x.state.hold=new Promise(resolve=>release=resolve);
+  await x.click('[aria-label=Refresh]');
+  await x.click('[data-pool=vault]');await x.click('[data-tab=actions]');await x.click('[aria-label="Take snapshot"]');
+  const form=x.root.querySelector('.zfsm-form');form.dispatchEvent(new x.w.Event('submit',{bubbles:true,cancelable:true}));await settle();
+  form.querySelector('[data-confirm-operation]')?.click();await settle();
+  await x.click('[aria-label="Close action"]');await x.click('[data-collapse-toggle]');
+  x.state.hold=null;release();await settle();
+  x.state.ages.vault=120;await x.click('[data-collapse-toggle]');
+  assert.match(x.status(),/^Last checked 2 min ago/);assert.ok(x.notice());
  }finally{x.close();}
 });

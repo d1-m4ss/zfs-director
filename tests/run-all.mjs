@@ -52,6 +52,7 @@ steps.push({name: 'release-script', build: async () => ['python3', ['tests/relea
 steps.push({name: 'gui:run', build: async () => [process.execPath, ['tests/gui/run.mjs']]});
 steps.push({name: 'integration:run', build: async () => [process.execPath, ['tests/integration/run.mjs']]});
 for (const script of GUI_SCRIPTS) steps.push({name: 'gui:' + script, build: async () => [process.execPath, ['tests/gui/' + script + '.mjs']]});
+steps.push({name: 'gui:policy-workflows-saving', build: async () => [process.execPath, ['tests/gui/policy-workflows.mjs', '--saving']]});
 for (const script of INTEGRATION_SCRIPTS) steps.push({name: 'integration:' + script, build: async () => [process.execPath, ['tests/integration/' + script + '.mjs']]});
 
 function runStep(name, cmd, args) {

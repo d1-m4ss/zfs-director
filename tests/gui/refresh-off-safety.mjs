@@ -40,6 +40,21 @@ try{
   const mutations=commands.filter(cmd=>!['inventory','inventorysnapshots','conversionjobs','pooldiagnostics','getdatasetproperties'].includes(cmd));assert.deepEqual(mutations,[]);
   return {inventory_requests:3,guard_before_retry:'blocked',guard_after_retry:'enabled',mutations:0};
  });
+ await record('no rows before the first successful answer',async()=>{
+  await fresh({cached:true});let reject=true;await page.route(mock.url+'/mock/admin',route=>reject&&new URLSearchParams(route.request().postData()).get('cmd')==='inventory'?route.abort('failed'):route.continue());
+  await page.goto(mock.url);await page.locator('.zfsm-refresh-status').filter({hasText:'Stale data'}).waitFor();await settled();
+  assert.equal(await page.locator('[data-node]').count(),0);assert.equal(await page.getByRole('button',{name:'Destroy dataset',exact:true}).count(),0);
+  reject=false;await page.getByRole('button',{name:'Refresh',exact:true}).click();await page.locator('[data-node="'+project+'"]').waitFor();
+  return {rows_before_success:0};
+ });
+ if(refreshInterval===0)await record('stored data without refresh: no live read on open, one per explicit refresh',async()=>{
+  await fresh({cached:true});const live=[];page.on('request',request=>{if(request.method()!=='POST')return;const fields=new URLSearchParams(request.postData());if(['inventory','inventorysnapshots'].includes(fields.get('cmd'))&&!fields.get('stored'))live.push(fields.get('cmd'));});
+  await page.route(mock.url+'/mock/admin',async route=>{const fields=new URLSearchParams(route.request().postData());if(fields.get('cmd')!=='inventory'||!fields.get('stored'))return route.continue();const response=await route.fetch(),body=await response.json();body.stored=true;body.now=7260;for(const pool of Object.values(body.data.pools))pool.CheckedAt=60;await route.fulfill({response,json:body});});
+  await page.goto(mock.url);await select();await settled();assert.deepEqual(live,[]);
+  await page.getByRole('button',{name:'Refresh pool',exact:true}).click();await settled();assert.equal(live.length,1);
+  await page.getByRole('button',{name:'Refresh',exact:true}).click();await settled();assert.equal(live.length,2);
+  return {live_reads_on_open:0,explicit_refreshes:2,live_reads:2};
+ });
  await record('idle for three virtual minutes follows the requested refresh profile',async()=>{
   await fresh();await page.clock.install();await page.goto(mock.url);await select();await settled();for(let i=0;i<50&&!commands.includes('conversionjobs');i++)await page.waitForTimeout(100);assert.ok(commands.includes('conversionjobs'),'Jobs must load before the idle period');
   const poll=page.waitForResponse(response=>response.url()===mock.url+'/mock/admin'&&new URLSearchParams(response.request().postData()).get('cmd')==='conversionjobs'),inventory=refreshInterval===0?null:page.waitForResponse(response=>response.url()===mock.url+'/mock/admin'&&new URLSearchParams(response.request().postData()).get('cmd')==='inventory');await page.clock.fastForward(180000);await poll;if(inventory){await inventory;await settled();}
