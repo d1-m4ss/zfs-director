@@ -222,7 +222,7 @@ function runProcess($command, $args = array(), $stdin = null, $separateError = f
 		return array('code' => ZFSM_ERR_UNABLE_TO_CREATE_PROC, 'output' => 'Unable to start '.basename($command));
 	}
 
-	$output = ''; $captured_error = ''; $code = -1;
+	$output = ''; $captured_error = ''; $code = -1; $output_overflow = false;
 	try {
 		if ($separateError) {
 			// Drain stdout and stderr concurrently with bounded memory. stderr is
@@ -243,7 +243,7 @@ function runProcess($command, $args = array(), $stdin = null, $separateError = f
 					if ($chunk === false) throw new RuntimeException('Unable to read process output');
 					if ($chunk === '') continue;
 					if ($pipe === $pipes[1]) {
-						if (strlen($output) + strlen($chunk) > $out_limit) throw new RuntimeException('Process output exceeds the supported size');
+						if (strlen($output) + strlen($chunk) > $out_limit) { $output_overflow = true; throw new RuntimeException('Process output exceeds the supported size'); }
 						$output .= $chunk;
 					} elseif (strlen($captured_error) < $err_limit) {
 						$captured_error .= substr($chunk, 0, $err_limit - strlen($captured_error));
@@ -265,7 +265,7 @@ function runProcess($command, $args = array(), $stdin = null, $separateError = f
 					if ($chunk === false) throw new RuntimeException('Unable to read process output');
 					if ($chunk === '') break;
 					if ($index === 1) {
-						if (strlen($output) + strlen($chunk) > $out_limit) throw new RuntimeException('Process output exceeds the supported size');
+						if (strlen($output) + strlen($chunk) > $out_limit) { $output_overflow = true; throw new RuntimeException('Process output exceeds the supported size'); }
 						$output .= $chunk;
 					} elseif (strlen($captured_error) < $err_limit) {
 						$captured_error .= substr($chunk, 0, $err_limit - strlen($captured_error));
@@ -287,6 +287,10 @@ function runProcess($command, $args = array(), $stdin = null, $separateError = f
 		}
 	} catch (Throwable $error) {
 		if (is_resource($process)) zfsmAbortProcess($process, $pipes);
+		if ($output_overflow) {
+			if ($inventory_deadline !== null) throw new RuntimeException('ZFS inventory output exceeds the supported size; output rejected');
+			return ['code'=>ZFSM_ERR_UNABLE_TO_CREATE_PROC, 'output'=>'Process stdout exceeded the supported size; output rejected'];
+		}
 		if ($inventory_deadline !== null) throw new RuntimeException('ZFS inventory transport failed or timed out');
 		// Native output and input may contain key material; expose no payload.
 		return ['code'=>ZFSM_ERR_UNABLE_TO_CREATE_PROC, 'output'=>'Unable to communicate with '.basename($command)];

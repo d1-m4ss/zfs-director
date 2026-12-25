@@ -42,7 +42,7 @@ function zfsmExplorerContext($snapshot,$expected_guid='') {
 }
 /** Safe link policy: relative only, stays inside the snapshot root, no reserved metadata paths. */
 function zfsmValidateLinkTargetPath($path,$target) {
-    if (!is_string($target) || $target==='' || strlen($target)>4096 || $target[0]==='/' || str_contains($target,'\\') || preg_match('/^[A-Za-z]:/',$target) || !preg_match('//u',$target) || str_contains($target,"\0")) return false;
+    if (!is_string($target) || $target==='' || strlen($target)>4096 || $target[0]==='/' || !preg_match('//u',$target) || str_contains($target,"\0")) return false;
     $stack=[];
     $dir=explode('/',$path); array_pop($dir);
     foreach ($dir as $part) { if ($part===''||$part==='.') continue; if ($part==='..') { if (!$stack) return false; array_pop($stack); } else $stack[]=$part; }
@@ -50,7 +50,6 @@ function zfsmValidateLinkTargetPath($path,$target) {
         if ($part===''||$part==='.') continue;
         if ($part==='..') { if (!$stack) return false; array_pop($stack); continue; }
         if ($part==='.zfs' || preg_match('/^\.zfsm-(restore|archive)-/',$part)) return false;
-        if (preg_match('/[\x00-\x1F\x7F<>:"|?*]/',$part) || preg_match('/[ .]$/',$part) || preg_match('/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i',$part)) return false;
         $stack[]=$part;
     }
     return true;

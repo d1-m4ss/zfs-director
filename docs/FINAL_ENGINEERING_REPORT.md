@@ -161,6 +161,43 @@ toctou/publication/archive checks, special-target refusal and SSH stderr fix wit
 other blocking defect. Final reviewer state: no unresolved BLOCKER/HIGH; MEDIUM residual
 risk documented; LOW fixes re-tested by native/PHP suites and real-ZFS scenarios.
 
+### 7.4 Pre-close branch check after `63d813a`
+
+The user-requested pre-close audit found and fixed:
+
+1. **HIGH — Windows filter leaked into local Linux restore (BH-26).** `63d813a`
+   applied `safe_component_name` to `safe_link_target` and mirrored it in PHP
+   `zfsmValidateLinkTargetPath`, so valid Linux symlink targets containing `:`,
+   trailing dot/space, `< >`, reserved Windows names or literal backslash were
+   unavailable/refused during local restore (e.g. `2026-12-25T15:00:00.log`, `trail.`,
+   `conn:stream`, `back\slash.txt`). Fixed by splitting policies:
+   - local Linux restore keeps POSIX/path-safety only (`safe_link_target`,
+     `link_target_syntax`, PHP validator): NUL/invalid UTF-8, length, absolute,
+     root escape, cycle, 40-total-resolution limit, reserved metadata paths, special
+     targets and destination type mismatches remain refused;
+   - ZIP adds Windows rules separately (`safe_zip_path` for entry names and
+     `safe_zip_link_target` for symlink target strings); local restore never calls them.
+   Native `symlink_adversarial` now restores colon/trailing-dot/backslash targets
+   locally and then proves the same links fail ZIP preparation; real OpenZFS
+   `scenarios.php` does the same on real ZFS (`colon-target`, `trailing-target`,
+   `backslash-target`). PHP tests assert the local validator accepts those POSIX
+   names while still refusing absolute/escape/reserved targets.
+2. **MEDIUM/LOW — concurrent pipe-reader checks (BH-27).** `runProcess(...,
+   separateError=true)` already drained stderr beyond the 64 KiB cap without stopping
+   reads (no deadlock) and threw on stdout beyond 64 MiB instead of returning truncated
+   success. Error handling was made explicit: non-inventory overflow returns
+   `code=1004, output='Process stdout exceeded the supported size; output rejected'`;
+   inventory overflow throws `ZFS inventory output exceeds the supported size; output
+   rejected`. Native `separate_process_error` now proves a child writing 300 KB stderr
+   plus valid stdout completes with exit 0 and full stdout, a 64 MiB+1024 byte stdout
+   child returns the explicit error (not partial stdout), and the same overflow under
+   an inventory deadline throws the explicit truncation error.
+3. **STALE VM rerun closed.** After the split/pipe fixes, the nested OrbStack
+   real-ZFS VM was recreated and rerun: `scenarios.php` 11/11 PASS, `protection.php`
+   8/8 PASS, `protection-ssh.php` 3/3 PASS (evidence
+   `artifacts/real-zfs-branch-2026-12-25/`). `protection.php` is no longer taken from
+   a pre-`63d813a` run.
+
 ## 8. Test results
 
 Commands run 2026-12-25 during Stages A–H and the post-acceptance audit with Node 24.24.0,
@@ -169,8 +206,8 @@ Python 3, PHP-WASM 8.3, Chrome 159.0.8154.113. Status vocabulary below is exact:
 
 | Command | Status | Result |
 | --- | --- | --- |
-| `npm test` (final audit rerun) | PASS | **773 / 773** (includes audit 3, ui 20, volume 4, diagnostics 3, scan 2, symlink policy, filter tests, all existing) |
-| `npm run test:all` (final audit rerun) | PASS | **46 passed, 0 known failures, 0 unexpected failures**, 430.8 s; unit 773/773, integration 31/31, installer 24 tests OK |
+| `npm test` (final pre-close rerun) | PASS | **773 / 773** (85.6 s; includes audit 3, ui 20, volume 4, diagnostics 3, scan 2, symlink policy, filter tests, all existing) |
+| `npm run test:all` (final pre-close rerun) | PASS | **46 passed, 0 known failures, 0 unexpected failures**, 433.2 s; unit 773/773, integration 31/31, installer 24 tests OK |
 | `node tests/integration/run.mjs` | PASS | **31 / 31 scenarios** (including Stage H symlink review scenario), 0 page errors |
 | `node --test tests/symlink-policy.test.mjs` | PASS | 1 / 1 (3 PHP checks, including backslash/drive target rejection) |
 | `node --test tests/explorer.test.mjs` | PASS | 26 / 26 |
@@ -179,12 +216,12 @@ Python 3, PHP-WASM 8.3, Chrome 159.0.8154.113. Status vocabulary below is exact:
 | `node --test tests/scan-history.test.mjs` | PASS | 2 / 2 |
 | `node --test tests/acceptance-explorer-filter.test.mjs` | PASS | 2 / 2 |
 | `python3 -B tests/installer.test.py` | PASS | **24 tests OK** |
-| `npm run test:native` (final audit rerun) | PASS | **29 / 29 top-level PASS**, `failed: 0` (includes symlink adversarial, separate stderr, 27 prior) |
+| `npm run test:native` (final pre-close rerun) | PASS | **29 / 29 top-level PASS**, `failed: 0` (expanded symlink adversarial + bounded stderr/stdout overflow tests) |
 | `python3 tools/check-release.py` | PASS | **435 files, 0 violations** |
 | `python3 tools/release.py --check-version` | PASS | Version literals match `2026.12.23.2` |
-| Real OpenZFS 2.3.9 nested OrbStack VM — `tests/real-zfs/scenarios.php` | PASS | **11 / 11 checks PASS** (Zvol create/resize/consumers + hardened symlink restore/ZIP + prior restore/delete) — see §9.1 |
-| Real OpenZFS 2.3.9 nested OrbStack VM — `protection-ssh.php` | PASS | **3 / 3 checks PASS** after stderr fix; pre-fix log had readback failure (root cause §9.2) |
-| Real OpenZFS 2.3.9 nested OrbStack VM — `protection.php` | PASS | 8 / 8 checks PASS (pre-audit nested run; unchanged by Stage H audit) |
+| Real OpenZFS 2.3.9 nested OrbStack VM — `tests/real-zfs/scenarios.php` (post-split rerun) | PASS | **11 / 11 checks PASS** (Zvol create/resize/consumers + local restore of colon/trailing/backslash symlink targets + ZIP refusal + prior restore/delete) — see §9.1 |
+| Real OpenZFS 2.3.9 nested OrbStack VM — `protection-ssh.php` (post-split rerun) | PASS | **3 / 3 checks PASS** after bounded pipe stderr fix; pre-fix log had readback failure (root cause §9.2) |
+| Real OpenZFS 2.3.9 nested OrbStack VM — `protection.php` (post-split rerun) | PASS | **8 / 8 checks PASS** (`artifacts/real-zfs-branch-2026-12-25/vm-run.log`) |
 | Full `tests/real-zfs/setup.sh` in nested TCG VM | FAIL | Nested QEMU terminated under 4-CPU/4GB TCG during 10k-snapshot `capture` (`Connection closed by remote host`); standalone `scenarios.php` 11/11 and `protection-ssh.php` 3/3 PASS; see §9.1/§15. Environment failure, not hidden. |
 | Real Unraid 7.3.3 / OpenZFS 2.4.4 host | NOT_RUN | No production server access; independent real hardware validation remains required. |
 
@@ -209,7 +246,10 @@ operation-lock owner, pipe limits and settings lock. Added in the audit:
   refused), ZIP ENOSPC with a symlink entry (partial cache only, cleanup works).
 - `separate_process_error`: successful command with shell warning on stderr keeps pure
   stdout; failing command returns stdout+stderr and nonzero code; a 200 KB stderr
-  failure is truncated to the 64 KiB cap with exit code preserved.
+  failure is truncated to the 64 KiB cap with exit code preserved; 300 KB stderr plus
+  valid stdout drains without deadlock and returns full stdout; 64 MiB+ stdout returns
+  explicit overflow error (not truncated success); inventory-deadline overflow throws
+  explicit truncation rejection.
 Two pre-existing directory-stand skips (device-node/SGID fixture) remain reported.
 
 ### 9.1 Post-audit real-ZFS verification (nested OrbStack VM)
@@ -221,7 +261,8 @@ consumer metadata, marker `/etc/zfsm-disposable-vm`). Production Unraid server w
 contacted.
 
 **Real Zvol tests added to `tests/real-zfs/scenarios.php` and run against real ZFS**
-(`artifacts/real-zfs-audit-2026-12-25/scenarios.json`, **11/11 PASS**):
+(`artifacts/real-zfs-audit-2026-12-25/scenarios.json` and final post-split rerun
+`artifacts/real-zfs-branch-2026-12-25/scenarios.json`, **11/11 PASS**):
 - Create sparse Zvol with `-V 32M -b 16K -s`, assert native `type=volume`,
   `volsize=33554432`, `volblocksize=16384`, `refreservation=0`, compression `lz4`,
   GUID/geometry readback via `zfsmVolumeGeometry`; create thick `-V 16M`, assert
@@ -244,8 +285,10 @@ contacted.
 (`chain-safe-link -> internal-link`), dangling link, refusing absolute/escape/chain/
 cycle/special-target links (`link-to-fifo`, `backslash-target`, `cycle-a`), ZIP Unix
 symlink entries, overwrite retention of old symlink, Zip Slip paths refused, hard-linked
-folder deletion path unchanged. `tests/real-zfs/protection-ssh.php`: **3/3 PASS** after
-the SSH stderr fix; `protection.php` earlier in same nested environment: **8/8 PASS**.
+folder deletion path unchanged. Final post-split nested-VM rerun:
+`protection.php` **8/8 PASS**, `protection-ssh.php` **3/3 PASS**, `scenarios.php`
+**11/11 PASS** (`artifacts/real-zfs-branch-2026-12-25/vm-run.log`); the earlier
+`protection.php` 8/8 was pre-`63d813a` and is superseded by this rerun.
 
 **Full `tests/real-zfs/setup.sh` in the nested TCG environment: FAIL (environment/runtime
 limit, recorded in `artifacts/real-zfs-audit-2026-12-25/setup-final-failure.log`).**
@@ -377,7 +420,7 @@ data intentionally has a fixed date/time.
 | BH-15 | INFO | Special files still not restorable/ZIP'd | Deliberate refusal maintained; no silent skip in selected folders. |
 | BH-16 | HIGH | Remote SSH ZFS readback merged shell stderr warnings into stdout; `bash: warning: setlocale...` line caused `Malformed replication inventory`, all remote replication runs ended unknown/readback failed despite exit 0 | Fixed with separate stderr capture for SSH probes (`runProcess(...,true)`, `zfsmProtectionProbe(...,true)`, `zfsmSyncoidCall`); regression `separate_process_error` PASS; real VM `protection-ssh.php` 3/3 PASS. Root cause/evidence §9.2. |
 | BH-17 | HIGH | ZIP entry names could contain Windows backslash separators or drive prefixes on Linux filenames, enabling Zip Slip on Windows extractors (e.g. file `back\slash.txt`, dir `C:`/`evil.txt`) | Fixed `safe_zip_path` in `zfsm-files.pl` before archive traversal/write; native `symlink_adversarial` verifies archive rejection with no ZIP; real ZFS scenario refuses both names. |
-| BH-18 | MEDIUM | Symlink target validation accepted backslash/drive-prefix targets, Windows-normalized/device/colon names, and only checked initial target, not chained targets | Fixed `link_target_syntax` + `safe_component_name` applied to initial target and every chain hop; PHP validator mirrors; native (`backslash-target`, `chain-bad`, `trailing-target`, `colon-target`) and PHP tests verify refusal. |
+| BH-18 | MEDIUM | Symlink target validation initially accepted backslash/drive-prefix/Windows-normalized/device/colon names and only checked initial target; first fix then overblocked those valid Linux names during local restore (BH-26) | Final split: local POSIX safety in `safe_link_target`/`link_target_syntax`/PHP for every chain hop; ZIP-only Windows checks in `safe_zip_path`/`safe_zip_link_target`; native/PHP/real-ZFS tests prove local restore accepts valid Linux target names and ZIP refuses them. |
 | BH-19 | MEDIUM | Symlink whose resolved target is a special file (FIFO/socket/device) was considered selectable | Fixed `safe_link_target` rejects special target at every resolution step; native (`link-special`) and real ZFS (`link-to-fifo`) refusal tests pass. |
 | BH-20 | INFO | 40-hop allowed/41-hop refused boundary was implicit and off by one (initial link not counted); TOCTOU/interruption paths lacked dedicated symlink tests | Fixed initial link counted (40 total allowed, 41 refused); added native tests 40 allowed/41 refused, source mutation after plan and during archive, kill after first symlink publish, ZIP ENOSPC; all PASS. |
 | BH-21 | MEDIUM | Stage C Zvol had only unit/WASM simulation tests; plan requires real OpenZFS acceptance | Added real Zvol checks to `tests/real-zfs/scenarios.php` (create `-V/-b/-s`, readback, invalid options, grow, replay refusal, mounted `/dev/zvol` consumer, real libvirt domain consumer, Destructive Mode shrink gate, allowed shrink/readback); ran on OpenZFS 2.3.9 nested VM 11/11 PASS. |
@@ -385,6 +428,8 @@ data intentionally has a fixed date/time.
 | BH-23 | LOW | Stage E was not separately committed and e9cfd43 combined D–G unrelated stages; docs/images/theme-gray.png had unintended 2-byte recapture diff | History not rewritten (local only); process deviation documented §12/§13.1; theme-gray.png restored to baseline bytes and manifest entry updated; docs/images audit shows no unrelated deletion. |
 | BH-24 | MEDIUM | Separate-stderr implementation used unbounded temp file in /tmp (tmpfs) and could leak on proc_open throw | Replaced with bounded concurrent pipe capture (stdout 64 MiB, stderr 64 KiB, no temp file); native `separate_process_error` checks 200 KB stderr truncates to 65536 bytes; real protection-ssh 3/3 PASS. |
 | BH-25 | LOW | `up-link` assertion was silently skipped at root; report called plugin wrapper negative creation a direct native create | Fixed assertion under `folder/subdir`; report wording corrected; invalid plugin wrapper covers pre-create rejection. |
+| BH-26 | HIGH | `63d813a` applied Windows/ZIP component rules to `safe_link_target` and PHP restore validation, blocking valid Linux and local Linux restore targets (`:` ISO timestamps, trailing dot/space, literal backslash, reserved names) | Split local POSIX safety vs ZIP Windows validation; native/PHP/real-ZFS tests verify local restore succeeds and same links fail ZIP; `safe_zip_link_target` added. |
+| BH-27 | LOW | Stdout-overflow returned generic transport error and pipe-reader limits lacked explicit regression tests for >64 KiB stderr and >64 MiB stdout | Explicit `Process stdout exceeded...` code 1004 and inventory truncation throw; native tests prove 300 KB stderr drained + valid stdout returned, 64 MiB+ stdout rejected, deadline overflow throws. |
 
 No BLOCKER or confirmed HIGH finding remains unresolved after fixes. Independent
 adversarial review finding status is recorded in §7.3.
@@ -426,6 +471,8 @@ adversarial review finding status is recorded in §7.3.
 9. ZIP Zip Slip names via backslash/drive prefix → `safe_zip_path` refusal and negative tests (BH-17).
 10. Symlink target backslash/drive/chained escape gaps and special-file targets → `link_target_syntax` every hop + special target refusal + PHP alignment (BH-18/19).
 11. Real-ZFS acceptance missing for Zvol and hardened symlink policy → added real scenarios and ran 11/11 on OpenZFS 2.3.9 (BH-21).
+12. Windows ZIP filter overblocked local Linux symlink restore targets in `63d813a` → split local POSIX policy and ZIP-only Windows checks (BH-26).
+13. Stdout overflow generic error / missing bounded-pipe regression tests → explicit truncation rejection code 1004 + inventory throw and native tests (BH-27).
 
 ## 15. Remaining risks
 
@@ -458,10 +505,12 @@ adversarial review finding status is recorded in §7.3.
 ## 16. Known limitations
 
 - Special files (FIFOs, sockets, device nodes) cannot be restored/ZIP'd; safe relative
-  symbolic links are supported under `docs/SYMLINK_SECURITY.md` (absolute/escaping/
-  cyclic/backslash/drive-prefix/special-target links refused). ZIP entry names reject
-  backslash/drive prefixes to prevent Zip Slip on Windows extractors. Hardlink/ACL/
-  xattr/sparse preservation still not individually asserted on a real host.
+  symbolic links are supported under `docs/SYMLINK_SECURITY.md`. Local Linux restore
+  accepts valid POSIX target names (colon, trailing dot/space, literal backslash), while
+  absolute/escaping/cyclic/special-target links remain refused. ZIP creation applies a
+  stricter Windows filter to entry names and symlink targets; such links fail archive
+  preparation explicitly. Hardlink/ACL/xattr/sparse preservation still not individually
+  asserted on a real host.
 - File Manager/restore remains filesystem-only; Zvol is block device (no file manager);
   Zvol resize does not resize filesystems inside it and does not modify consumer data.
 - SMB SID quotas unsupported; passphrase encryption only; ACL editor non-recursive.

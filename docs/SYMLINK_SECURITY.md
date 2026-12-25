@@ -8,22 +8,24 @@ decision required by `docs/FEATURE_ROADMAP.md` before changing the earlier refus
 
 - The snapshot tree is read-only untrusted input. Destination folders may already
   contain files or links owned by other processes.
-- **Allowed:** a symbolic link whose target is non-empty, valid UTF-8, at most 4096
-  bytes, relative, and resolves lexically and through existing snapshot links without
-  leaving the snapshot root. Existing snapshot link chains are checked up to 40 hops.
-  Reserved metadata paths (`.zfs`, `.zfsm-restore-*`, `.zfsm-archive-*`) are refused.
-- **Refused:** absolute targets, targets containing backslashes or Windows drive
-  prefixes (initial target and every chain hop), targets escaping the snapshot root,
-  link chains that escape or cycle, invalid/oversized targets, symlinks whose resolved
-  target is a special file, special files (FIFOs, sockets, device nodes) and existing
-  destination type mismatches.
-- **Archive names / Windows normalization:** ZIP entry names additionally reject
-  backslashes, Windows drive prefixes, control characters, Windows-unsafe characters
-  (`< > : " | ? *`), components ending in a dot or space (Win32 strips them, so `.. `
-  becomes `..`), and reserved Windows device names (CON/PRN/AUX/NUL/COM1-9/LPT1-9).
-  This is independent of Linux restore path handling; display/restore of Linux-only
-  names such as `back\slash.txt` is unchanged, but such names are refused for ZIP.
-  Symlink targets apply the same component rules at every chain hop.
+- **Allowed for local Linux restore:** a symbolic link whose target is non-empty,
+  valid UTF-8, at most 4096 bytes, relative, and resolves lexically and through existing
+  snapshot links without leaving the snapshot root. Reserved metadata paths (`.zfs`,
+  `.zfsm-restore-*`, `.zfsm-archive-*`) are refused. Valid POSIX/Linux names in a
+  target are preserved, including `:`, trailing dot/space, `< >` and literal backslash
+  (e.g. `2026-12-25T15:00:00.log`, `trail.`, `conn:stream`, `folder\name`); these are
+  not separators or traversal on Linux.
+- **Refused for local Linux restore:** NUL/invalid UTF-8/empty/oversized targets,
+  absolute targets, targets/links escaping the snapshot root, chains that escape or
+  cycle, symlinks whose resolved target is a special file, special files (FIFOs,
+  sockets, device nodes) and existing destination type mismatches.
+- **Archive/Windows normalization (ZIP only):** ZIP entry names **and ZIP symlink
+  target strings** additionally reject backslashes, Windows drive prefixes, control
+  characters, Windows-unsafe characters (`< > : " | ? *`), components ending in a dot
+  or space (Win32 strips them, so `.. ` becomes `..`), and reserved Windows device
+  names (CON/PRN/AUX/NUL/COM1-9/LPT1-9). This filter applies only to ZIP creation;
+  local Linux restore of the same valid Linux link target succeeds, while an archive
+  job containing it fails explicitly instead of producing a Windows-unsafe ZIP.
 - **Chain limit:** a link is allowed if at most **40 symbolic links are resolved in
   total including the selected link itself** (Linux resolution limit). The 41st
   resolution is refused.
@@ -33,7 +35,9 @@ decision required by `docs/FEATURE_ROADMAP.md` before changing the earlier refus
 ## Enforcement points
 
 - **List:** `directory_entries` (`src/scripts/zfsm-files.pl`) marks a symlink available
-  only after `read_link_child` + `safe_link_target`; unsafe links stay disabled.
+  only after `read_link_child` + `safe_link_target` (POSIX local policy); unsafe local
+  links stay disabled. ZIP checks happen in `safe_zip_path` / `safe_zip_link_target`
+  and do not hide Linux-valid entries from local restore.
 - **Plan:** `make_plan` records `link_target` and exposes a sorted `links` array for
   review. PHP `zfsmValidateLinkTargetPath` / `zfsmValidateRestorePlan`
   (`src/include/ZFSMExplorer.php`) revalidate the helper response before signing and
@@ -55,7 +59,9 @@ decision required by `docs/FEATURE_ROADMAP.md` before changing the earlier refus
   `readlink` on a pinned parent. Source and destination directories are never followed
   through a link.
 - **ZIP:** allowed links become standard Info-ZIP Unix symlink entries (`S_IFLNK << 16`
-  external attributes, target as content). Unsafe links fail the archive job.
+  external attributes, target as content). `safe_zip_path` validates entry names and
+  `safe_zip_link_target` validates target strings against Windows normalization; unsafe
+  links fail the archive job. Local restore does not call these ZIP filters.
 - **UI:** links are selectable only when available; restore review lists each
   `<path> → <target>` explicitly and requires the existing explicit confirmation.
   Mockup is recorded in `docs/UI_MOCKUPS.md`.

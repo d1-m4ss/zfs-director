@@ -156,8 +156,6 @@ sub link_target_syntax {
     my ($path,$target)=@_;
     file_error('Invalid symbolic link target: '.$path) unless defined $target && length($target)>0 && length($target)<=4096;
     file_error('Symbolic link target is absolute: '.$path) if substr($target,0,1) eq '/';
-    file_error('Symbolic link target contains a backslash: '.$path) if index($target,'\\')>=0;
-    file_error('Symbolic link target uses a drive prefix: '.$path) if $target=~/^[A-Za-z]:/;
     return $target;
 }
 sub safe_link_target {
@@ -180,7 +178,6 @@ sub safe_link_target {
             pop @stack; next;
         }
         file_error('Symbolic link target uses a reserved path: '.$path) if $part eq '.zfs' || $part=~/^\.zfsm-(restore|archive)-/;
-        safe_component_name($part,$path,'Symbolic link target');
         push @stack,$part;
         my $sig=path_stat($root,join('/',@stack));
         next unless $sig;
@@ -191,6 +188,17 @@ sub safe_link_target {
             pop @stack;
             unshift @queue,split m{/},$next,-1;
         }
+    }
+    return $target;
+}
+sub safe_zip_link_target {
+    my ($root,$path,$target)=@_;
+    safe_link_target($root,$path,$target);
+    file_error('Archive symbolic link target contains a backslash: '.$path) if index($target,'\\')>=0;
+    file_error('Archive symbolic link target uses a drive prefix: '.$path) if $target=~/^[A-Za-z]:/;
+    for my $part (split m{/},$target,-1) {
+        next if $part eq '' || $part eq '.' || $part eq '..';
+        safe_component_name($part,$path,'Archive symbolic link target');
     }
     return $target;
 }
@@ -406,7 +414,7 @@ sub archive_entries {
         file_error('Snapshot entry is unavailable: '.$path) unless $sig;
         if ($sig->{type} eq 'symlink') {
             my $before=$sig; my $target=link_target_at($source,$path,$before);
-            safe_link_target($source,$path,$target);
+            safe_zip_link_target($source,$path,$target);
             $sig=path_stat($source,$path);
             file_error('Snapshot entry changed') unless $sig && $json->encode($sig) eq $json->encode($before);
             push @rows,{path=>$path,stat=>$sig,mtime=>$sig->{mtime},link_target=>$target};
@@ -445,6 +453,7 @@ sub create_archive {
             my $fresh=path_stat($source,$row->{path});
             file_error('Snapshot symbolic link changed') unless $fresh && $json->encode($fresh) eq $json->encode($row->{stat});
             file_error('Snapshot symbolic link changed') unless link_target_at($source,$row->{path},$fresh) eq ($row->{link_target}//'');
+            safe_zip_link_target($source,$row->{path},$row->{link_target});
             $link_bytes=utfpath($row->{link_target});
             file_error('Snapshot symbolic link target is invalid') unless length($link_bytes)==$row->{stat}{size};
         } else {

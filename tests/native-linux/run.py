@@ -129,14 +129,29 @@ def symlink_adversarial():
     assert listed['link-special']['type']=='symlink' and listed['link-special']['available'] is False
     assert listed['hop-0']['available'] is True,listed['hop-0']
     assert listed['bad-hop-0']['available'] is False
-    assert listed['backslash-target']['available'] is False
-    assert listed['chain-bad']['available'] is False
+    # Windows-odd names are valid Linux targets for local restore; only ZIP rejects them.
+    for name in ['backslash-target','chain-bad','trailing-target','colon-target']:
+        assert listed[name]['type']=='symlink' and listed[name]['available'] is True,(name,listed[name])
     assert run(a|{'op':'plan','selection':['hop-0'],'mode':'new','target':'hop-ok'})[0][0]['links']==[{'path':'hop-0','target':'hop-1'}]
-    for bad in ['link-special','bad-hop-0','backslash-target','chain-bad','trailing-target','colon-target']:
+    for bad in ['link-special','bad-hop-0']:
         run(a|{'op':'plan','selection':[bad],'mode':'new','target':'unsafe'},False)
         run(a|{'op':'archive','selection':[bad]},False)
-    for bad in ['link-special','bad-hop-0','backslash-target','chain-bad','trailing-target','colon-target']:
-        assert listed[bad]['available'] is False,(bad,listed[bad])
+    # Local Linux restore accepts valid Linux filenames and symlink targets with
+    # colon, trailing space/dot and literal backslashes (they are not separators).
+    selection=['backslash-target','chain-bad','trailing-target','colon-target','colon:stream','trail.','back\\slash.txt']
+    plan=run(a|{'op':'plan','selection':selection,'mode':'new','target':'linux-ok'})[0][0]
+    links={x['path']:x['target'] for x in plan['links']}
+    assert links=={'backslash-target':'folder\\..\\outside','chain-bad':'bad-target','colon-target':'folder:stream','trailing-target':'.. '},links
+    r,_=run(a|{'op':'restore','plan':plan});assert r[-1]['phase']=='completed'
+    out=t/'linux-ok'
+    for name,target in links.items():assert (out/name).is_symlink() and os.readlink(out/name)==target,(name,os.readlink(out/name))
+    assert (out/'colon:stream').read_text()=='win32 ADS colon'
+    assert (out/'trail.').read_text()=='win32 trailing dot'
+    assert (out/'back\\slash.txt').read_text()=='not selected'
+    # Windows-unsafe ZIP entry names and symlink targets are refused for ZIP only.
+    for bad in ['backslash-target','trailing-target','colon-target','bad-target']:
+        _,err=run(a|{'op':'archive','selection':[bad]},False)
+        assert err.returncode!=0 and (b'Archive symbolic link target' in err.stderr or b'Archive path' in err.stderr),err.stderr
     for bad in ['back\\slash.txt','C:/evil.txt','.. /evil.txt','trail.','CON','colon:stream']:
         _,err=run(a|{'op':'archive','selection':[bad]},False)
         assert err.returncode!=0 and (b'unsafe' in err.stderr or b'Windows' in err.stderr or b'ends with' in err.stderr),err.stderr
@@ -330,11 +345,14 @@ def journal_contention():
 
 def separate_process_error():
     d=pathlib.Path(tempfile.mkdtemp(dir='/test'));runner=d/'probe.php'
-    runner.write_text("<?php require '/stand/src/include/ZFSMError.php'; require '/stand/src/include/ZFSMHelpers.php'; $ok=runProcess('/bin/sh',['-c','printf \"stdout-line\\n\"; printf \"warning-stderr\\n\" >&2; exit 0'],null,true); $bad=runProcess('/bin/sh',['-c','printf \"failed-out\\n\"; printf \"failure-stderr\\n\" >&2; exit 7'],null,true); $huge=runProcess('/usr/bin/perl',['-e','print STDERR \"x\" x 200000; exit 1'],null,true); echo json_encode(['ok'=>$ok,'bad'=>$bad,'huge'=>$huge]);")
-    p=subprocess.run(['php',str(runner)],capture_output=True,timeout=15);assert p.returncode==0,p.stderr.decode()
+    runner.write_text("<?php require '/stand/src/include/ZFSMError.php'; require '/stand/src/include/ZFSMHelpers.php'; $ok=runProcess('/bin/sh',['-c','printf \"stdout-line\\n\"; printf \"warning-stderr\\n\" >&2; exit 0'],null,true); $bad=runProcess('/bin/sh',['-c','printf \"failed-out\\n\"; printf \"failure-stderr\\n\" >&2; exit 7'],null,true); $huge=runProcess('/usr/bin/perl',['-e','print STDERR \"x\" x 200000; exit 1'],null,true); $stderrBig=runProcess('/usr/bin/perl',['-e','print STDOUT \"valid-stdout\\n\"; print STDERR \"e\" x 300000; exit 0'],null,true); $overflow=runProcess('/usr/bin/perl',['-e','print \"y\" x (64*1024*1024 + 1024); exit 0'],null,true); $GLOBALS['zfsm_inventory_deadline']=microtime(true)+30; $deadline='none'; try{runProcess('/usr/bin/perl',['-e','print \"y\" x (64*1024*1024 + 1024); exit 0'],null,true);}catch(RuntimeException $e){$deadline=$e->getMessage();} unset($GLOBALS['zfsm_inventory_deadline']); echo json_encode(['ok'=>$ok,'bad'=>$bad,'huge'=>$huge,'stderrBig'=>$stderrBig,'overflow'=>$overflow,'deadline'=>$deadline]);")
+    p=subprocess.run(['php',str(runner)],capture_output=True,timeout=60);assert p.returncode==0,p.stderr.decode()
     out=json.loads(p.stdout.decode());assert out['ok']=={'code':0,'output':'stdout-line'},out
     assert out['bad']['code']==7 and out['bad']['output']=='failed-out\nfailure-stderr',out
     assert out['huge']['code']==1 and len(out['huge']['output'])==65536 and set(out['huge']['output'])=={'x'},(out['huge']['code'],len(out['huge']['output']))
+    assert out['stderrBig']=={'code':0,'output':'valid-stdout'},out['stderrBig']
+    assert out['overflow']['code']==1004 and 'exceeded the supported size' in out['overflow']['output'] and len(out['overflow']['output'])<1024,out['overflow']
+    assert 'ZFS inventory output exceeds the supported size' in out['deadline'],out['deadline']
     shutil.rmtree(d)
 
 def archive_enospc():

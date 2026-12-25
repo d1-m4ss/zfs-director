@@ -28,6 +28,8 @@ symlink('cycle-b',$mount.'/cycle-a');symlink('cycle-a',$mount.'/cycle-b');
 symlink('folder',$mount.'/replaced-link');
 sh('mkfifo '.escapeshellarg($mount.'/fifo-node'));symlink('fifo-node',$mount.'/link-to-fifo');
 symlink('folder\\outside',$mount.'/backslash-target');
+file_put_contents($mount.'/colon:stream',"colon file\n");symlink('colon:stream',$mount.'/colon-target');
+file_put_contents($mount.'/trail.',"trail dot\n");symlink('trail.',$mount.'/trailing-target');
 file_put_contents($mount.'/back\\slash.txt',"zip-slip fixture\n");mkdir($mount.'/C:');file_put_contents($mount.'/C:/evil.txt',"zip-slip fixture\n");
 sh('zfs snapshot '.$data.'@base');
 file_put_contents($mount.'/notes.txt',"CHANGED AFTER THE SNAPSHOT\n");unlink($mount.'/replaced-link');symlink('notes.txt',$mount.'/replaced-link');
@@ -128,13 +130,19 @@ check('real Zvol resize verifies native readback, blocks shrink without Destruct
 });
 check('real ZFS symlink chains, special targets and Zip Slip names follow the hardened policy',function()use($data,$mount,$secret){
     $snapshot=$data.'@base';$guid=zfsmReadIdentity($snapshot)['guid'];
-    $safe=zfsmPreviewRestore($snapshot,['chain-safe-link'],'chain-restored','new',$secret,$guid);
-    expect(($safe['symlinks']??null)===1&&$safe['links'][0]['path']==='chain-safe-link'&&$safe['links'][0]['target']==='internal-link','safe chain preview: '.json_encode($safe));
+    $selection=['backslash-target','chain-safe-link','colon-target','trailing-target'];
+    $safe=zfsmPreviewRestore($snapshot,$selection,'chain-restored','new',$secret,$guid);
+    $targets=[];foreach($safe['links']??[]as$row)$targets[$row['path']]=$row['target'];
+    expect(($safe['symlinks']??null)===4&&$targets===['backslash-target'=>'folder\\outside','chain-safe-link'=>'internal-link','colon-target'=>'colon:stream','trailing-target'=>'trail.'],'safe links preview: '.json_encode($safe));
     $safeJob=zfsmQueueRestore($safe['id'],$safe['token'],$secret,'1');zfsmRunRestoreJob($safeJob['id']);$done=zfsmReadJob($safeJob['id']);
-    expect($done['state']==='completed'&&is_link($mount.'/chain-restored/chain-safe-link')&&readlink($mount.'/chain-restored/chain-safe-link')==='internal-link','safe chain restore: '.json_encode(['state'=>$done['state'],'error'=>$done['error']??null]));
-    foreach(['link-to-fifo','backslash-target','cycle-a']as$bad){$refused=false;try{zfsmPreviewRestore($snapshot,[$bad],'unsafe','new',$secret,$guid);}catch(Throwable$e){$refused=true;}expect($refused,'accepted unsafe link '.$bad);}
+    expect($done['state']==='completed','local Windows-odd Linux links restore: '.json_encode(['state'=>$done['state'],'error'=>$done['error']??null]));
+    foreach($targets as$name=>$target)expect(is_link($mount.'/chain-restored/'.$name)&&readlink($mount.'/chain-restored/'.$name)===$target,'local Linux link not preserved exactly: '.$name.' -> '.json_encode(is_link($mount.'/chain-restored/'.$name)?readlink($mount.'/chain-restored/'.$name):null));
+    foreach(['link-to-fifo','cycle-a']as$bad){$refused=false;try{zfsmPreviewRestore($snapshot,[$bad],'unsafe','new',$secret,$guid);}catch(Throwable$e){$refused=true;}expect($refused,'accepted unsafe link '.$bad);}
+    // Local Linux restore allows colon/trailing-dot/backslash targets, but ZIP
+    // must refuse Windows-normalized target names on extraction.
+    $zipErrors=[];foreach(['backslash-target','colon-target','trailing-target']as$bad){$zipBad=zfsmQueueArchive($snapshot,[$bad],$guid);zfsmRunRestoreJob($zipBad['id']);$zipDone=zfsmReadJob($zipBad['id']);expect($zipDone['state']==='failed'&&str_contains($zipDone['error']??'','Archive symbolic link target'),'Windows-unsafe ZIP symlink target accepted: '.json_encode(['path'=>$bad,'state'=>$zipDone['state'],'error'=>$zipDone['error']??null]));$zipErrors[$bad]=$zipDone['error'];}
     foreach(['back\\slash.txt','C:/evil.txt']as$bad){$job=zfsmQueueArchive($snapshot,[$bad],$guid);zfsmRunRestoreJob($job['id']);$done=zfsmReadJob($job['id']);expect($done['state']==='failed'&&preg_match('/unsafe|backslash|drive/i',$done['error']??'')===1,'Zip Slip path accepted: '.json_encode(['path'=>$bad,'state'=>$done['state'],'error'=>$done['error']??null]));}
-    return ['safe_chain'=>$safeJob['id'],'refused'=>['link-to-fifo','backslash-target','cycle-a'],'zip_slip_refused'=>2];
+    return ['safe_links'=>$safeJob['id'],'local_targets'=>$targets,'refused'=>['link-to-fifo','cycle-a'],'zip_target_errors'=>$zipErrors,'zip_slip_refused'=>2];
 });
 check('overwriting a live symlink replaces the link itself and retains the old target',function()use($data,$mount,$secret){
     $snapshot=$data.'@base';$guid=zfsmReadIdentity($snapshot)['guid'];
