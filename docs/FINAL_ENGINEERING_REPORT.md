@@ -322,7 +322,7 @@ timeouts, no independent external reviewer result for Stage H recorded, and
 - Stage C Zvol create/resize: `bb91532501b10c030224f3c506ecfbed634bf24a`
 - Stage D–G implementation, tests, README/audit/roadmap/UI edits and recaptured
 evidence: `e9cfd433f7d66f7f648f01d04d5c2a72620f341b` (parent `bb915325...`).
-- Stage H implementation/tests/docs: `STAGE_H_COMMIT` (local commit; no remote was
+- Stage H implementation/tests/docs: `da2ec88560f9b8c63035de3613812317aa3553b3` (local commit; no remote was
   updated, no tags, no releases, no push, no Unraid production host access).
 - This report is a docs-only follow-up commit after Stage H; no remote was updated.
 
