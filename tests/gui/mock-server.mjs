@@ -15,6 +15,7 @@ function node(name,extra={}) {
 function snapshot(dataset,suffix,extra={}) {return {name:dataset+'@'+suffix,guid:String(nextGuid++),used:4096,referenced:10485760,written:1024,defer_destroy:'off',userrefs:0,creation:now()-3600,...extra};}
 export function createModel() {
     const data=structuredClone(seed.inventory.data),config=structuredClone(seed.config),calls=[],previews=new Map();
+    data.pools.cache.Media='ssd';
     if(['0','30'].includes(process.env.ZFSM_REFRESH_INTERVAL))config.refresh_interval=Number(process.env.ZFSM_REFRESH_INTERVAL);
     // ZFSMAdmin serializes empty mapping fields as objects, unlike raw PHP arrays.
     data.errors={...data.errors};
@@ -91,6 +92,7 @@ export function createModel() {
             case 'snapshotfileinfo':return {ready:true,snapshot:fields.snapshot,path:fields.path,size:2048};
             case 'previewrestore':{const id='b'.repeat(32);previews.set(id,{target:fields.target,selection:fields.selection});return {id,token,files:1,bytes:2048,selection:fields.selection,target:'/mnt/'+lab+'/project/'+fields.target,conflicts:fields.mode==='overwrite'?['notes.txt']:[]};}
             case 'restoresnapshotfiles':if(!previews.has(fields.preview_id)||fields.preview_token!==token||fields.confirmed!=='1')return fail('restore','Invalid preview');return {...success('restore'),job:queue('restore',{snapshot:lab+'/project@base',target:previews.get(fields.preview_id).target})};
+            case 'snapshotarchiveestimate':return {bytes:2048,files:1,directories:0,symlinks:0,entries:1,limit:536870912,delivery:'archive',reason:null};
             case 'archivesnapshotfiles':return {...success('archive'),job:queue('archive',{snapshot:fields.snapshot,source:fields.snapshot,expires:now()+3600})};
             case 'downloadsnapshotfile':case 'downloadsnapshotarchive':return {download:true};
             default:throw Error('Unimplemented mock command: '+cmd);
