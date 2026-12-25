@@ -25,7 +25,7 @@ test('valid PHP settings validation JSON leaves the real Settings form submittab
                 assert.equal(data.cmd, 'validatesettings');
                 return answer;
             },
-            getConfig: () => ({refresh_interval:30, lazy_load:0, sanoid_integration:0, destructive_mode:0,
+            getConfig: () => ({refresh_hdd:30,refresh_ssd:30, lazy_load:0, sanoid_integration:0, destructive_mode:0,
                 dataset_exclusion:'', directory_listing:[], snap_max_days_alert:30,
                 snap_pattern:'Y-m-d-His', snap_prefix:'auto-'})
         });

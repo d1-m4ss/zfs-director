@@ -15,10 +15,12 @@ async function setup({cached=false,refreshInterval=cached?0:30,guid='2',initialH
  let fail=initialFail,hold=initialHold,release,progressive=initialProgressive,snapshotRelease;const calls=[];
  const child={name:'cache/data',type:'filesystem',guid,encryption:'off',keystatus:'none',mountpoint:'/mnt/cache/data',child:{},snapshots:initialSnapshots,directories:[]};
  const data={pools:{cache:{Health:'ONLINE',Size:1000,Used:100,Snapshots:0}},datasets:{cache:{name:'cache',type:'filesystem',guid:'1',child:{'cache/data':child},snapshots:[],directories:[]}},devices:{cache:''},errors:{}};
- if(cached)w.localStorage.setItem('zfsm-workspace-inventory-v1',JSON.stringify({time:'2026-01-01T00:00:00Z',data}));
- const config={refresh_interval:refreshInterval,destructive_mode:1};
+ const config={refresh_hdd:refreshInterval,refresh_ssd:refreshInterval,destructive_mode:1};
  const app=w.zfsmCreateWorkspace({root,config,request:async fields=>{
-  calls.push(structuredClone(fields));if(fields.cmd==='conversionjobs')return {jobs:[],worker_running:false};if(fields.cmd==='inventory'){if(hold)await new Promise(r=>release=r);if(fail)throw Error('simulated timeout');const copy=structuredClone(data);if(progressive)copy.pools.cache.Snapshots=null;return {op:progressive?'getDatasets':'getAll',data:copy};}
+  calls.push(structuredClone(fields));if(fields.cmd==='conversionjobs')return {jobs:[],worker_running:false};
+  // The server's stored result, read at an earlier time.
+  if(fields.stored&&cached){const copy=structuredClone(data);copy.pools.cache.CheckedAt=1000;return {op:'getAll',stored:true,now:5000,data:copy};}
+  if(fields.cmd==='inventory'){if(hold)await new Promise(r=>release=r);if(fail)throw Error('simulated timeout');const copy=structuredClone(data);if(progressive)copy.pools.cache.Snapshots=null;return {op:progressive?'getDatasets':'getAll',data:copy};}
   if(fields.cmd==='inventorysnapshots'){if(initialSnapshotHold)await new Promise(r=>snapshotRelease=r);const copy=structuredClone(data);if(!initialProgressive)copy.datasets.cache.child['cache/data'].guid='888';return {op:'getAll',data:copy};}
   if(fields.cmd==='pooldiagnostics')throw Error('unavailable');if(fields.cmd==='renamedataset')return {succeeded:{'cache/new':'Renamed'},failed:{}};throw Error('Unexpected '+fields.cmd);
  }});await tick();click(root,'cache/data');click(root,'Actions');await tick();
@@ -31,18 +33,18 @@ for(const scenario of ['cached','failed','missing GUID'])test('all dataset mutat
   assert.equal(x.calls.some(c=>c.cmd==='renamedataset'),false);
  }finally{x.close();}
 });
-for(const cached of [false,true])test('opening workspace refreshes once when periodic refresh is off, cached='+cached,async()=>{
- const x=await setup({cached,refreshInterval:0});try{
+test('opening workspace refreshes once when periodic refresh is off and nothing is stored',async()=>{
+ const x=await setup({refreshInterval:0});try{
   assert.equal(x.calls.filter(c=>c.cmd==='inventory').length,1);
   for(const label of ['Take snapshot','Rename dataset','Destroy dataset'])assert.equal([...x.root.querySelectorAll('button')].find(b=>b.getAttribute('aria-label')===label)?.disabled,false,label);
   assert.equal(x.calls.some(c=>['destroydataset','snapshotdataset','renamedataset'].includes(c.cmd)),false);
   assert.match(x.root.textContent,/Updated /);
-  assert.equal(x.config.refresh_interval,0);
+  assert.equal(x.config.refresh_hdd,0);
   assert.equal([...x.timers.values()].some(timer=>![2500,5000].includes(timer.ms)),false,'Only Jobs and diagnostics timers remain; no inventory polling');
  }finally{x.close();}
 });
 test('cached actions stay protected until all initial inventory pages finish',async()=>{
- const x=await setup({cached:true,initialProgressive:true,initialSnapshotHold:true});try{
+ const x=await setup({cached:true,refreshInterval:30,initialProgressive:true,initialSnapshotHold:true});try{
   assert.equal(x.calls.filter(c=>c.cmd==='inventorysnapshots').length,1);
   assert.equal([...x.root.querySelectorAll('button')].find(b=>b.getAttribute('aria-label')==='Destroy dataset')?.disabled,true);
   x.releaseSnapshots();await tick();
@@ -50,11 +52,11 @@ test('cached actions stay protected until all initial inventory pages finish',as
  }finally{x.close();}
 });
 test('failed initial refresh offers an in-context retry without bypassing safety',async()=>{
- const x=await setup({cached:true,initialFail:true});try{
+ const x=await setup({cached:true,refreshInterval:30,initialFail:true});try{
   assert.equal([...x.root.querySelectorAll('button')].find(b=>b.getAttribute('aria-label')==='Destroy dataset')?.disabled,true);
   const retry=[...x.root.querySelectorAll('button')].find(b=>b.textContent==='Refresh inventory');assert.ok(retry);
   x.recover();retry.click();await tick();
-  assert.equal(x.calls.filter(c=>c.cmd==='inventory').length,2);
+  assert.equal(x.calls.filter(c=>c.cmd==='inventory'&&!c.stored).length,2);
   assert.equal([...x.root.querySelectorAll('button')].find(b=>b.getAttribute('aria-label')==='Destroy dataset')?.disabled,false);
   assert.equal(x.calls.some(c=>c.cmd==='destroydataset'),false);
  }finally{x.close();}

@@ -16,7 +16,7 @@ async function fixture({type='conversion',interval=0,initial=true,holdInitial=fa
  const data={pools:{cache:{Health:'ONLINE',Size:1000,Used:100,Snapshots:0}},datasets:{cache:tree},devices:{cache:''},errors:{}};
  const job={id,type,state:'running',stage:'copying',source,actions:{},progress:{percent:25}},jobs=initial?[job]:[];
  const button=label=>{const item=[...root.querySelectorAll('button')].find(b=>b.textContent===label||b.getAttribute('aria-label')===label);assert.ok(item,label);return item;};
- const app=w.zfsmCreateWorkspace({root,config:{refresh_interval:interval,destructive_mode:1,directory_listing:[owner.name]},request:async fields=>{
+ const app=w.zfsmCreateWorkspace({root,config:{refresh_hdd:interval,refresh_ssd:interval,destructive_mode:1,directory_listing:[owner.name]},request:async fields=>{
   calls.push(structuredClone(fields));
   if(fields.cmd==='inventory')return {op:'getAll',data:structuredClone(data)};
   if(fields.cmd==='pooldiagnostics')throw Error('Synthetic unavailable');

@@ -32,7 +32,7 @@ test('the Settings form has no replication age field, stays valid and keeps the 
  const php=await runtime();const dom=new JSDOM('<main></main>',{runScripts:'outside-only'}),w=dom.window,root=w.document.querySelector('main');w.eval(readFileSync('src/frontend/ZFSMForms.js','utf8'));
  const calls=[];let forms;
  try{
-  forms=w.zfsmCreateInlineForms({getConfig:()=>({refresh_interval:30,lazy_load:0,destructive_mode:0,dataset_exclusion:'',snap_max_days_alert:30,snap_pattern:'Y-m-d-His',snap_prefix:'auto-',space_warning_percent:80,space_critical_percent:90,replication_lag_hours:0,job_retention_days:7}),request:async data=>{calls.push(data);return {valid:true,errors:{},snapshot_preview:'x'};}});
+  forms=w.zfsmCreateInlineForms({getConfig:()=>({refresh_hdd:30,refresh_ssd:30,lazy_load:0,destructive_mode:0,dataset_exclusion:'',snap_max_days_alert:30,snap_pattern:'Y-m-d-His',snap_prefix:'auto-',space_warning_percent:80,space_critical_percent:90,replication_lag_hours:0,job_retention_days:7}),request:async data=>{calls.push(data);return {valid:true,errors:{},snapshot_preview:'x'};}});
   await forms.render(root,'saveconfig',{});for(let n=0;n<20;n++)await Promise.resolve();
   assert.equal(root.querySelector('[name=replication_lag_hours]'),null);assert.equal(root.textContent.includes('replication age'),false);
   const form=root.querySelector('form');assert.equal(form.checkValidity(),true,root.textContent);

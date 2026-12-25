@@ -16,7 +16,7 @@ try{
    const health=severity==='error'?'DEGRADED':'ONLINE',row={name:'cache',state:health,health,read:'0',write:'0',cksum:'0'};
    const diagnostic={pool:'cache',health,severity,stale:false,reasons:severity==='warning'?['Capacity threshold reached']:severity==='unknown'?['Diagnostic result unavailable']:[],command_errors:[],status:{text:'Synthetic pool status',state:health,rows:[row]},information:{text:'Synthetic pool information',columns:['NAME','SIZE','ALLOC','FREE','CKPOINT','EXPANDSZ','FRAG','CAP','DEDUP','HEALTH','ALTROOT'],rows:[row]}};
    const dataset={name:'cache',guid:'1',type:'filesystem',mountpoint:'/mnt/cache',child:{},directories:[],snapshots:[]};
-   window.app=zfsmCreateWorkspace({root:document.querySelector('main'),hostTheme:'white',config:{refresh_interval:0},request:async f=>{
+   window.app=zfsmCreateWorkspace({root:document.querySelector('main'),hostTheme:'white',config:{refresh_hdd:0,refresh_ssd:0},request:async f=>{
     if(f.cmd==='inventory')return {op:'getAll',data:{pools:{cache:{Health:health,Size:100000,Used:25000}},datasets:{cache:dataset},devices:{cache:''},errors:{}}};
     if(f.cmd==='conversionjobs')return {jobs:[],counts:{active:0,completed:0,needs_attention:0},worker_running:true};
     if(f.cmd==='pooldiagnostics')return diagnostic;

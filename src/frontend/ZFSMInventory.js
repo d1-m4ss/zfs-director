@@ -1,41 +1,81 @@
 /* Inventory uses authenticated HTTP; Nchan is optional copy-progress only. */
+/* Disk saving mode: the page opens with the server's stored result (no disk reads). A live read is sent
+ * only when the user asks, or for pools whose disk type has a refresh interval and whose result is older. */
 function createZFSMInventoryController(options) {
     let config = options.config;
     let busy = false;
-    let pending = false;
-    let timer = null;
     let stopped = false;
     let configGeneration = 0;
+    let inventory = null;
+    let queue = [];
+    let timers = [];
+    // Browser time of the last check of each pool, of the last attempt, and pools read live in this page.
+    const checked = new Map(), attempted = new Map(), live = new Set();
     const isPaused = typeof options.isPaused === 'function' ? options.isPaused : () => false;
+    const groups = ['hdd', 'ssd'];
+    // An unknown disk type counts as a hard disk.
+    const group = name => inventory.pools[name]?.Media === 'ssd' ? 'ssd' : 'hdd';
+    const interval = name => Math.max(0, Number(config['refresh_' + name]) || 0) * 1000;
+    const members = name => Object.keys(inventory?.pools || {}).filter(pool => group(pool) === name);
+    const dueAt = pool => Math.max(checked.get(pool) ?? 0, attempted.get(pool) ?? 0) + interval(group(pool));
+    // Timers are rounded to whole seconds, so a pool may fire a moment early.
+    const due = name => interval(name) ? members(name).filter(pool => dueAt(pool) <= Date.now() + 999) : [];
+
+    function clear() { timers.forEach(clearTimeout); timers = []; }
+
+    function arm(wait, run) {
+        timers.push(setTimeout(function() {
+            if (stopped || isPaused()) return;
+            // Nothing is read for a hidden page; it waits a full interval again.
+            if (document.hidden) arm(run.every, run);
+            else run();
+        }, wait));
+    }
 
     function schedule() {
-        clearTimeout(timer);
-        const interval = Number(config.refresh_interval);
-        if (!stopped && !isPaused() && interval > 0) {
-            timer = setTimeout(function() {
-                if (isPaused()) return;
-                if (document.hidden) schedule();
-                else refresh();
-            }, Math.max(interval, 1) * 1000);
+        clear();
+        if (stopped || isPaused() || !inventory) return;
+        for (const name of groups) {
+            if (!interval(name) || !members(name).length) continue;
+            const run = () => { const pools = due(name); if (pools.length) add({pools: pools}); else schedule(); };
+            run.every = interval(name);
+            arm(Math.max(1000, Math.ceil((Math.min(...members(name).map(dueAt)) - Date.now()) / 1000) * 1000), run);
         }
+        // Without a single pool only the list of imported pools is worth repeating.
+        const every = Math.min(...groups.map(interval).filter(Boolean));
+        if (!Object.keys(inventory.pools).length && Number.isFinite(every)) {
+            const run = () => add({stored: true});
+            run.every = every;
+            arm(every, run);
+        }
+    }
+
+    function add(job) {
+        if (stopped || isPaused()) return;
+        queue.push(job);
+        if (!busy) next();
+    }
+
+    function next() {
+        let job = queue.shift();
+        if (!job.stored) {
+            // Requests that waited for a running one are combined; null means every pool.
+            const rest = queue.filter(item => !item.stored);
+            queue = queue.filter(item => item.stored);
+            const all = [job, ...rest];
+            job = {pools: all.some(item => !item.pools) ? null : [...new Set(all.flatMap(item => item.pools))]};
+        }
+        clear();
+        busy = true;
+        options.spinner(true);
+        run(job);
     }
 
     function finish() {
         busy = false;
         options.spinner(false);
-        if (pending && !stopped && !isPaused()) {
-            pending = false;
-            refresh();
-        } else {
-            pending = false;
-            schedule();
-        }
-    }
-
-    function failed(message) {
-        if (stopped) return;
-        options.status(message + ' Existing rows may be stale.', true);
-        finish();
+        if (queue.length && !stopped && !isPaused()) next();
+        else { queue = []; schedule(); }
     }
 
     function validate(answer) {
@@ -53,7 +93,7 @@ function createZFSMInventoryController(options) {
         }
     }
 
-    function request(data, done) {
+    function request(data, done, failed) {
         if (typeof options.request === 'function') {
             Promise.resolve().then(function() { return options.request(data); }).then(function(answer) {
                 if (stopped) return;
@@ -73,55 +113,106 @@ function createZFSMInventoryController(options) {
         });
     }
 
-    function refresh() {
-        if (stopped || isPaused()) return;
-        if (busy) { pending = true; return; }
-        clearTimeout(timer);
-        busy = true;
-        options.spinner(true);
-        options.status('Reading ZFS datasets and snapshots…', false);
+    // Every answer builds a new inventory object; pools that were not asked for keep what they had.
+    function merge(answer, job) {
+        const keys = ['pools', 'datasets', 'devices', 'errors'];
+        const merged = {};
+        for (const key of keys) merged[key] = Object.assign({}, !answer.stored && job.pools ? inventory?.[key] : answer.data[key]);
+        if (answer.stored) {
+            // A stored result never replaces what this page has read itself.
+            for (const pool of Object.keys(merged.pools)) {
+                if (!live.has(pool) || !inventory?.pools[pool]) continue;
+                merged.pools[pool] = Object.assign({}, merged.pools[pool], inventory.pools[pool]);
+                for (const key of ['datasets', 'devices']) merged[key][pool] = inventory[key][pool];
+                if (inventory.errors?.[pool]) merged.errors[pool] = inventory.errors[pool];
+            }
+        } else if (job.pools) {
+            // Entries are replaced in place, so the pools keep their order.
+            for (const pool of job.pools) for (const key of keys) {
+                if (answer.data.pools[pool] && answer.data[key]?.[pool] !== undefined) merged[key][pool] = answer.data[key][pool];
+                else delete merged[key][pool];
+            }
+        }
+        if (answer.imported) {
+            for (const pool of Object.keys(merged.pools)) {
+                const current = answer.imported[pool];
+                if (!current) for (const key of keys) delete merged[key][pool];
+                else if (!job.pools.includes(pool)) merged.pools[pool] = Object.assign({}, merged.pools[pool], {Health: current.Health, Size: current.Size, Used: current.Used, Free: current.Free});
+            }
+            if (Object.keys(answer.imported).some(pool => !merged.pools[pool])) queue.push({stored: true});
+        }
+        return merged;
+    }
+
+    function run(job) {
+        const data = job.stored ? {cmd: 'inventory', stored: '1'} : job.pools ? {cmd: 'inventory', pools: job.pools} : {cmd: 'inventory'};
+        const asked = job.stored ? [] : job.pools || Object.keys(inventory?.pools || {});
         const requestedGeneration = configGeneration;
-        request({cmd: 'inventory'}, function(answer) {
+        for (const pool of asked) attempted.set(pool, Date.now());
+        if (!job.stored) options.started(asked);
+        const failed = function(message) {
+            if (stopped) return;
+            for (const pool of asked) live.delete(pool);
+            options.failed(asked, message + ' Existing rows may be stale.');
+            finish();
+        };
+        request(data, function(answer) {
             // A pre-save read may finish after a confirmed settings write.
             // Only a request started in the current generation can replace it.
             if (requestedGeneration === configGeneration) {
                 config = Object.assign({}, config, answer.config || {});
                 options.configChanged(config);
             }
-            const data = answer.data;
-            const pools = answer.op === 'getDatasets' ? Object.keys(data.pools) : [];
-            options.render(data, false);
+            const stored = answer.stored === true;
+            inventory = merge(answer, job);
+            for (const pool of live) if (!inventory.pools[pool]) live.delete(pool);
+            const read = stored ? [] : Object.keys(answer.data.pools).filter(pool => inventory.pools[pool]);
+            const pending = answer.op === 'getDatasets' && !stored ? read.slice() : [];
+            for (const pool of read) live.add(pool);
+            if (stored) {
+                for (const pool of Object.keys(inventory.pools)) {
+                    const at = inventory.pools[pool].CheckedAt;
+                    if (live.has(pool)) continue;
+                    if (at) checked.set(pool, Date.now() - Math.max(0, Number(answer.now) - at) * 1000);
+                    else checked.delete(pool);
+                }
+            }
+            // Pools that this answer asked for are done, also those that are gone.
+            const settled = [...new Set([...asked, ...read])];
+            options.render(inventory, false, {stored: stored, pools: settled});
 
             function complete() {
-                options.render(data, true);
-                const errors = Object.values(data.errors || {});
-                const stamp = new Date();
-                // Status lines stay short: a clock time in the line, the full date in the tooltip.
-                const short = typeof zfsmFormatTime === 'function' ? zfsmFormatTime(stamp) : zfsmFormatDateTime(stamp);
-                let message = 'Updated ' + short;
-                if (errors.length) message += ' — Query errors: ' + errors.join('; ');
-                options.status(message, errors.length > 0, 'Last refresh at ' + zfsmFormatDateTime(stamp));
+                for (const pool of read) checked.set(pool, Date.now());
+                options.render(inventory, true, {stored: stored, pools: settled, checked: checked});
                 finish();
+                if (stored) for (const name of groups) { const pools = due(name); if (pools.length && !document.hidden) add({pools: pools}); }
             }
 
             function nextPool() {
                 if (isPaused()) { finish(); return; }
-                if (!pools.length) { complete(); return; }
-                const pool = pools.shift();
-                options.status('Reading snapshots for ' + pool + '…', false);
+                if (!pending.length) { complete(); return; }
+                const pool = pending.shift();
+                options.progress('Reading snapshots for ' + pool + '…');
                 request({cmd: 'inventorysnapshots', pool: pool}, function(part) {
                     if (!part.data.pools[pool] || !part.data.datasets[pool]) throw new Error('Missing snapshot inventory for ' + pool);
-                    ['pools', 'datasets', 'devices'].forEach(key => { data[key][pool] = part.data[key][pool]; });
-                    data.errors = data.errors || {};
-                    delete data.errors[pool];
-                    Object.assign(data.errors, part.data.errors || {});
-                    options.render(data, false);
+                    ['pools', 'datasets', 'devices'].forEach(key => { inventory[key][pool] = part.data[key][pool]; });
+                    delete inventory.errors[pool];
+                    Object.assign(inventory.errors, part.data.errors || {});
+                    options.render(inventory, false, {stored: false, pools: settled});
                     nextPool();
-                });
+                }, failed);
             }
             nextPool();
-        });
+        }, failed);
     }
 
-    return {refresh: refresh, pause: function() { pending = false; clearTimeout(timer); }, updateConfig: function(next) { configGeneration++; config = Object.assign({}, config, next); if (!busy && !isPaused()) schedule(); }, stop: function() { stopped = true; pending = false; clearTimeout(timer); }};
+    return {
+        // Page open and expand: the stored result first, live reads only where an interval asks for them.
+        load: function() { add({stored: true}); },
+        // Explicit reads: the named pools, or every pool without an argument.
+        refresh: function(pools) { if (!pools || pools.length) add({pools: pools ? [...pools] : null}); },
+        pause: function() { queue = []; clear(); },
+        updateConfig: function(update) { configGeneration++; config = Object.assign({}, config, update); if (!busy && !isPaused()) schedule(); },
+        stop: function() { stopped = true; queue = []; clear(); }
+    };
 }

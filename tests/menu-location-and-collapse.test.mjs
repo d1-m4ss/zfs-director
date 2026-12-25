@@ -40,7 +40,7 @@ async function mountWorkspace(options={}){
     root,
     hostTheme:'black',
     collapsible:options.collapsible,
-    config:{refresh_interval:options.refresh_interval??30,menu_location:'Main:2'},
+    config:{refresh_hdd:options.refresh_interval??30,refresh_ssd:options.refresh_interval??30,menu_location:'Main:2'},
     request:async fields=>{
       calls.push(fields);
       if(fields.cmd==='protectiondetect')return {installed:false,enabled:false,visible:false,compatible:false,state:'disabled',issues:[]};
@@ -266,7 +266,7 @@ test('ZFSMForms renders menu_location select, sends it in validation and save pa
   w.eval(readFileSync('src/frontend/ZFSMForms.js','utf8'));
   const calls=[];
   const forms=w.zfsmCreateInlineForms({
-    getConfig:()=>({refresh_interval:30,lazy_load:0,destructive_mode:0,dataset_exclusion:'',snap_max_days_alert:30,snap_pattern:'Y-m-d-His',snap_prefix:'auto-',space_warning_percent:80,space_critical_percent:90,job_retention_days:7}),
+    getConfig:()=>({refresh_hdd:30,refresh_ssd:30,lazy_load:0,destructive_mode:0,dataset_exclusion:'',snap_max_days_alert:30,snap_pattern:'Y-m-d-His',snap_prefix:'auto-',space_warning_percent:80,space_critical_percent:90,job_retention_days:7}),
     request:async data=>{
       calls.push(data);
       if(data.cmd==='validatesettings')return {valid:true,errors:{},snapshot_preview:'cache/data@auto-2026-01-01-000000'};
@@ -314,7 +314,7 @@ test('workspace collapsible: false renders no toggle button and loads normally',
 });
 
 test('workspace collapsible: true expands by default, collapses cleanly, persists preference, exits overlay, pauses timers, and resumes on expand',async()=>{
-  const t=await mountWorkspace({collapsible:true,refresh_interval:30});
+  const t=await mountWorkspace({collapsible:true,refresh_hdd:30,refresh_ssd:30});
   try{
     const toggle=t.root.querySelector('[data-collapse-toggle]');
     assert.ok(toggle);
@@ -403,9 +403,11 @@ test('ZFSMInventory stops per-pool snapshot fetches when paused mid-cycle',async
   const requested=[];
   const spinnerStates=[];
   const ctrl=w.createZFSMInventoryController({
-    config:{refresh_interval:30},
+    config:{refresh_hdd:30,refresh_ssd:30},
     isPaused:()=>paused,
-    status(){},
+    started(){},
+    failed(){},
+    progress(){},
     spinner(active){spinnerStates.push(active);},
     configChanged(){},
     render(){},

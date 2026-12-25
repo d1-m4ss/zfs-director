@@ -4,7 +4,7 @@ function zfsmCreateWorkspace(options) {
     'use strict';
     const root=options.root;
     if(!root)throw new Error('ZFS workspace root is missing');
-    const preferenceKey='zfsm-workspace-preferences-v1',cacheKey='zfsm-workspace-inventory-v1';
+    const preferenceKey='zfsm-workspace-preferences-v1';
     const controllers=new Set();
     const collapsible=Boolean(options.collapsible);
     const query=new URLSearchParams(window.location.search);
@@ -12,6 +12,8 @@ function zfsmCreateWorkspace(options) {
     function storageRead(key){try{return JSON.parse(localStorage.getItem(key)||'null');}catch(_){return null;}}
     function storageWrite(key,value){try{localStorage.setItem(key,JSON.stringify(value));}catch(_){/* Browser storage is optional. */}}
     const saved=storageRead(preferenceKey);
+    // The server keeps the last result; the former browser copy is dropped.
+    try{localStorage.removeItem('zfsm-workspace-inventory-v1');}catch(_){/* Browser storage is optional. */}
     let savedMainCollapsed=false;
     if(saved&&typeof saved==='object'&&typeof saved.mainCollapsed==='boolean')savedMainCollapsed=saved.mainCollapsed;
     let mainCollapsed=collapsible&&!hasDeepLink?savedMainCollapsed:false;
@@ -41,11 +43,15 @@ function zfsmCreateWorkspace(options) {
     };
     window.addEventListener('wheel',modalScrollGuard,{passive:false,capture:true});
     window.addEventListener('touchmove',modalScrollGuard,{passive:false,capture:true});
-    const inventoryJobs=new Set();
-    let stopped=false,config=Object.assign({},options.config),data=null,lastInventory=null,inventoryFresh=false,inventoryRefreshing=false,lastSuccessfulRefresh='',section='datasets',tab='overview',pool='',selection='';
+    const inventoryJobs=new Map();
+    let stopped=false,config=Object.assign({},options.config),data=null,lastInventory=null,section='datasets',tab='overview',pool='',selection='';
     let layout='tree',theme='auto',viewGeneration=0,activeForm=null,snapshotHost=null,snapshotFocus=null,detailBody=null,browserHost=null,detailHeading=null;
     let jobsPage=1,jobsPageSize=10,jobsFilter='all',jobsType='all',jobsSort='newest',jobsView='all',jobsEverything=false,jobsNotice='',jobsDeleteError='',jobsVisibilityBusy=false;const jobsExpanded=new Set(),jobsDiagnosticsExpanded=new Set();let jobs={jobs:[],worker_running:false},jobsError='',jobsBusy=false,jobsPending=false,jobsScope='',jobsTimer=null,jobsHost=null;
-    let diagnosticBusy=false,diagnosticPending=false,inventoryError='',datasetTab='overview',showRecoveryFiles=false,explorer=null,explorerDialog=null,actionDialog=null;
+    let diagnosticBusy=false,diagnosticPending=false,datasetTab='overview',showRecoveryFiles=false,explorer=null,explorerDialog=null,actionDialog=null;
+    // Freshness is per pool: only a complete live result read in this page allows changes.
+    const livePools=new Set(),refreshing=new Set(),poolErrors=new Map(),lastSuccess=new Map(),lastChecked=new Map(),generations=new Map(),metadata=new Map();
+    let globalError='',progressMessage='',statusPool=null,refreshBusy=false;
+    const STORED='Showing the last check. Refresh this pool before making changes.';
     let selectionChanged=false,selectionIdentity='';let diagnosticTimer=null,scrubReview='',browserQuery='',browserFilter='all',browserPage=1;
     const scrubBusy=new Set();
     const poolTabs=new Set(['status','information','devices']);
@@ -70,7 +76,7 @@ function zfsmCreateWorkspace(options) {
     function savePreferences(){storageWrite(preferenceKey,{layout,theme,pool,selection,jobsPageSize,collapsed:[...collapsed],mainCollapsed:savedMainCollapsed});}
     function setStatus(message,error,title){status.textContent=message;status.title=title||'';status.setAttribute('role',error?'alert':'status');status.dataset.error=String(Boolean(error));status.hidden=section!=='datasets'&&!error;}
     function inventoryJob(job){return typeof job?.id==='string'&&['conversion','deletion','restore','policy','replication'].includes(job.type);}
-    function queuedAnswer(answer){if(!stopped&&inventoryJob(answer?.job))inventoryJobs.add(answer.job.id);return answer;}
+    function queuedAnswer(answer){if(!stopped&&inventoryJob(answer?.job))inventoryJobs.set(answer.job.id,answer.job);return answer;}
     async function request(fields){
         if(stopped)throw new Error('Workspace is closed');
         if(typeof options.request==='function')return queuedAnswer(await options.request(fields));
@@ -85,6 +91,33 @@ function zfsmCreateWorkspace(options) {
             const answer=await response.json();if(!answer||typeof answer!=='object'||Array.isArray(answer))throw new Error('Invalid server response');return queuedAnswer(answer);
         }catch(error){throw new Error(error.name==='AbortError'?'Request timed out. Inspect actual state before retrying.':error.message);}
         finally{clearTimeout(timeout);controllers.delete(controller);}
+    }
+    function poolFresh(name){return livePools.has(name)&&!refreshing.has(name)&&!globalError;}
+    function autoRefreshed(name){return Number(config['refresh_'+(data?.pools?.[name]?.Media==='ssd'?'ssd':'hdd')])>0;}
+    function unchecked(name){return Boolean(data?.pools?.[name])&&!data.datasets?.[name]?.name&&!livePools.has(name);}
+    function failure(name){return globalError||poolErrors.get(name)||data?.errors?.[name]||'';}
+    function storedOnly(name){return Boolean(data?.pools?.[name]?.CheckedAt)&&!livePools.has(name)&&!failure(name);}
+    function age(time){const s=Math.max(0,(Date.now()-time)/1000);return s<60?'just now':s<3600?Math.floor(s/60)+' min ago':s<86400?Math.floor(s/3600)+' h ago':Math.floor(s/86400)+' d ago';}
+    // Status lines stay short: a clock time in the line, the full date in the tooltip.
+    function clock(value){return typeof zfsmFormatTime==='function'?zfsmFormatTime(value):date(value);}
+    function updateStatus(){
+        statusPool=pool;
+        const request=globalError||poolErrors.get(pool),query=data?.errors?.[pool],checked=lastChecked.get(pool);
+        if(refreshing.has(pool)||refreshBusy&&!data){setStatus(progressMessage||'Reading ZFS datasets and snapshots…');return;}
+        if(request||query){setStatus('Stale data — last successful refresh '+(lastSuccess.get(pool)||'unknown')+'. '+(request||'Query errors: '+query),true,checked?'Last refresh at '+date(new Date(checked)):'');return;}
+        if(!data){setStatus('Loading workspace…');return;}
+        if(!pool){setStatus('');return;}
+        if(!checked){setStatus(livePools.has(pool)?'Updated':'Not checked yet');return;}
+        const when=new Date(checked),title='Last refresh at '+date(when);
+        if(livePools.has(pool))setStatus('Updated '+clock(when),false,title);
+        else setStatus('Last checked '+age(checked)+' · '+(Date.now()-checked<86400000?clock(when):date(when)),false,title);
+    }
+    function renderStoredNotice(){
+        const area=detailBody?.parentElement;if(!area)return;
+        area.querySelector(':scope > .zfsm-stored-notice')?.remove();
+        // Only a pool that is not refreshed on its own needs the reminder.
+        if(poolTabs.has(tab)||!storedOnly(pool)||unchecked(pool)||refreshing.has(pool)||autoRefreshed(pool))return;
+        const box=node('div',undefined,'zfsm-notice zfsm-stored-notice'),target=pool;box.append(node('span',STORED),button('Refresh pool',()=>inventory.refresh([target])));detailBody.before(box);
     }
     function systemTheme(){
         if(document.documentElement.classList.contains('dark')||document.body.classList.contains('dark'))return 'dark';
@@ -103,7 +136,7 @@ function zfsmCreateWorkspace(options) {
     const protectionSection=()=>['protection','replication','protection-settings'].includes(section);
 
     const themeSelect=node('select');themeSelect.setAttribute('aria-label','Theme');for(const [value,label] of [['auto','Unraid (auto)'],['dark','Black'],['gray','Gray'],['light','White'],['azure','Azure']]){const item=node('option',label);item.value=value;themeSelect.append(item);}themeSelect.addEventListener('change',()=>{theme=themeSelect.value;applyTheme();savePreferences();});controls.append(themeSelect);
-    const refreshButton=button('',()=>protectionSection()&&protection?protection.refresh():section==='jobs'?loadJobs():section==='settings'?protection?.refresh():inventory.refresh(),{'aria-label':'Refresh',title:'Refresh',class:'zfsm-refresh-button'}),refreshIcon=zfsmCreateIcon('refresh');refreshIcon.classList.add('zfsm-refresh-icon');refreshButton.append(refreshIcon);controls.append(refreshButton);overlayButton=button('',()=>setOverlay(root.dataset.overlay!=='true'),{'data-overlay-toggle':'','aria-pressed':'false',class:'zfsm-overlay-button'});setOverlay(false);controls.prepend(overlayButton);
+    const refreshButton=button('',()=>protectionSection()&&protection?protection.refresh():section==='jobs'?loadJobs():section==='settings'?protection?.refresh():inventory.refresh(section!=='overview'&&data?.pools?.[pool]?[pool]:undefined),{'aria-label':'Refresh',title:'Refresh',class:'zfsm-refresh-button'}),refreshIcon=zfsmCreateIcon('refresh');refreshIcon.classList.add('zfsm-refresh-icon');refreshButton.append(refreshIcon);controls.append(refreshButton);overlayButton=button('',()=>setOverlay(root.dataset.overlay!=='true'),{'data-overlay-toggle':'','aria-pressed':'false',class:'zfsm-overlay-button'});setOverlay(false);controls.prepend(overlayButton);
     function updateCollapseUI(){
         if(!collapseButton)return;
         const on=isCollapsed();
@@ -135,7 +168,7 @@ function zfsmCreateWorkspace(options) {
     const poolHost=node('nav',undefined,'zfsm-pools');poolHost.setAttribute('aria-label','Pools');const content=node('div',undefined,'zfsm-content'),body=node('div',undefined,'zfsm-main-body');const topbar=node('div',undefined,'zfsm-topbar'),attentionHost=node('div',undefined,'zfsm-attention');attentionHost.hidden=true;attentionHost.setAttribute('role','status');topbar.append(poolHost,status,datasetTools,attentionHost);body.append(cleanupNotice,operationNotice,topbar,content);workspace.append(header,body);shell.append(sidebar,workspace);root.append(shell);applyTheme();if(collapsible)updateCollapseUI();
     const forms=zfsmCreateInlineForms({request,getConfig:()=>config,getDataset:name=>flatten(name.split('/')[0],false).find(row=>row.name===name)?.node,getDatasets:name=>flatten(name,false).filter(item=>item.kind==='dataset').map(item=>item.name),getOperationIssue:snapshotOperationIssue,getMutationFields:mutationFields,onComplete:operationComplete,onClose:()=>closeActionForm(),onViewJob:id=>{jobsExpanded.delete(id);jobsPage=1;jobsFilter='all';jobsSort='newest';navigate('jobs');}});
     const protectionHost=node('div',undefined,'zfsm-protection'),protectionButton=sectionButtons.get('protection'),replicationButton=sectionButtons.get('replication');protectionButton.hidden=true;replicationButton.hidden=true;
-    const protection=typeof zfsmCreateProtection==='function'?zfsmCreateProtection({root:protectionHost,request,getLayout:()=>layout,embeddedNavigation:true,getDatasets:()=>Object.keys(data?.datasets||{}).flatMap(name=>flatten(name,false).filter(item=>item.kind==='dataset').map(item=>item.name)),onAvailability:(visible,detection)=>{const ready=Boolean(visible&&detection?.visible&&detection?.compatible);protectionButton.hidden=!ready;replicationButton.hidden=!ready;if(typeof detection?.enabled==='boolean'){config.sanoid_integration=detection.enabled?1:0;if(activeForm?.action==='saveconfig')forms.render(activeForm.host,activeForm.action,activeForm.context);}},onNavigate:next=>navigate(next==='settings'?'settings':next==='replication'?'replication':next==='jobs'?'jobs':'protection'),onJobs:()=>navigate('jobs'),onOpenSnapshots:(dataset,entries)=>openDestinationSnapshots(dataset,entries)}):null;
+    const protection=typeof zfsmCreateProtection==='function'?zfsmCreateProtection({root:protectionHost,request,getLayout:()=>layout,embeddedNavigation:true,readScope:()=>{const names=Object.keys(data?.pools||{}),saving=Number(config.refresh_hdd)===0&&(!data||names.some(name=>data.pools[name].Media!=='ssd'));return saving?{stored:'1',pools:names.filter(poolFresh)}:{};},getDatasets:()=>Object.keys(data?.datasets||{}).flatMap(name=>flatten(name,false).filter(item=>item.kind==='dataset').map(item=>item.name)),onAvailability:(visible,detection)=>{const ready=Boolean(visible&&detection?.visible&&detection?.compatible);protectionButton.hidden=!ready;replicationButton.hidden=!ready;if(typeof detection?.enabled==='boolean'){config.sanoid_integration=detection.enabled?1:0;if(activeForm?.action==='saveconfig')forms.render(activeForm.host,activeForm.action,activeForm.context);}},onNavigate:next=>navigate(next==='settings'?'settings':next==='replication'?'replication':next==='jobs'?'jobs':'protection'),onJobs:()=>navigate('jobs'),onOpenSnapshots:(dataset,entries)=>openDestinationSnapshots(dataset,entries)}):null;
     const media=window.matchMedia('(prefers-color-scheme: dark)');const themeListener=()=>{if(theme==='auto')applyTheme();};media.addEventListener('change',themeListener);
     const themeObserver=new MutationObserver(themeListener);themeObserver.observe(document.documentElement,{attributes:true,attributeFilter:['class','data-theme','style']});themeObserver.observe(document.body,{attributes:true,attributeFilter:['class','data-theme','style']});
     function flatten(name,visible){
@@ -159,7 +192,8 @@ function zfsmCreateWorkspace(options) {
         if(['cancelconversion','resumeconversion','publishconversion','cancelrestore'].includes(action)){const job=jobs.jobs.find(j=>j.id===ctx.job?.id);if(jobsError||!job)return 'Job inventory is unavailable or stale. Refresh successfully before controlling this job.';const key=action==='resumeconversion'?'resume':action==='publishconversion'?'publish':'cancel';if(job.actions&&job.actions[key]!==true)return 'This job requires manual inspection; the requested action is not supported.';if(ctx.job.state!==job.state||ctx.job.stage!==job.stage)return 'Job state changed; reopen its controls and review the current stage.';return '';}
         if(!objectCommands.has(action))return '';
         if(selectionChanged)return 'Selected object identity changed. Select the current object again or review it before making changes.';
-        if(!inventoryFresh)return 'Stale data — last successful refresh '+(lastSuccessfulRefresh||'unknown')+'. Refresh successfully before changing objects.';
+        const owner=ctx.pool||pool;
+        if(!poolFresh(owner))return storedOnly(owner)?STORED:'Stale data — last successful refresh '+(lastSuccess.get(owner)||'unknown')+'. Refresh successfully before changing objects.';
         const name=ctx.dataset||ctx.pool,item=flatten(ctx.pool||pool,false).find(row=>row.kind==='dataset'&&row.name===name);
         if(!item)return 'The selected object is missing. Refresh and select it again.';
         if((data.errors||{})[ctx.pool||pool]||item.node._error)return 'Object inventory contains errors. Refresh successfully before changing objects.';
@@ -224,7 +258,7 @@ function zfsmCreateWorkspace(options) {
             const label={ok:'Healthy',warning:'Warning',error:'Error',unknown:'Not checked'}[severity],health=node('span',(native||'UNKNOWN')+' · '+label+(diagnostic&&diagnostic.stale?' · stale':''),'zfsm-pool-health'),dot=node('span',undefined,'zfsm-status-dot');dot.dataset.severity=severity;dot.setAttribute('aria-hidden','true');health.prepend(dot);item.className='zfsm-pool-button';const usage=node('span',bytes(info.Used)+' / '+bytes(info.Size),'zfsm-muted');usage.title='Pool allocated / total';item.append(node('span',name,'zfsm-pool-name'),health,usage);poolHost.append(item);
         }
         if(focused){const target=[...poolHost.children].find(item=>item.dataset.pool===focused);if(target)target.focus({preventScroll:true});}
-        sectionButtons.get('create').disabled=!pool||!inventoryFresh;
+        sectionButtons.get('create').disabled=!pool||!poolFresh(pool);
         poolToolsButton.disabled=!pool;
     }
     function invalidateForm(){forms.dispose();activeForm=null;if(actionDialog){const dialog=actionDialog;actionDialog=null;if(dialog.open)dialog.close();dialog.remove();}}
@@ -239,7 +273,7 @@ function zfsmCreateWorkspace(options) {
         if(section!=='jobs')resetJobsDelete();
         clearTimeout(diagnosticTimer);scrubReview='';
         invalidateForm();disposeSnapshots();disposeExplorer();viewGeneration++;snapshotHost=null;detailBody=null;browserHost=null;jobsHost=null;content.replaceChildren();
-        updateNavigation();
+        updateNavigation();if(pool!==statusPool)updateStatus();
         if(section==='datasets'){
             if(!data){content.append(node('p','Click Refresh to load ZFS pools and datasets.','zfsm-notice'));return;}
             if(!Object.keys(data.pools).length){content.append(node('p','No imported ZFS pools.','zfsm-notice'));return;}
@@ -294,10 +328,11 @@ function zfsmCreateWorkspace(options) {
     }
     function renderDashboard(host){
         const head=pageHeading(host,'Overview','Pools, datasets and background operations.'),open=button('Open datasets',()=>navigate('datasets'),{class:'zfsm-primary'});head.append(open);
-        const metrics=node('div',undefined,'zfsm-dashboard-metrics'),datasetCount=data?Object.keys(data.datasets||{}).reduce((n,name)=>n+flatten(name,false).filter(row=>row.kind==='dataset').length,0):'Unknown';
-        for(const [label,value]of [['Imported pools',data?Object.keys(data.pools||{}).length:'Unknown'],['Datasets',datasetCount],['Background tasks',backgroundTaskStatus()]]){const metric=node('section',undefined,'zfsm-dashboard-metric');metric.append(node('span',label),node('strong',value));if(label==='Background tasks')metric.append(node('small','Prepares ZIP downloads, restores files and converts directories.','zfsm-muted'));metrics.append(metric);}host.append(metrics);
+        const names=Object.keys(data?.pools||{}),missing=names.filter(unchecked);
+        const metrics=node('div',undefined,'zfsm-dashboard-metrics'),datasetCount=!data?'Unknown':names.length&&missing.length===names.length?'Not checked yet':Object.keys(data.datasets||{}).reduce((n,name)=>n+flatten(name,false).filter(row=>row.kind==='dataset').length,0);
+        for(const [label,value]of [['Imported pools',data?Object.keys(data.pools||{}).length:'Unknown'],['Datasets',datasetCount],['Background tasks',backgroundTaskStatus()]]){const metric=node('section',undefined,'zfsm-dashboard-metric');metric.append(node('span',label),node('strong',value));if(label==='Datasets'&&missing.length)metric.append(node('small',missing.map(name=>name+' not checked yet').join(', '),'zfsm-muted'));if(label==='Background tasks')metric.append(node('small','Prepares ZIP downloads, restores files and converts directories.','zfsm-muted'));metrics.append(metric);}host.append(metrics);
         host.append(dashboardSummary());
-        const list=node('section',undefined,'zfsm-dashboard-pools');list.append(node('h3','Storage pools'));if(!data)list.append(node('p','No current inventory. Refresh to inspect actual ZFS state.','zfsm-muted'));else for(const [name,p]of Object.entries(data.pools||{})){const row=node('div',undefined,'zfsm-dashboard-pool');row.append(button(name,()=>{pool=name;selection=name;selectionIdentity=selectionFingerprint();navigate('datasets');}),overviewPoolHealth(name),node('span',p.Health||'UNKNOWN','zfsm-pool-state'),node('span',bytes(p.Used)+' / '+bytes(p.Size),'zfsm-pool-capacity'));list.append(row);const why=reasonBlock(name,'zfsm-dashboard-reasons',3);if(why)list.append(why);}host.append(list);if(data&&!inventoryFresh)host.append(node('p','Inventory is stale. Refresh before relying on these values.','zfsm-notice'));
+        const list=node('section',undefined,'zfsm-dashboard-pools');list.append(node('h3','Storage pools'));if(!data)list.append(node('p','No current inventory. Refresh to inspect actual ZFS state.','zfsm-muted'));else for(const [name,p]of Object.entries(data.pools||{})){const row=node('div',undefined,'zfsm-dashboard-pool');row.append(button(name,()=>{pool=name;selection=name;selectionIdentity=selectionFingerprint();navigate('datasets');}),overviewPoolHealth(name),node('span',p.Health||'UNKNOWN','zfsm-pool-state'),node('span',bytes(p.Used)+' / '+bytes(p.Size),'zfsm-pool-capacity'));list.append(row);const why=reasonBlock(name,'zfsm-dashboard-reasons',3);if(why)list.append(why);}host.append(list);if(data&&Object.keys(data.pools||{}).some(failure))host.append(node('p','Inventory is stale. Refresh before relying on these values.','zfsm-notice'));
     }
     function renderBrowser(){
         if(!browserHost)return;
@@ -311,10 +346,11 @@ function zfsmCreateWorkspace(options) {
         const field=node('div',undefined,'zfsm-search');field.append(search,clear);tools.append(field,filter);browserHost.append(tools);
         const query=browserQuery.trim().toLocaleLowerCase(),allRows=flatten(pool,false).filter(row=>row.kind!=='directory'||showRecoveryFiles||!servicePath(row.name));
         function snapshotTotal(n){return (n.snapshots||[]).length+Object.values(n.child||{}).reduce((sum,c)=>sum+snapshotTotal(c),0);}
-        function matches(row){if(query&&!row.name.toLocaleLowerCase().includes(query))return false;const n=row.node;if(browserFilter==='all')return true;if(row.kind!=='dataset')return false;if(['filesystem','volume'].includes(browserFilter))return n.type===browserFilter;if(browserFilter==='encrypted')return n.encryption&&n.encryption!=='off';if(browserFilter==='locked')return n.keystatus==='unavailable';if(browserFilter==='no-direct')return snapshotsLoaded(n)&&!(n.snapshots||[]).length;if(browserFilter==='no-tree')return snapshotsLoaded(n)&&snapshotTotal(n)===0;return Boolean(n._error||n._snapshot_error||n.keystatus==='unavailable');}
+        function matches(row){if(query&&!row.name.toLocaleLowerCase().includes(query))return false;const n=row.node;if(browserFilter==='all')return true;if(row.kind!=='dataset')return false;if(['filesystem','volume'].includes(browserFilter))return n.type===browserFilter;if(browserFilter==='encrypted')return n.encryption&&n.encryption!=='off';if(browserFilter==='locked')return n.keystatus==='unavailable';if(browserFilter==='no-direct')return snapshotsKnown(n)&&!(n.snapshots||[]).length;if(browserFilter==='no-tree')return snapshotsKnown(n)&&snapshotTotal(n)===0;return Boolean(n._error||n._snapshot_error||n.keystatus==='unavailable');}
         const filtering=Boolean(query)||browserFilter!=='all',matchesRows=allRows.filter(matches),visible=new Set(matchesRows.map(r=>r.name));
         if(filtering)for(const row of matchesRows){let name=row.name;while(name.includes('/')){name=name.slice(0,name.lastIndexOf('/'));visible.add(name);}}
         const candidates=filtering?allRows.filter(r=>visible.has(r.name)):flatten(pool,true).filter(row=>row.kind!=='directory'||showRecoveryFiles||!servicePath(row.name)),pages=Math.max(1,Math.ceil(candidates.length/200));browserPage=Math.min(browserPage,pages);
+        if(unchecked(pool)){browserHost.append(node('p','No datasets read yet','zfsm-muted'));return;}
         const rows=candidates.slice((browserPage-1)*200,browserPage*200),count=node('p',(filtering?matchesRows.length+' matches · ':'')+candidates.length+' visible objects','zfsm-muted');browserHost.append(count);
         if(!matchesRows.length)browserHost.append(node('p','No matching datasets. Clear search or change the filter.','zfsm-notice'));
         if(pages>1){const previous=button('Previous datasets page',()=>{browserPage--;renderBrowser();}),next=button('Next datasets page',()=>{browserPage++;renderBrowser();});previous.disabled=browserPage===1;next.disabled=browserPage===pages;const paging=node('div',undefined,'zfsm-buttons');paging.append(previous,node('span','Page '+browserPage+' / '+pages),next);browserHost.append(paging);}
@@ -358,9 +394,11 @@ function zfsmCreateWorkspace(options) {
         snapshotFocus={dataset,names:[...new Set(names)]};
         pool=poolName;section='datasets';selectRow(row,'snapshots');renderPools();body.scrollTop=0;return true;
     }
-    function snapshotError(item){return inventoryError||(data&&data.errors||{})[pool]||(item&&item._snapshot_error)||'';}
-    function snapshotsLoaded(item){return Boolean(data&&data.pools[pool]&&data.pools[pool].Snapshots!==null&&inventoryFresh&&!snapshotError(item));}
-    function snapshotCount(item){return snapshotsLoaded(item)?String((item.snapshots||[]).length):snapshotError(item)||!inventoryFresh?'Unavailable':'Loading…';}
+    function snapshotError(item){return globalError||poolErrors.get(pool)||(data&&data.errors||{})[pool]||(item&&item._snapshot_error)||'';}
+    function snapshotsLoaded(item){return Boolean(data&&data.pools[pool]&&data.pools[pool].Snapshots!==null&&poolFresh(pool)&&!snapshotError(item));}
+    // Known includes a stored result: it can be shown and counted, never used for a change.
+    function snapshotsKnown(item){return Boolean(data&&data.pools[pool]&&data.pools[pool].Snapshots!==null&&!snapshotError(item)&&(poolFresh(pool)||storedOnly(pool)));}
+    function snapshotCount(item){return snapshotsKnown(item)?String((item.snapshots||[]).length):snapshotError(item)||!poolFresh(pool)?'Unavailable':'Loading…';}
     function updateHeading(){if(!detailHeading)return;const item=selected();detailHeading.replaceChildren(node('h2',poolTabs.has(tab)?pool:item?item.name:pool),node('div',poolTabs.has(tab)?'Pool statistics — operations affect the pool':item?(item.kind==='directory'?'Directory':(item.node.type||'filesystem')+' · '+(item.node.mountpoint||'none')):'','zfsm-muted'));if(selectionChanged){const warning=node('p','Selected object identity changed. Review the new object before making changes.','zfsm-error');warning.append(button('Review current object',()=>{selectionChanged=false;selectionIdentity=selectionFingerprint();renderSection();}));detailHeading.append(warning);}}
     function renderCurrentPoolTab(){
         const host=detailBody&&detailBody.querySelector('.zfsm-pool-tab-content');if(!host)return;
@@ -394,8 +432,11 @@ function zfsmCreateWorkspace(options) {
         if(!detailBody)return;invalidateForm();disposeSnapshots();disposeExplorer();viewGeneration++;snapshotHost=null;detailBody.replaceChildren();updateHeading();
         const area=detailBody.closest('.zfsm-workarea');area.dataset.activeTab=tab;area.dataset.poolView=String(poolTabs.has(tab));
         updateNavigation();
+        const blank=!poolTabs.has(tab)&&unchecked(pool);detailHeading.hidden=blank;area.querySelector('.zfsm-tabs').hidden=blank;
         area.prepend(tab==='overview'?browserHost:detailBody.closest('.zfsm-detail'));
         for(const item of content.querySelectorAll('[data-tab]'))item.setAttribute('aria-pressed',String(item.dataset.tab===tab));
+        renderStoredNotice();
+        if(blank){renderUnchecked(detailBody);return;}
         if(poolTabs.has(tab)){
             const navigation=node('nav',undefined,'zfsm-pool-tabs');navigation.setAttribute('aria-label','Pool sections');
             for(const [key,label] of [['status','Status'],['information','Capacity'],['devices','Devices']]){const control=button(label,()=>chooseTab(key),{'data-tab':key,'aria-pressed':key===tab});control.prepend(navigationIcon(key));navigation.append(control);}
@@ -403,24 +444,35 @@ function zfsmCreateWorkspace(options) {
         }
         const item=selected();if(!item){detailBody.append(node('p','The selected object is no longer available. Refresh inventory.','zfsm-error'));return;}
         if(tab==='overview')renderOverview(detailBody,item);
-        else if(tab==='properties')openForm(detailBody,'editdatasetproperty',context(item));
+        // The edit form reads the dataset, so it is offered only for a pool read in this page.
+        else if(tab==='properties'){if(livePools.has(pool))openForm(detailBody,'editdatasetproperty',context(item));else renderDatasetInformation(detailBody,item);}
         else if(tab==='snapshots'){snapshotHost=node('div');detailBody.append(snapshotHost);renderSnapshots();}
         else if(tab==='files')renderFiles(detailBody,item);
         else if(tab==='actions')renderActions(detailBody,item);
+    }
+    function renderUnchecked(host){
+        const box=node('div',undefined,'zfsm-unchecked'),text=node('span'),target=pool;box.append(zfsmCreateIcon('moon'),text);
+        if(refreshing.has(target))text.append(node('strong','Reading ZFS datasets and snapshots…'));
+        else{text.append(node('strong','This pool has not been checked since the server started'),node('small','Pool health and capacity above are current. Datasets and snapshots are read only when you ask, because that can wake sleeping disks.'));box.append(button('Check now',()=>inventory.refresh([target]),{class:'zfsm-primary'}));}
+        host.append(box);
     }
     function renderOverview(host,item){
         if(item.kind==='directory'){host.append(node('p','Directory listing: '+item.name));return;}
         const all=node('details',undefined,'zfsm-all-properties'),summary=node('summary','All properties');all.append(summary);all.open=openAllProperties;openAllProperties=false;
         const allBody=node('div');all.append(allBody);renderDatasetInformation(allBody,item);
         const error=snapshotError(item.node);if(error)host.append(node('p',error,'zfsm-error'));
-        const fresh=inventoryFresh&&!error&&!selectionChanged,guid=String(item.node.guid||''),generation=viewGeneration,inventoryData=data,selectedPool=pool,surface=node('div');host.append(surface,all);if(all.open&&typeof requestAnimationFrame==='function')requestAnimationFrame(()=>all.scrollIntoView?.({block:'start'}));
-        const render=(properties,metadataState,metadataError)=>{surface.replaceChildren();zfsmRenderDatasetOverview(surface,{node:item.node,pool:selectedPool,fresh,loaded:snapshotsLoaded(item.node),config,bytes,date,properties,propertiesFresh:metadataState==='loaded',metadataState,metadataError,onAction:action=>openAction(action,context(item)),onTab:chooseTab,onProtection:()=>navigate('protection')});};
+        const fresh=poolFresh(pool)&&!error&&!selectionChanged,quiet=!selectionChanged&&!failure(pool)&&!error,guid=String(item.node.guid||''),generation=viewGeneration,selectedPool=pool,stamp=generations.get(pool)||0,surface=node('div');host.append(surface,all);if(all.open&&typeof requestAnimationFrame==='function')requestAnimationFrame(()=>all.scrollIntoView?.({block:'start'}));
+        const render=(properties,metadataState,metadataError)=>{surface.replaceChildren();zfsmRenderDatasetOverview(surface,{node:item.node,pool:selectedPool,fresh,quiet,loaded:snapshotsKnown(item.node),config,bytes,date,properties,propertiesFresh:metadataState==='loaded',metadataState,metadataError,onAction:action=>openAction(action,context(item)),onTab:chooseTab,onProtection:()=>navigate('protection')});};
         render(null,fresh&&/^[1-9][0-9]*$/.test(guid)?'loading':'stale');
         if(!fresh||!/^[1-9][0-9]*$/.test(guid))return;
-        const current=()=>!stopped&&surface.isConnected&&host.contains(surface)&&generation===viewGeneration&&section==='datasets'&&tab==='overview'&&pool===selectedPool&&selection===item.name&&inventoryFresh&&!selectionChanged&&data===inventoryData&&selected()?.node===item.node&&String(selected()?.node.guid||'')===guid;
+        const current=()=>!stopped&&surface.isConnected&&host.contains(surface)&&generation===viewGeneration&&section==='datasets'&&tab==='overview'&&pool===selectedPool&&selection===item.name&&poolFresh(selectedPool)&&!selectionChanged&&selected()?.node===item.node&&String(selected()?.node.guid||'')===guid;
+        // One read per object and per inventory read of its pool: later redraws reuse it.
+        const known=metadata.get(item.name);if(known&&known.stamp===stamp&&known.guid===guid){render(known.properties,'loaded');return;}
         request({cmd:'getdatasetproperties',zdataset:item.name}).then(properties=>{
+            const valid=properties&&!properties._error&&!properties.failed&&properties.name===item.name&&String(properties.guid||'')===guid;
+            if(valid)metadata.set(item.name,{stamp,guid,properties});
             if(!current())return;
-            if(!properties||properties._error||properties.failed||properties.name!==item.name||String(properties.guid||'')!==guid)throw Error('Property metadata is unavailable or the dataset identity changed. Refresh inventory.');
+            if(!valid)throw Error('Property metadata is unavailable or the dataset identity changed. Refresh inventory.');
             render(properties,'loaded');
         }).catch(error=>{if(current())render(null,'unavailable',error.message);});
     }
@@ -431,7 +483,7 @@ function zfsmCreateWorkspace(options) {
     function renderDatasetInformation(host,item){
         if(item.kind==='directory')return;
         const error=data.errors&&data.errors[pool];if(error)host.append(node('p',error,'zfsm-error'));
-        if(!inventoryFresh)host.append(node('p','Cached inventory is stale. Refresh before acting on current state.','zfsm-notice'));
+        if(failure(pool))host.append(node('p','Cached inventory is stale. Refresh before acting on current state.','zfsm-notice'));
         const byteKeys=new Set(['used','available','referenced','usedbysnapshots','quota','recordsize','volblocksize','volsize']);
         const rows=new Map(infoGroups.map(([id])=>[id,[]]));rows.set('other',[]);
         for(const [key,value] of Object.entries(item.node)){
@@ -454,7 +506,7 @@ function zfsmCreateWorkspace(options) {
     function renderPoolDevices(host){
         host.append(node('h3','Pool devices'),node('p','Pool: '+pool,'zfsm-muted'));
         const error=data.errors&&data.errors[pool];if(error)host.append(node('p',error,'zfsm-error'));
-        if(!inventoryFresh)host.append(node('p','Cached inventory is stale. Refresh before acting on current state.','zfsm-notice'));
+        if(failure(pool))host.append(node('p','Cached inventory is stale. Refresh before acting on current state.','zfsm-notice'));
         host.append(node('pre',data.devices[pool]||'No device list available.'));
     }
     function renderSnapshots(){
@@ -462,7 +514,7 @@ function zfsmCreateWorkspace(options) {
         if(explorer){explorer.setAvailable(snapshotsLoaded(item.node)&&subtreeSnapshots(item.node).some(s=>s.name===explorer.snapshot));return;}
         const host=snapshotHost,selectedPool=pool,datasets=flatten(pool,false).filter(row=>row.kind==='dataset'&&(row.name===pool||row.name.startsWith(pool+'/')));
         const focus=snapshotFocus&&snapshotFocus.dataset===item.node.name?snapshotFocus:null;if(focus)snapshotFocus=null;
-        zfsmRenderSnapshots(host,{node:item.node,pool,config,highlight:focus?{names:focus.names,note:'Highlighted snapshots are outside the replication source lineage. Destroy them here, then inspect the replication again.'}:null,loaded:snapshotsLoaded(item.node),snapshotError:snapshotError(item.node)||(!inventoryFresh&&!inventoryRefreshing?'Inventory is stale; refresh before acting.':''),datasets:datasets.map(row=>row.name),onDataset:name=>{
+        zfsmRenderSnapshots(host,{node:item.node,pool,config,highlight:focus?{names:focus.names,note:'Highlighted snapshots are outside the replication source lineage. Destroy them here, then inspect the replication again.'}:null,loaded:snapshotsLoaded(item.node),stored:storedOnly(pool),snapshotError:snapshotError(item.node),datasets:datasets.map(row=>row.name),onDataset:name=>{
             if(stopped||section!=='datasets'||tab!=='snapshots'||pool!==selectedPool||snapshotHost!==host)return;
             const row=flatten(pool,false).find(row=>row.kind==='dataset'&&row.name===name&&(name===pool||name.startsWith(pool+'/')));
             if(row)selectRow(row,'snapshots');
@@ -477,7 +529,7 @@ function zfsmCreateWorkspace(options) {
         for(const snap of choices){const option=node('option',snap.name);option.value=snap.name;select.append(option);}
         label.append(node('span','Snapshot'),select);const open=button('Open File Manager',()=>{const snap=choices.find(s=>s.name===select.value);if(snap&&snapshotsLoaded(item.node))openAction('browsesnapshot',{...context(item),snapshot:snap.name});},{'data-open-file-manager':''});open.disabled=true;
         select.disabled=!snapshotsLoaded(item.node);select.addEventListener('change',()=>{open.disabled=!select.value||!snapshotsLoaded(item.node);});entry.append(label,open);host.append(entry);
-        if(!snapshotsLoaded(item.node))host.append(node('p',snapshotError(item.node)||'Refresh snapshot inventory before browsing.','zfsm-notice'));else if(!choices.length)host.append(node('p','No snapshots are available for this dataset. Create one from Snapshots or Actions.','zfsm-notice'));
+        if(!snapshotsLoaded(item.node)){if(!storedOnly(pool)||autoRefreshed(pool))host.append(node('p',snapshotError(item.node)||'Refresh snapshot inventory before browsing.','zfsm-notice'));}else if(!choices.length)host.append(node('p','No snapshots are available for this dataset. Create one from Snapshots or Actions.','zfsm-notice'));
     }
     function renderActions(host,item){
         const bar=node('div',undefined,'zfsm-actions'),standard=node('div',undefined,'zfsm-action-group'),destructive=node('div',undefined,'zfsm-action-group'),ctx=context(item),danger=Number(config.destructive_mode)===1;
@@ -509,7 +561,7 @@ function zfsmCreateWorkspace(options) {
             control.disabled=blocked;if(message){control.title=label+' — '+message;control.setAttribute('aria-description',message);}
             // One item keeps the action and the reason it is unavailable together in the grid.
             const wrapper=node('div',undefined,'zfsm-action-item');wrapper.append(control);
-            if(blocked&&message){
+            if(blocked&&message&&message!==STORED){
                 const note=node('p',message,'zfsm-muted zfsm-action-reason');
                 if(message==='Needs Destructive Mode')note.append(' — ',button('Open Settings',()=>navigate('settings')));
                 wrapper.append(note);
@@ -521,7 +573,8 @@ function zfsmCreateWorkspace(options) {
             else if(/^\.zfsm-restore-\d{8}-\d{6}-[a-f0-9]{12}$/.test(item.name.split('/').pop())&&item.name.split('/').filter(part=>part.startsWith('.zfsm-')).length===1){
                 // JOBS-007: the folder says what it holds even after its job record has expired.
                 const about=node('p','Files replaced by a restore. Checking details…','zfsm-notice zfsm-action-span');about.dataset.retainedRestore='';bar.append(about);
-                request({cmd:'restoreinfo',directory:item.name}).then(info=>{if(!about.isConnected)return;about.textContent='Files replaced by a restore'+(info.snapshot?' from '+info.snapshot:'')+(info.restored_at?' on '+date(info.restored_at):' (changed '+(info.modified?date(info.modified):'at an unknown time')+')')+(info.destination?' in '+info.destination:' in '+info.directory)+'. Delete them when you no longer need them.';}).catch(()=>{if(about.isConnected)about.textContent='Files replaced by a restore. Details are unavailable.';});
+                if(!poolFresh(pool))about.textContent='Files replaced by a restore. Refresh this pool to read its details.';
+                else request({cmd:'restoreinfo',directory:item.name}).then(info=>{if(!about.isConnected)return;about.textContent='Files replaced by a restore'+(info.snapshot?' from '+info.snapshot:'')+(info.restored_at?' on '+date(info.restored_at):' (changed '+(info.modified?date(info.modified):'at an unknown time')+')')+(info.destination?' in '+info.destination:' in '+info.directory)+'. Delete them when you no longer need them.';}).catch(()=>{if(about.isConnected)about.textContent='Files replaced by a restore. Details are unavailable.';});
                 action('Delete retained files','deletedirectory',danger,'Needs Destructive Mode');
             }
             else if(item.name.split('/').some(part=>part.startsWith('.zfsm-')))bar.append(node('p','Protected service directory. Retained data requires recovery review.','zfsm-notice zfsm-action-span'));
@@ -544,7 +597,7 @@ function zfsmCreateWorkspace(options) {
         if(item.node.encryptionroot&&item.node.encryptionroot!=='none'&&item.node.encryptionroot!==item.name){const openRoot=node('div',undefined,'zfsm-action-item');openRoot.append(button('Open encryption root: '+item.node.encryptionroot,()=>{const row=flatten(pool,false).find(r=>r.name===item.node.encryptionroot);if(row)selectRow(row,'actions');}));standard.append(openRoot);}
         if(standard.childElementCount){const section=node('section',undefined,'zfsm-action-section');section.append(node('h3','Actions','zfsm-action-section-title'),standard);bar.append(section);}
         if(destructive.childElementCount){const section=node('section',undefined,'zfsm-action-section zfsm-action-danger-section');section.append(node('h3','Danger zone','zfsm-action-section-title'),node('p','Destructive operations. Review the exact preview before confirming.','zfsm-action-section-note'),destructive);bar.append(section);}
-        host.append(bar);if(!inventoryFresh){const notice=node('div',undefined,'zfsm-notice');notice.append(node('p','Stale data — last successful refresh '+(lastSuccessfulRefresh||'unknown')+'. Refresh before making changes.'),button('Refresh inventory',()=>inventory.refresh()));host.append(notice);}
+        host.append(bar);if(failure(pool)){const target=pool,notice=node('div',undefined,'zfsm-notice');notice.append(node('p','Stale data — last successful refresh '+(lastSuccess.get(target)||'unknown')+'. Refresh before making changes.'),button('Refresh inventory',()=>inventory.refresh([target])));host.append(notice);}
     }
     function openForm(host,action,ctx,reveal=false){
         const opened={host,action,context:ctx};activeForm=opened;
@@ -589,7 +642,7 @@ function zfsmCreateWorkspace(options) {
             host.addEventListener('cancel',event=>{event.preventDefault();close();});
             explorer=zfsmCreateSnapshotExplorer({host,snapshot:ctx.snapshot,snapshotGuid:String(snapshotGuid),request,getConfig:()=>config,onClose:close,onJobs:()=>navigate('jobs'),download:downloadSnapshot,
                 // Without automatic refresh nothing may spin up disks unasked. An inventory cached without Media is unknown.
-                askBeforeRead:Number(config.refresh_interval)===0&&data?.pools?.[ctx.snapshot.split('@')[0].split('/')[0]]?.Media!=='ssd'});explorer.snapshot=ctx.snapshot;explorer.snapshotGuid=String(snapshotGuid);explorer.updateJobs(jobs.jobs);host.showModal();(host.querySelector('[data-spin-up]')||host.querySelector('input[type=search]'))?.focus({preventScroll:true});return;
+                askBeforeRead:Number(config.refresh_hdd)===0&&data?.pools?.[ctx.snapshot.split('@')[0].split('/')[0]]?.Media!=='ssd'});explorer.snapshot=ctx.snapshot;explorer.snapshotGuid=String(snapshotGuid);explorer.updateJobs(jobs.jobs);host.showModal();(host.querySelector('[data-spin-up]')||host.querySelector('input[type=search]'))?.focus({preventScroll:true});return;
         }
         openActionForm(action,ctx);
     }
@@ -612,7 +665,7 @@ function zfsmCreateWorkspace(options) {
         if(action==='saveconfig'&&metadata&&metadata.settings&&answer&&answer.succeeded&&Object.keys(answer.succeeded).length&&answer.failed&&!Object.keys(answer.failed).length){
             const acknowledged=metadata.settings;
             config=Object.assign({},config,acknowledged,{dataset_exclusion:acknowledged.exclusion||'',...(typeof acknowledged.directory_listing==='string'?{directory_listing:acknowledged.directory_listing.split(/\r\n|\r|\n/).filter(Boolean)}:{})});
-            inventory.updateConfig(config);
+            inventory.updateConfig(config);updateStatus();renderStoredNotice();
             if(activeForm)forms.render(activeForm.host,activeForm.action,activeForm.context);
             if(snapshotHost)renderSnapshots();
         }
@@ -620,7 +673,40 @@ function zfsmCreateWorkspace(options) {
             cleanupNotice.replaceChildren(node('strong','Recovery cleanup completed'),node('p',ctx.directory),node('p','Journal archive: '+answer.cleanup_archive),button('Dismiss',()=>{cleanupNotice.hidden=true;}));cleanupNotice.hidden=false;
         }
         if(['convertdirectory','cancelconversion','resumeconversion','publishconversion','cancelrestore','deletedirectory','destroydataset'].includes(action))loadJobs();
-        else if(answer&&(answer.uncertain||(answer.succeeded&&Object.keys(answer.succeeded).length)))inventory.refresh();
+        else if(answer&&(answer.uncertain||(answer.succeeded&&Object.keys(answer.succeeded).length))){
+            if(!data){inventory.load();return;}
+            const automatic=Object.keys(data.pools).filter(autoRefreshed),changed=action==='saveconfig'?[]:poolsOf([ctx?.pool,ctx?.dataset,ctx?.snapshot,ctx?.directory]);
+            inventory.refresh(changed.length?changed:automatic);
+        }
+    }
+    // Pools named by datasets, snapshots or mounted paths.
+    function poolsOf(values){
+        const names=Object.keys(data?.pools||{}),found=new Set();
+        for(const value of values){
+            if(typeof value!=='string'||!value)continue;
+            if(value.startsWith('/')){
+                let best='',length=0;
+                for(const name of names)for(const mount of [data.pools[name].MountPoint,...flatten(name,false).filter(row=>row.kind==='dataset').map(row=>row.node.mountpoint)])
+                    if(typeof mount==='string'&&mount.startsWith('/')&&mount.length>length&&(value===mount||value.startsWith(mount+'/'))){best=name;length=mount.length;}
+                if(best)found.add(best);
+            }else{const name=value.split(/[\/@]/)[0];if(names.includes(name))found.add(name);}
+        }
+        return [...found];
+    }
+    function jobsFinished(list){
+        const names=Object.keys(data?.pools||{}),read=new Set(),outdated=new Set();
+        for(const job of list){
+            const remote=job.definition?.mode==='remote';
+            const pools=poolsOf([job.source,job.dataset,job.snapshot,job.destination,job.definition?.dataset,job.definition?.source,...(remote?[]:[job.target,job.definition?.target])]);
+            // A scheduled or unattributed run is not a request to wake a sleeping pool: it only ends its freshness.
+            const targets=pools.length?pools:names;
+            for(const name of targets)if(autoRefreshed(name)||pools.length&&job.trigger!=='schedule')read.add(name);else outdated.add(name);
+        }
+        // Without a known pool only the list is worth asking for.
+        if(!names.length){inventory.load();return;}
+        const marked=[...outdated].filter(name=>!read.has(name)&&livePools.delete(name));
+        if(marked.length){updateViews(marked.includes(pool));updateStatus();}
+        if(read.size)inventory.refresh([...read]);
     }
     function validDiagnostics(answer,name){
         if(!answer||answer.pool!==name||!['ok','warning','error','unknown'].includes(answer.severity)||typeof answer.health!=='string'||!Array.isArray(answer.reasons)||!Array.isArray(answer.command_errors))return false;
@@ -680,13 +766,13 @@ function zfsmCreateWorkspace(options) {
     }
     async function loadJobs(){
         if(stopped||isCollapsed())return;if(jobsBusy){jobsPending=true;return;}jobsBusy=true;clearTimeout(jobsTimer);
-        const fields=jobRequestFields(),scope=JSON.stringify(fields),tracked=[...inventoryJobs];
+        const fields=jobRequestFields(),scope=JSON.stringify(fields),tracked=[...inventoryJobs.keys()];
         try{
             const answer=await request(fields);if(stopped||isCollapsed())return;
             if(scope!==JSON.stringify(jobRequestFields())){jobsPending=true;return;}
             if(!Array.isArray(answer.jobs))throw new Error(Object.values(answer.failed||{}).join('; ')||'Invalid jobs response');
             const active=job=>['queued','running'].includes(job.state),observed=new Map(answer.jobs.map(job=>[job.id,job]));
-            for(const job of answer.jobs)if(inventoryJob(job)&&active(job))inventoryJobs.add(job.id);
+            for(const job of answer.jobs)if(inventoryJob(job)&&active(job))inventoryJobs.set(job.id,job);
             // Jobs registered after this read began belong to a newer observation.
             let complete=fields.filter===undefined;
             const hiddenActive=Number(answer.counts?.active)>answer.jobs.filter(active).length;
@@ -696,12 +782,12 @@ function zfsmCreateWorkspace(options) {
                 const background=await request({cmd:'conversionjobs',page:'1',page_size:'1'});if(stopped||isCollapsed())return;
                 if(scope!==JSON.stringify(jobRequestFields())){jobsPending=true;return;}
                 if(!Array.isArray(background.jobs))throw new Error(Object.values(background.failed||{}).join('; ')||'Invalid background jobs response');
-                for(const job of background.jobs){observed.set(job.id,job);if(inventoryJob(job)&&active(job))inventoryJobs.add(job.id);}
+                for(const job of background.jobs){observed.set(job.id,job);if(inventoryJob(job)&&active(job))inventoryJobs.set(job.id,job);}
                 complete=true;
             }
-            let refreshInventory=false;
-            for(const id of tracked){const job=observed.get(id);if(job? !active(job):complete){inventoryJobs.delete(id);refreshInventory=true;}}
-            jobs=answer;jobsScope=scope;jobsError='';if(refreshInventory)inventory.refresh();
+            const finished=[];
+            for(const id of tracked){const job=observed.get(id);if(job? !active(job):complete){finished.push({...inventoryJobs.get(id),...job});inventoryJobs.delete(id);}}
+            jobs=answer;jobsScope=scope;jobsError='';if(finished.length)jobsFinished(finished);
         }
         catch(error){if(scope!==JSON.stringify(jobRequestFields()))jobsPending=true;else jobsError='Job status unavailable. Retained results may be stale: '+error.message;}
         finally{jobsBusy=false;if(!stopped){if(!jobsError)renderOperation(jobs.operation);const running=Number(jobs.counts?.active)||0;sectionButtons.get('jobs').querySelector('.zfsm-nav-label').textContent='Jobs'+(running>0?' · '+running:'');renderJobs();if(section==='overview')renderSection();if(activeForm&&['cancelconversion','resumeconversion','cancelrestore'].includes(activeForm.action))forms.render(activeForm.host,activeForm.action,activeForm.context);explorer?.updateJobs?.(jobs.jobs);if(isCollapsed()){jobsPending=false;}else if(jobsPending){jobsPending=false;loadJobs();}else jobsTimer=setTimeout(loadJobs,2500);}}
@@ -845,33 +931,56 @@ function zfsmCreateWorkspace(options) {
             const fallback=document.createElement('textarea');fallback.dataset.copyFallback='';fallback.readOnly=true;fallback.setAttribute('aria-label','Redacted event data to copy manually');fallback.value=text;host.append(fallback);fallback.focus();fallback.select();
         }
     }
-    function cleanCache(value){if(Array.isArray(value))return value.map(cleanCache);if(value&&typeof value==='object')return Object.fromEntries(Object.entries(value).filter(([key])=>!/(passphrase|password|secret|private.?key|keymaterial)/i.test(key)).map(([key,item])=>[key,cleanCache(item)]));return value;}
-    function cacheInventory(){const cache={time:new Date().toISOString(),data:cleanCache(data)};try{const encoded=JSON.stringify(cache);if(encoded.length<1000000)localStorage.setItem(cacheKey,encoded);}catch(_){/* Cache is optional. */}}
-    function applyInventory(next,complete){
-        const newCycle=next!==lastInventory,previousPool=pool,previousSelection=selection;if(complete)inventoryRefreshing=false;lastInventory=next;data=next;inventoryFresh=complete&&!Object.keys(next.errors||{}).length;inventoryError='';if(inventoryFresh)lastSuccessfulRefresh=date(new Date());
+    function applyInventory(next,complete,info){
+        const newCycle=next!==lastInventory,previousPool=pool,previousSelection=selection;lastInventory=next;data=next;globalError='';
+        // A pool that left the list has to be read again when it returns.
+        for(const name of livePools)if(!data.pools[name])livePools.delete(name);
+        if(!info.stored)for(const name of info.pools){
+            if(complete)refreshing.delete(name);
+            poolErrors.delete(name);
+            if(!data.pools[name]||data.errors?.[name])livePools.delete(name);
+            else if(complete){livePools.add(name);lastSuccess.set(name,date(new Date()));generations.set(name,(generations.get(name)||0)+1);}
+        }
+        if(complete){progressMessage='';for(const [name,time] of info.checked)lastChecked.set(name,time);}
         if(!data.pools[pool]){pool=Object.keys(data.pools)[0]||'';selection=pool;}
         if(pool&&!selected())selection=pool;
         const changedTarget=previousPool!==pool||previousSelection!==selection;if(changedTarget||!selectionIdentity)selectionIdentity=selectionFingerprint();else if(selectionIdentity!==selectionFingerprint())selectionChanged=true;
+        renderPools();updateStatus();
         if(changedTarget&&activeForm)setStatus('The selected object disappeared; its operation form has been closed.',true);
-        renderPools();
+        // An answer about other pools leaves the selected one as it is on screen.
+        const affected=changedTarget||info.stored||info.pools.includes(pool);
         if(section==='datasets'){
-            if(changedTarget||!pool||!browserHost)renderSection();else{renderBrowser();updateHeading();if(tab==='snapshots')renderSnapshots();else if(tab==='files'){renderFiles(detailBody,selected());}else if(tab==='devices'){renderCurrentPoolTab();}else if(!activeForm&&['overview','details'].includes(tab)){detailBody.replaceChildren();const item=selected();if(item)(tab==='details'?renderDatasetInformation:renderOverview)(detailBody,item);}else if(!activeForm&&tab==='actions'){detailBody.replaceChildren();renderActions(detailBody,selected());}}
+            const blank=Boolean(detailBody?.querySelector(':scope > .zfsm-unchecked'));
+            if(changedTarget||!pool||!browserHost||affected&&(blank||!poolTabs.has(tab)&&unchecked(pool)))renderSection();
+            else if(affected){renderBrowser();updateHeading();renderStoredNotice();if(tab==='snapshots')renderSnapshots();else if(tab==='files'){renderFiles(detailBody,selected());}else if(tab==='devices'){renderCurrentPoolTab();}else if(tab==='properties'){if(!activeForm)renderTab();}else if(!activeForm&&['overview','details'].includes(tab)){detailBody.replaceChildren();const item=selected();if(item)(tab==='details'?renderDatasetInformation:renderOverview)(detailBody,item);}else if(!activeForm&&tab==='actions'){detailBody.replaceChildren();renderActions(detailBody,selected());}}
         }else if(section==='overview')renderSection();else if(section==='create'&&(!activeForm||previousPool!==pool))renderSection();
-        if(activeForm)forms.render(activeForm.host,activeForm.action,activeForm.context);
+        if(activeForm&&affected)forms.render(activeForm.host,activeForm.action,activeForm.context);
         if(collapsible)updateCollapseUI();
-        if(complete)cacheInventory();if(newCycle&&!isCollapsed())loadDiagnostics();
+        if(newCycle&&!isCollapsed())loadDiagnostics();
     }
-    function inventoryStatus(message,error,title){
-        setStatus(error?'Stale data — last successful refresh '+(lastSuccessfulRefresh||'unknown')+'. '+message:message,error,title);
-        if(error||message.startsWith('Reading ZFS')){
-            inventoryFresh=false;inventoryRefreshing=!error;inventoryError=error?message:'';
-            if(error)for(const name of Object.keys(data&&data.pools||{})){const previous=diagnostics.get(name)||{};diagnostics.set(name,Object.assign({},previous,{pool:name,severity:knownDiagnosticError(previous)?'error':'unknown',stale:true,reasons:[...new Set([...(previous.reasons||[]),'Inventory refresh failed; retained diagnostics may be stale.'])]}));}
-            renderPools();renderBrowser();if(section==='overview')renderSection();
-            if(section==='datasets'&&detailBody){if(tab==='snapshots')renderSnapshots();else if(tab==='files'){renderFiles(detailBody,selected());}else if(['status','information'].includes(tab))renderCurrentPoolTab();else if(tab==='devices'){renderCurrentPoolTab();}else if(['overview','details','actions'].includes(tab)&&!activeForm){detailBody.replaceChildren();const item=selected();if(item)(tab==='details'?renderDatasetInformation:tab==='actions'?renderActions:renderOverview)(detailBody,item);}}
-            if(activeForm)forms.render(activeForm.host,activeForm.action,activeForm.context);
+    // Redraws what depends on freshness; selected is false when only another pool changed.
+    function updateViews(current){
+        renderPools();if(section==='overview')renderSection();
+        if(!current)return;
+        renderBrowser();
+        if(section==='datasets'&&detailBody){
+            if(!poolTabs.has(tab)&&unchecked(pool))renderTab();
+            else{renderStoredNotice();if(tab==='snapshots')renderSnapshots();else if(tab==='files'){renderFiles(detailBody,selected());}else if(['status','information','devices'].includes(tab))renderCurrentPoolTab();else if(['overview','details','actions'].includes(tab)&&!activeForm){detailBody.replaceChildren();const item=selected();if(item)(tab==='details'?renderDatasetInformation:tab==='actions'?renderActions:renderOverview)(detailBody,item);}}
         }
+        if(activeForm)forms.render(activeForm.host,activeForm.action,activeForm.context);
     }
-    const inventory=createZFSMInventoryController({url:options.url,csrf:options.csrf,config,request,isPaused:isCollapsed,status:inventoryStatus,spinner:active=>{inventoryRefreshing=Boolean(active);refreshButton.disabled=active;refreshButton.setAttribute('aria-busy',String(active));refreshButton.title=active?'Refreshing…':'Refresh';},configChanged:next=>{config=next;},render:applyInventory});
+    function inventoryStarted(names){
+        globalError='';for(const name of names){refreshing.add(name);poolErrors.delete(name);}
+        const current=!names.length||names.includes(pool);updateViews(current);if(current)updateStatus();
+    }
+    function inventoryFailed(names,message){
+        progressMessage='';if(!names.length)globalError=message;
+        for(const name of names){refreshing.delete(name);livePools.delete(name);poolErrors.set(name,message);}
+        for(const name of names.length?names:Object.keys(data&&data.pools||{})){const previous=diagnostics.get(name)||{};diagnostics.set(name,Object.assign({},previous,{pool:name,severity:knownDiagnosticError(previous)?'error':'unknown',stale:true,reasons:[...new Set([...(previous.reasons||[]),'Inventory refresh failed; retained diagnostics may be stale.'])]}));}
+        updateViews(!names.length||names.includes(pool));updateStatus();
+        if(names.length&&!names.includes(pool))setStatus(names.join(', ')+': '+message,true);
+    }
+    const inventory=createZFSMInventoryController({url:options.url,csrf:options.csrf,config,request,isPaused:isCollapsed,spinner:active=>{refreshBusy=Boolean(active);if(!active){for(const name of refreshing)livePools.delete(name);refreshing.clear();}refreshButton.disabled=active;refreshButton.setAttribute('aria-busy',String(active));refreshButton.title=active?'Refreshing…':'Refresh';},configChanged:next=>{config=next;},started:inventoryStarted,failed:inventoryFailed,progress:message=>{progressMessage=message;updateStatus();},render:applyInventory});
     function setMainCollapsed(next,persist=true){
         if(!collapsible)return;
         const wasCollapsed=mainCollapsed;
@@ -891,7 +1000,7 @@ function zfsmCreateWorkspace(options) {
         updateCollapseUI();
         sizeFrame();
         if(wasCollapsed&&!mainCollapsed&&!stopped){
-            inventory.refresh();
+            inventory.load();
             loadJobs();
             if(protection&&!protectionChecked){
                 protectionChecked=true;
@@ -904,10 +1013,9 @@ function zfsmCreateWorkspace(options) {
     if(query.get('pool'))pool=query.get('pool');if(query.get('dataset'))selection=query.get('dataset');if(query.get('tab')==='snapshots')tab=datasetTab='snapshots';
     if(query.get('tab')==='pool-status')tab='status';
     renderSection();
-    if(Number(config.refresh_interval)===0){const cached=storageRead(cacheKey);if(cached&&cached.data&&cached.data.pools&&cached.data.datasets&&cached.data.devices){data=cached.data;inventoryFresh=false;if(!data.pools[pool])pool=Object.keys(data.pools)[0]||'';if(!selected())selection=pool;selectionIdentity=selectionFingerprint();renderPools();renderSection();if(collapsible)updateCollapseUI();}}
     if(!isCollapsed()){
         loadJobs();
-        inventory.refresh();
+        inventory.load();
         if(protection){protectionChecked=true;protection.availability().catch(()=>{protectionButton.hidden=true;replicationButton.hidden=true;});}
     }
     return {refresh:()=>{if(!isCollapsed())inventory.refresh();},stop:()=>{if(stopped)return;stopped=true;window.removeEventListener('resize',sizeFrame);window.removeEventListener('load',sizeFrame);window.removeEventListener('keydown',overlayKey);document.documentElement.style.overflow='';frameObserver?.disconnect();window.removeEventListener('wheel',modalScrollGuard,true);window.removeEventListener('touchmove',modalScrollGuard,true);protection?.stop();inventory.stop();clearTimeout(jobsTimer);clearTimeout(diagnosticTimer);invalidateForm();disposeSnapshots();disposeExplorer();themeObserver.disconnect();media.removeEventListener('change',themeListener);for(const controller of controllers)controller.abort();controllers.clear();},getState:()=>({section,tab,pool,selection,layout,theme,collapsed:isCollapsed()})};

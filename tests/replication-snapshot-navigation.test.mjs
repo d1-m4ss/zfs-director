@@ -102,7 +102,7 @@ async function setup(options = {}) {
   const calls = [],
     app = w.zfsmCreateWorkspace({
       root,
-      config: { refresh_interval: 0, destructive_mode: 1 },
+      config: { refresh_hdd: 0, refresh_ssd: 0, destructive_mode: 1 },
       request: async (fields) => {
         calls.push(structuredClone(fields));
         if (fields.cmd === "inventory") {

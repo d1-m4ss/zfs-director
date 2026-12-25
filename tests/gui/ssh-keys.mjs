@@ -13,7 +13,7 @@ async function open(width){
   const tree={name:'cache',guid:'1',type:'filesystem',mountpoint:'/mnt/cache',encryption:'off',keystatus:'none',child:{},directories:[],snapshots:[]};
   window.keys=[];window.calls=[];
   const data=()=>({datasets:[{name:'cache/a',guid:'10'},{name:'cache/b',guid:'11'}],policies:[],replications:[{id:'r1',name:'Offsite',owner:'managed',source:'cache/a',target:'tank/a',mode:'remote',host:'backup.example',credential:'used-key',schedule:'0 2 * * *',enabled:false}],jobs:[],templates:{},issues:[],credentials:keys.map(k=>k.name),scheduler:{external:[],issues:[]}});
-  window.zfsm_workspace=zfsmCreateWorkspace({root:document.querySelector('main'),config:{refresh_interval:0,destructive_mode:1},request:async fields=>{calls.push(fields);
+  window.zfsm_workspace=zfsmCreateWorkspace({root:document.querySelector('main'),config:{refresh_hdd:0,refresh_ssd:0,destructive_mode:1},request:async fields=>{calls.push(fields);
    if(fields.cmd==='inventory')return {op:'getAll',data:{pools:{cache:{Health:'ONLINE',Size:1000,Used:1}},datasets:{cache:tree},devices:{cache:''},errors:{}}};
    if(fields.cmd==='conversionjobs')return {jobs:[],worker_running:true};if(fields.cmd==='pooldiagnostics')throw Error('Synthetic unavailable');
    if(fields.cmd==='protectiondetect')return {visible:true,installed:true,enabled:true,compatible:true,state:'healthy',issues:[],sanoid:{version:'2.3.0'},syncoid:{version:'2.3.0'}};

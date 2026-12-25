@@ -18,8 +18,8 @@ const source='cache/__mock__/project',endpoint=stand.url+'/plugins/zfs.master.ui
 stand.php.writeFile('/etc/sanoid/sanoid.defaults.conf','[template_default]\nfrequently=0\nhourly=24\ndaily=7\nweekly=0\nmonthly=0\nyearly=0\nfrequent_period=15\nhourly_min=0\ndaily_hour=23\ndaily_min=59\nweekly_wday=1\nweekly_hour=23\nweekly_min=30\nmonthly_mday=1\nmonthly_hour=0\nmonthly_min=0\nyearly_mon=1\nyearly_mday=1\nyearly_hour=0\nyearly_min=0\nautosnap=yes\nautoprune=no\n');
 stand.php.writeFile('/etc/sanoid/sanoid.conf','# Existing external template, never changed by this GUI scenario\n[template_reference]\ndaily=14\n');
 const baseline={model:stand.readModel(),settings:stand.php.readFileAsText('/boot/config/plugins/zfs.master.ui/zfs.master.ui.cfg'),external:stand.php.readFileAsText('/etc/sanoid/sanoid.conf'),cron:stand.php.readFileAsText('/etc/cron.d/root')};
-const refreshInterval=['0','30'].includes(process.env.ZFSM_REFRESH_INTERVAL)?Number(process.env.ZFSM_REFRESH_INTERVAL):0;
-assert.ok(baseline.settings.includes('refresh_interval = "'+refreshInterval+'"'),'Policy workflows start with the requested refresh profile');
+const refreshInterval=['0','30'].includes(process.env.ZFSM_REFRESH_INTERVAL)?Number(process.env.ZFSM_REFRESH_INTERVAL):30;
+assert.ok(baseline.settings.includes('refresh_hdd = "'+refreshInterval+'"'),'Policy workflows start with the requested refresh profile');
 const store=()=>JSON.parse(stand.php.readFileAsText(state)),dialog=()=>page.getByRole('dialog');
 async function shot(name){await page.screenshot({path:out+'/'+name+'.png'});}
 async function run(name,fn){try{await fn();results.push({name,status:'PASS'});console.log('PASS '+name);}catch(e){results.push({name,status:'FAIL',error:e.stack});await shot('FAIL-'+results.length).catch(()=>{});throw e;}}

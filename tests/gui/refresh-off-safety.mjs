@@ -11,11 +11,11 @@ const mock=await startMock(),browser=await chromium.launch({executablePath:proce
 const refreshInterval=['0','30'].includes(process.env.ZFSM_REFRESH_INTERVAL)?Number(process.env.ZFSM_REFRESH_INTERVAL):0;
 const results=[],errors=[],project=lab+'/project',directory='/mnt/'+project+'/ordinary';let context,page,commands;
 async function fresh({cached=false}={}){
- if(context)await context.close();mock.reset();mock.model.config.refresh_interval=refreshInterval;
+ if(context)await context.close();mock.reset();Object.assign(mock.model.config,{refresh_hdd:refreshInterval,refresh_ssd:refreshInterval});
  context=await browser.newContext({viewport:{width:1280,height:960}});page=await context.newPage();page.setDefaultTimeout(5000);commands=[];
  await context.route('**/*',route=>route.request().url().startsWith(mock.url)?route.continue():route.abort());
  page.on('pageerror',error=>errors.push(error.message));page.on('request',request=>{if(request.method()==='POST')commands.push(new URLSearchParams(request.postData()).get('cmd'));});
- if(cached)await page.addInitScript(({data,project})=>{localStorage.setItem('zfsm-workspace-inventory-v1',JSON.stringify({time:'2026-10-19T00:00:00Z',data}));localStorage.setItem('zfsm-workspace-preferences-v1',JSON.stringify({pool:'cache',selection:project}));},{data:mock.model.data,project});
+ if(cached)await page.addInitScript(project=>localStorage.setItem('zfsm-workspace-preferences-v1',JSON.stringify({pool:'cache',selection:project})),project);
 }
 async function select(name=project){await page.locator('[data-node="'+name+'"]').click();await page.locator('[data-tab=actions]').click();}
 async function settled(){await page.waitForFunction(()=>document.querySelector('.zfsm-refresh-button')?.disabled===false);}
@@ -24,30 +24,33 @@ try{
  for(const fault of ['401','403','503','network','timeout','invalid JSON','invalid mapping','partial snapshots'])await record('startup and retry: '+fault,async()=>{
   await fresh({cached:true});if(fault==='partial snapshots')mock.model.config.lazy_load=1;
   let reject=true;await page.route(mock.url+'/mock/admin',async route=>{
-   const cmd=new URLSearchParams(route.request().postData()).get('cmd');
+   const fields=new URLSearchParams(route.request().postData()),cmd=fields.get('cmd');
+   // The server's stored result, checked long ago; only live reads fail.
+   if(cmd==='inventory'&&fields.get('stored')){const response=await route.fetch(),body=await response.json();body.stored=true;body.now=7260;for(const pool of Object.values(body.data.pools))pool.CheckedAt=60;return route.fulfill({response,json:body});}
    if(!reject||cmd!==(fault==='partial snapshots'?'inventorysnapshots':'inventory'))return route.continue();
    if(['network','timeout'].includes(fault))return route.abort(fault==='timeout'?'timedout':'failed');
    const body=fault==='invalid JSON'?'{invalid':fault==='invalid mapping'?JSON.stringify({op:'getAll',data:{pools:[],datasets:{},devices:{}}}):JSON.stringify({failed:{request:'Synthetic '+fault}});
    return route.fulfill({status:/^\d+$/.test(fault)?Number(fault):fault==='partial snapshots'?503:200,contentType:'application/json',body});
   });
-  await page.goto(mock.url);await settled();const cachedRows=refreshInterval===0||fault==='partial snapshots';if(cachedRows){await select();assert.equal(await page.getByRole('button',{name:'Destroy dataset',exact:true}).isDisabled(),true);}else{assert.equal(await page.locator('[data-node]').count(),0,'Refresh ON does not restore cached rows before its first successful read');assert.equal(await page.getByRole('button',{name:'Destroy dataset',exact:true}).count(),0);}
-  assert.match(await page.locator('.zfsm-refresh-status').innerText(),/Stale data/);const retry=page.getByRole('button',{name:cachedRows?'Refresh inventory':'Refresh',exact:true});assert.ok(await retry.isVisible());
+  await page.goto(mock.url);await settled();if(refreshInterval===0){await page.getByRole('button',{name:'Refresh pool',exact:true}).click();await settled();}
+  await select();assert.equal(await page.getByRole('button',{name:'Destroy dataset',exact:true}).isDisabled(),true);
+  assert.match(await page.locator('.zfsm-refresh-status').innerText(),/Stale data/);const retry=page.getByRole('button',{name:'Refresh inventory',exact:true});assert.ok(await retry.isVisible());
   reject=false;await retry.click();await settled();await select();assert.equal(await page.getByRole('button',{name:'Destroy dataset',exact:true}).isEnabled(),true);
-  assert.equal(commands.filter(cmd=>cmd==='inventory').length,2);assert.equal(mock.model.config.refresh_interval,refreshInterval);
+  assert.equal(commands.filter(cmd=>cmd==='inventory').length,3);assert.equal(mock.model.config.refresh_hdd,refreshInterval);
   const mutations=commands.filter(cmd=>!['inventory','inventorysnapshots','conversionjobs','pooldiagnostics','getdatasetproperties'].includes(cmd));assert.deepEqual(mutations,[]);
-  return {inventory_reads:2,cached_rows_before_retry:cachedRows,guard_before_retry:'blocked',guard_after_retry:'enabled',mutations:0};
+  return {inventory_requests:3,guard_before_retry:'blocked',guard_after_retry:'enabled',mutations:0};
  });
  await record('idle for three virtual minutes follows the requested refresh profile',async()=>{
   await fresh();await page.clock.install();await page.goto(mock.url);await select();await settled();for(let i=0;i<50&&!commands.includes('conversionjobs');i++)await page.waitForTimeout(100);assert.ok(commands.includes('conversionjobs'),'Jobs must load before the idle period');
   const poll=page.waitForResponse(response=>response.url()===mock.url+'/mock/admin'&&new URLSearchParams(response.request().postData()).get('cmd')==='conversionjobs'),inventory=refreshInterval===0?null:page.waitForResponse(response=>response.url()===mock.url+'/mock/admin'&&new URLSearchParams(response.request().postData()).get('cmd')==='inventory');await page.clock.fastForward(180000);await poll;if(inventory){await inventory;await settled();}
-  const reads=commands.filter(cmd=>cmd==='inventory').length;if(refreshInterval===0)assert.equal(reads,1);else assert.ok(reads>=2,'Enabled periodic refresh must read inventory');assert.ok(commands.filter(cmd=>cmd==='conversionjobs').length>=2);assert.equal(mock.model.config.refresh_interval,refreshInterval);
+  const reads=commands.filter(cmd=>cmd==='inventory').length;if(refreshInterval===0)assert.equal(reads,1);else assert.ok(reads>=2,'Enabled periodic refresh must read inventory');assert.ok(commands.filter(cmd=>cmd==='conversionjobs').length>=2);assert.equal(mock.model.config.refresh_hdd,refreshInterval);
   return {inventory_reads:reads,jobs_reads:commands.filter(cmd=>cmd==='conversionjobs').length,virtual_seconds:180};
  });
  await record('Settings switches 0 to 30 and back to 0 without leaving an inventory timer',async()=>{
   await fresh();await page.clock.install();await page.goto(mock.url);await select();await settled();
   async function saveInterval(value){
-   await page.locator('[data-section=settings]').click();await page.locator('.zfsm-general-settings>summary').click();await page.locator('[name=refresh_interval]').selectOption(value);const form=page.locator('.zfsm-form');await form.locator('button[type=submit]').click();
-   const saved=page.waitForResponse(response=>response.url()===mock.url+'/mock/admin'&&new URLSearchParams(response.request().postData()).get('cmd')==='saveconfig');await form.locator('[data-confirm-operation]').click();await saved;await settled();assert.equal(String(mock.model.config.refresh_interval),value);
+   await page.locator('[data-section=settings]').click();await page.locator('.zfsm-general-settings>summary').click();await page.locator('[name=refresh_hdd]').selectOption(value);await page.locator('[name=refresh_ssd]').selectOption(value);const form=page.locator('.zfsm-form');await form.locator('button[type=submit]').click();
+   const saved=page.waitForResponse(response=>response.url()===mock.url+'/mock/admin'&&new URLSearchParams(response.request().postData()).get('cmd')==='saveconfig');await form.locator('[data-confirm-operation]').click();await saved;await settled();assert.equal(String(mock.model.config.refresh_hdd),value);
   }
   if(refreshInterval!==0)await saveInterval('0');
   await saveInterval('30');const enabledReads=commands.filter(cmd=>cmd==='inventory').length;await page.clock.fastForward(31000);await settled();assert.equal(commands.filter(cmd=>cmd==='inventory').length,enabledReads+1);

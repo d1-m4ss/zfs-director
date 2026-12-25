@@ -125,7 +125,7 @@ async function workspace(initial = diagnostic()) {
         if(fields.cmd==='scrubpool')return await new Promise((resolve,reject)=>{resolveStart=resolve;rejectStart=reject;});
         throw new Error('Unexpected request '+fields.cmd);
     };
-    const app=w.zfsmCreateWorkspace({root,config:{refresh_interval:30},request});
+    const app=w.zfsmCreateWorkspace({root,config:{refresh_hdd:30,refresh_ssd:30},request});
     await settle();
     return {instance,w,root,timers,calls,app,setDiagnostic:d=>current=d,failRead:()=>failRead=true,resolveStart:answer=>resolveStart(answer),rejectStart:()=>rejectStart(new Error('simulated lost response'))};
 }

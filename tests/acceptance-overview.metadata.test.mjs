@@ -14,12 +14,11 @@ async function setup({cached=false}={}) {
     w.matchMedia=()=>({matches:false,addEventListener(){},removeEventListener(){}});w.scrollTo=()=>{};w.ResizeObserver=class{observe(){}disconnect(){}};w.zfsmFormatDateTime=x=>String(x);
     for(const file of ['ZFSMInventory.js','ZFSMForms.js','ZFSMSnapshots.js','ZFSMExplorer.js','ZFSMPoolView.js','ZFSMOverview.js','ZFSMWorkspace.js'])w.eval(readFileSync('src/frontend/'+file,'utf8'));
     const data={pools:{cache:{Health:'ONLINE',Size:1000,Used:100,Snapshots:0}},datasets:{cache:{name:'cache',type:'filesystem',guid:'1',child:{'cache/data':structuredClone(child),'cache/other':{...structuredClone(child),name:'cache/other',guid:'3'}},snapshots:[],directories:[]}},devices:{cache:''},errors:{}};
-    if(cached)w.localStorage.setItem('zfsm-workspace-inventory-v1',JSON.stringify({time:'2026-01-01T00:00:00Z',data}));
     const pending=[],calls=[];
-    const app=w.zfsmCreateWorkspace({root,config:{refresh_interval:cached?0:30,destructive_mode:1},request:async fields=>{
+    const app=w.zfsmCreateWorkspace({root,config:{refresh_hdd:cached?0:30,refresh_ssd:cached?0:30,destructive_mode:1},request:async fields=>{
         calls.push(structuredClone(fields));
         if(fields.cmd==='conversionjobs')return {jobs:[],worker_running:false};
-        if(fields.cmd==='inventory'){if(cached)return new Promise(()=>{});return {op:'getAll',data:structuredClone(data)};}
+        if(fields.cmd==='inventory'){if(cached){const copy=structuredClone(data);copy.pools.cache.CheckedAt=1000;return {op:'getAll',stored:true,now:5000,data:copy};}return {op:'getAll',data:structuredClone(data)};}
         if(fields.cmd==='pooldiagnostics')throw Error('Unavailable');
         if(fields.cmd==='getdatasetproperties')return new Promise((resolve,reject)=>pending.push({fields,resolve,reject}));
         throw Error('Unexpected '+fields.cmd);
@@ -40,8 +39,8 @@ test('Overview loads effective sources and verified permission summary through e
         assert.match(x.root.textContent,/Owner \/ Groupnobody.*users/);
         assert.match(x.root.textContent,/Unix permissions0750/);
         assert.match(x.root.textContent,/ACL typeUnknown/);
-        const cache=JSON.parse(x.w.localStorage.getItem('zfsm-workspace-inventory-v1'));
-        assert.equal(cache.data.datasets.cache.child['cache/data'].compression,'lz4','Overview enrichment must not replace inventory or its cache');
+        x.root.querySelector('.zfsm-all-properties [data-group=space]').click();
+        assert.match(x.root.querySelector('.zfsm-all-properties').textContent,/compressionlz4/,'Overview enrichment must not replace inventory');
     }finally{x.close();}
 });
 
@@ -57,10 +56,10 @@ for(const change of ['selection','GUID','refresh','view'])test('Overview ignores
     }finally{x.close();}
 });
 
-test('cached Overview leaves permission/source metadata Unknown until initial refresh completes',async()=>{
+test('a stored Overview leaves permission/source metadata Unknown until the pool is read',async()=>{
     const x=await setup({cached:true});try{
         assert.equal(x.calls.filter(call=>call.cmd==='getdatasetproperties').length,0);
-        assert.match(x.root.textContent,/Stale data/);
+        assert.match(x.root.textContent,/Showing the last check/);
         assert.match(x.root.textContent,/Owner \/ GroupUnknown/);
         assert.match(x.root.textContent,/Unix permissionsUnknown/);
     }finally{x.close();}

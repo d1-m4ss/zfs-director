@@ -474,6 +474,13 @@ html:has(#zfsm-workspace dialog[open]), html:has(#zfsm-workspace dialog[open]) b
 #zfsm-workspace .zfsm-explorer-sleeping>.zfsm-icon{width:28px;height:28px;flex:0 0 28px;stroke-width:1.6;color:var(--text-muted)}
 #zfsm-workspace .zfsm-explorer-sleeping strong{display:block;font-size:15px;font-weight:600;color:var(--text-primary)}
 #zfsm-workspace .zfsm-explorer-sleeping small{display:block;margin:var(--space-3) auto 0;max-width:430px;font-size:12px;line-height:1.45;color:var(--text-muted)}
+/* Disk saving mode: a pool not checked yet, and the reminder above a stored result. */
+#zfsm-workspace .zfsm-unchecked{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:var(--space-7);min-height:220px;padding:var(--space-7) var(--space-8);color:var(--text-secondary);font-size:13px;text-align:center}
+#zfsm-workspace .zfsm-unchecked>.zfsm-icon{width:28px;height:28px;flex:0 0 28px;stroke-width:1.6;color:var(--text-muted)}
+#zfsm-workspace .zfsm-unchecked strong{display:block;font-size:15px;font-weight:600;color:var(--text-primary)}
+#zfsm-workspace .zfsm-unchecked small{display:block;margin:var(--space-3) auto 0;max-width:430px;font-size:12px;line-height:1.45;color:var(--text-muted)}
+#zfsm-workspace .zfsm-notice.zfsm-stored-notice{display:flex;flex-wrap:wrap;flex:0 0 auto;align-items:center;justify-content:space-between;gap:var(--space-4);margin:0 0 var(--space-4)}
+#zfsm-workspace .zfsm-tabs[hidden],#zfsm-workspace .zfsm-detail-heading[hidden]{display:none}
 #zfsm-workspace .zfsm-explorer-download{max-width:620px}
 #zfsm-workspace .zfsm-explorer-download h4:focus{outline:none}
 #zfsm-workspace .zfsm-download-size{font-size:20px;font-weight:600;margin:var(--space-4) 0 2px;font-variant-numeric:tabular-nums}

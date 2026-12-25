@@ -6,8 +6,12 @@ const root=resolve(import.meta.dirname,'../..'),port=Number(process.env.PORT||90
 const scripts=['ZFSMDateTime','ZFSMInventory','ZFSMForms','ZFSMSnapshots','ZFSMExplorer','ZFSMPoolView','ZFSMOverview','ZFSMProtection','ZFSMWorkspace'];
 const page=`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ZFS Director — synthetic demonstration</title><link rel="stylesheet" href="/src/frontend/ZFSMWorkspace.css"><link rel="stylesheet" href="/src/frontend/ZFSMProtection.css"><style>html,body{margin:0;min-height:100%;background:#181b20;color:#e8e9ed;font:14px system-ui}#demo-note{padding:10px 24px;background:#23312e;color:#d5eee1;font-size:12px;border-bottom:1px solid #4b7763}#demo-note strong{letter-spacing:.06em;margin-right:10px}main{margin:12px;min-height:90vh}</style></head><body><aside id="demo-note"><strong>SYNTHETIC DEMO</strong>Generated pools, datasets and files · no server connection · no storage operations</aside><main id="zfsm-workspace"></main>${scripts.map(s=>'<script src="/src/frontend/'+s+'.js"></script>').join('')}<script>var zfsmDateTimeSettings={timeZone:'UTC',dateFormat:'%Y-%m-%d',timeFormat:'%T'};var zfsm_workspace=zfsmCreateWorkspace({root:document.querySelector('main'),url:'/demo/api',csrf:'synthetic-preview-token',hostTheme:'black',config:${JSON.stringify(config)}});addEventListener('pagehide',()=>zfsm_workspace.stop());</script></body></html>`;
 function decode(body){const out={};for(const [key,value]of new URLSearchParams(body)){const parts=key.replace(/\]/g,'').split('[');let item=out;for(const k of parts.slice(0,-1))item=item[k]??={};item[parts.at(-1)]=value;}if(out.selection&&typeof out.selection==='object')out.selection=Object.values(out.selection);return out;}
+// The stored result is what the server kept from an earlier read: the hard disk pool was checked two hours ago.
+function read(f){const now=Math.floor(Date.now()/1000),data=structuredClone(inventory.data),names=f.pools?Object.values(f.pools):f.pool?[f.pool]:Object.keys(data.pools);
+    for(const name of Object.keys(data.pools)){if(!f.stored&&!names.includes(name)){for(const key of ['pools','datasets','devices'])delete data[key][name];continue;}data.pools[name].CheckedAt=now-(f.stored?name==='vault'?7200:600:0);}
+    return {op:'getAll',...(f.stored?{stored:true}:{}),now,data,config};}
 function endpoint(f){switch(f.cmd){
-case'inventory':case'inventorysnapshots':return {...inventory,config};
+case'inventory':case'inventorysnapshots':return read(f);
 case'pooldiagnostics':return diagnostic(f.pool||'tank');
 case'getdatasetproperties':return metadata(f.zdataset);
 case'protectiondetect':return detection;

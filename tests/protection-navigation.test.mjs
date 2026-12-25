@@ -8,7 +8,7 @@ async function mount(palette='white',installed=true,state='healthy'){
  const dom=new JSDOM('<main id="zfsm-workspace"></main>',{url:'http://fixture.local/',runScripts:'outside-only',pretendToBeVisual:true}),w=dom.window,root=w.document.querySelector('main');
  w.matchMedia=()=>({matches:false,addEventListener(){},removeEventListener(){}});w.zfsmFormatDateTime=String;
  for(const file of ['ZFSMInventory.js','ZFSMForms.js','ZFSMSnapshots.js','ZFSMExplorer.js','ZFSMPoolView.js','ZFSMOverview.js','ZFSMProtection.js','ZFSMWorkspace.js'])w.eval(readFileSync('src/frontend/'+file,'utf8'));
- const app=w.zfsmCreateWorkspace({root,hostTheme:palette,config:{refresh_interval:0},request:async fields=>{
+ const app=w.zfsmCreateWorkspace({root,hostTheme:palette,config:{refresh_hdd:0,refresh_ssd:0},request:async fields=>{
   if(fields.cmd==='conversionjobs')return {jobs:[],worker_running:false};
   if(fields.cmd==='protectiondata')return protectionUXFixture();
   if(fields.cmd==='protectiondetect')return {installed,enabled:state==='healthy',visible:installed&&state==='healthy',compatible:installed&&state!=='untrusted',state:installed?state:'missing',issues:[],sanoid:{version:'2.3.0'},syncoid:{version:'2.3.0'}};

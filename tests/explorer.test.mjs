@@ -449,7 +449,7 @@ async function workspace(settings={},pool={}){
   const answer=cmd==='conversionjobs'?{jobs:[],worker_running:false}:cmd==='inventory'||cmd==='inventorysnapshots'?{op:'getAll',data}:cmd==='snapshotfiles'?{snapshot:body.get('snapshot'),path:'',snapshot_guid:'101',restore_available:true,entries:[entry('notes.txt'),entry('plan.pdf')],total:2}:cmd==='snapshotarchiveestimate'?{bytes:600000000,files:2,directories:0,symlinks:0,entries:2,limit:536870912,delivery:'stream',reason:'size'}:cmd==='snapshotfileinfo'?{ready:true,size:entry(body.get('path')).size}:{failed:{demo:'not simulated'}};
   return {ok:true,json:async()=>structuredClone(answer)};
  };
- const app=w.zfsmCreateWorkspace({root,url:'/api',csrf:'token',config:{refresh_interval:30,destructive_mode:1,...settings}});
+ const app=w.zfsmCreateWorkspace({root,url:'/api',csrf:'token',config:{refresh_hdd:30,refresh_ssd:30,destructive_mode:1,...settings}});
  const wait=async()=>{for(let i=0;i<10;i++)await settle();};
  const click=label=>{const control=[...root.querySelectorAll('button')].find(b=>b.dataset.node===label||b.textContent===label||b.getAttribute('aria-label')===label);assert.ok(control,label);control.click();};
  const open=async()=>{await wait();click('cache/data');click('Snapshots');await wait();root.querySelector('[data-file-manager="cache/data@selected"]').click();await wait();};
@@ -489,8 +489,8 @@ test('with automatic refresh off nothing is read until the user asks, then folde
  }finally{f.close();}
 });
 for(const [name,settings,pool,asks]of [
- ['hard disks',{refresh_interval:0},{Media:'hdd'},true],['an unknown disk type',{refresh_interval:0},{Media:'unknown'},true],['a cached inventory without the disk type',{refresh_interval:0},{},true],
- ['solid state disks',{refresh_interval:0},{Media:'ssd'},false],['automatic refresh on',{refresh_interval:30},{Media:'hdd'},false],
+ ['hard disks',{refresh_hdd:0,refresh_ssd:0},{Media:'hdd'},true],['an unknown disk type',{refresh_hdd:0,refresh_ssd:0},{Media:'unknown'},true],['a cached inventory without the disk type',{refresh_hdd:0,refresh_ssd:0},{},true],
+ ['solid state disks',{refresh_hdd:0,refresh_ssd:0},{Media:'ssd'},false],['automatic refresh on',{refresh_hdd:30,refresh_ssd:30},{Media:'hdd'},false],
 ])test('File Manager '+(asks?'asks before reading':'reads at once')+' on '+name,async()=>{
  const f=await workspace(settings,pool);try{
   await f.open();const dialog=f.root.querySelector('.zfsm-file-dialog');assert.ok(dialog);
@@ -499,7 +499,7 @@ for(const [name,settings,pool,asks]of [
  }finally{f.close();}
 });
 test('File Manager opened from the Files tab asks too',async()=>{
- const f=await workspace({refresh_interval:0},{Media:'hdd'});try{
+ const f=await workspace({refresh_hdd:0,refresh_ssd:0},{Media:'hdd'});try{
   await f.wait();f.click('cache/data');f.root.querySelector('[data-tab="files"]').click();await f.wait();const choice=f.root.querySelector('[aria-label="Snapshot to browse"]');choice.value='cache/data@selected';choice.dispatchEvent(new f.w.Event('change'));f.click('Open File Manager');await f.wait();
   assert.ok(f.root.querySelector('.zfsm-explorer-sleeping'));assert.equal(f.calls.filter(c=>c.cmd==='snapshotfiles').length,0);
  }finally{f.close();}

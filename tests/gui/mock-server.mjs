@@ -16,7 +16,7 @@ function snapshot(dataset,suffix,extra={}) {return {name:dataset+'@'+suffix,guid
 export function createModel() {
     const data=structuredClone(seed.inventory.data),config=structuredClone(seed.config),calls=[],previews=new Map();
     data.pools.cache.Media='ssd';
-    if(['0','30'].includes(process.env.ZFSM_REFRESH_INTERVAL))config.refresh_interval=Number(process.env.ZFSM_REFRESH_INTERVAL);
+    if(['0','30'].includes(process.env.ZFSM_REFRESH_INTERVAL))config.refresh_hdd=config.refresh_ssd=Number(process.env.ZFSM_REFRESH_INTERVAL);
     // ZFSMAdmin serializes empty mapping fields as objects, unlike raw PHP arrays.
     data.errors={...data.errors};
     // Historical metadata lacks immutable IDs: synthesize IDs for the local

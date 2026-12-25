@@ -248,7 +248,7 @@
         }
         if (error) notice('Unable to load snapshots: ' + error + (snapshots.length ? ' Retained snapshot inventory is stale; refresh before acting on these rows.' : ''), true);
         else if (malformed) notice('Snapshot inventory is unavailable. Refresh to read the snapshot list.' + (snapshots.length ? ' Retained snapshot inventory is stale.' : ''), true);
-        else if (!loaded && !snapshots.length) notice('Loading snapshots…', false);
+        else if (!loaded && !options.stored && !snapshots.length) notice('Loading snapshots…', false);
         else if (!snapshots.length) notice('No snapshots for this dataset.', false);
         if (!destructive) notice('Destructive Mode is disabled. Enable it in Settings to destroy snapshots or roll back.', false);
         if (state.highlight && state.highlightSeen) {

@@ -10,7 +10,7 @@ const mock=await startMock(),browser=await chromium.launch({executablePath:proce
 const results=[],errors=[],project=lab+'/project';let context,page;
 const calls=cmd=>mock.model.calls.filter(c=>c.cmd===cmd);
 async function fresh({profile=0,width=1280,theme='dark',layout='tree'}={}){
- if(context)await context.close();mock.reset();mock.model.config.refresh_interval=profile;
+ if(context)await context.close();mock.reset();Object.assign(mock.model.config,{refresh_hdd:profile,refresh_ssd:profile});
  context=await browser.newContext({viewport:{width,height:720}});page=await context.newPage();page.setDefaultTimeout(5000);page.on('pageerror',e=>errors.push(e.message));
  await context.route('**/*',route=>route.request().url().startsWith(mock.url)?route.continue():route.abort());
  await page.goto(mock.url);await page.locator('[data-node="'+project+'"]').click();await page.locator('[data-tab=actions]').click();

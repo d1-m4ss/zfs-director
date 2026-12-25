@@ -21,7 +21,7 @@ with zipfile.ZipFile(sys.argv[1],'w',compression=zipfile.ZIP_STORED) as z:
  put('payload/Пример файл.txt','Synthetic ZIP download regression\\n')
  put('payload/empty/','')`,fixture]);
 const bytes=await readFile(fixture),sha=value=>createHash('sha256').update(value).digest('hex');
-const mock=await startMock();if(['0','30'].includes(process.env.ZFSM_REFRESH_INTERVAL))assert.equal(mock.model.config.refresh_interval,Number(process.env.ZFSM_REFRESH_INTERVAL));let attachmentIsTopLevel=false;let sent=0,ended=false,closedEarly=false,fields,truncate=false;
+const mock=await startMock();if(['0','30'].includes(process.env.ZFSM_REFRESH_INTERVAL))assert.equal(mock.model.config.refresh_hdd,Number(process.env.ZFSM_REFRESH_INTERVAL));let attachmentIsTopLevel=false;let sent=0,ended=false,closedEarly=false,fields,truncate=false;
 const attachments=['downloadsnapshotarchive','downloadsnapshotselection'];
 const server=http.createServer(async(req,res)=>{
  try{
@@ -67,5 +67,5 @@ try{
  assert.equal(attachmentIsTopLevel,true,'A streamed ZIP needs the same top-level navigation as a prepared one');assert.equal(await page.locator('iframe').count(),0);
  const streamedSaved=output+'/browser-streamed.zip';await streamed.saveAs(streamedSaved);assert.equal(await streamed.failure(),null);assert.equal(sha(await readFile(streamedSaved)),sha(bytes));assert.equal(ended,true);assert.equal(closedEarly,false);
  assert.equal(fields.get('cmd'),'downloadsnapshotselection');assert.equal(fields.get('csrf_token'),'fixture-token');assert.equal(fields.get('selection_count'),'1');assert.equal(fields.get('selection[]'),'notes.txt');assert.ok(!page.isClosed());
- const result={status:'PASS',streamed_selection_saved:true,initial_refresh_interval:mock.model.config.refresh_interval,bytes:actual.length,sha256:sha(actual),crc_ok:true,attachment_event_precedes_completion:true,opener_stays_open:!page.isClosed(),csrf_in_post:true,top_level_attachment:true,interrupted_attachment_rejected:true};await writeFile(output+'/results.json',JSON.stringify(result,null,2)+'\n');console.log(JSON.stringify(result));
+ const result={status:'PASS',streamed_selection_saved:true,initial_refresh_interval:mock.model.config.refresh_hdd,bytes:actual.length,sha256:sha(actual),crc_ok:true,attachment_event_precedes_completion:true,opener_stays_open:!page.isClosed(),csrf_in_post:true,top_level_attachment:true,interrupted_attachment_rejected:true};await writeFile(output+'/results.json',JSON.stringify(result,null,2)+'\n');console.log(JSON.stringify(result));
 }finally{clearTimeout(deadline);await browser.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));await mock.close();}

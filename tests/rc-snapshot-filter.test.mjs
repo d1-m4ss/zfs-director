@@ -19,7 +19,7 @@ async function setup(){
  const first=dataset('cache/first','2',51),second=dataset('cache/second','3'),parent=dataset('cache','1',0);first.directories=['/mnt/cache/first/ordinary'];parent.child={first,second};
  const data={pools:{cache:{Health:'ONLINE',Size:1000,Used:100,Snapshots:52},other:{Health:'ONLINE',Size:1000,Used:100,Snapshots:1}},datasets:{cache:parent,other:dataset('other','9')},devices:{cache:'',other:''},errors:{}},calls=[];
  let failInventory=false;
- const app=w.zfsmCreateWorkspace({root,config:{refresh_interval:30,destructive_mode:1},request:async fields=>{
+ const app=w.zfsmCreateWorkspace({root,config:{refresh_hdd:30,refresh_ssd:30,destructive_mode:1},request:async fields=>{
   calls.push(structuredClone(fields));
   if(fields.cmd==='inventory'){if(failInventory)throw Error('Inventory unavailable');return {op:'getAll',data:structuredClone(data)};}
   if(fields.cmd==='conversionjobs')return {jobs:[],worker_running:false};

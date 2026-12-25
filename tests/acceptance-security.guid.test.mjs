@@ -23,7 +23,7 @@ test('acceptance security: File Manager pins the GUID from the selected snapshot
     const snapshot = { name: 'cache/data@selected', guid: '101', creation: 1700000000 };
     const child = { name: 'cache/data', guid: '2', type: 'filesystem', encryption: 'off', keystatus: 'none', child: {}, directories: [], snapshots: [snapshot] };
     const data = { pools: { cache: { Health: 'ONLINE', Size: 1000, Used: 10, Snapshots: 1 } }, datasets: { cache: { name: 'cache', guid: '1', type: 'filesystem', child: { 'cache/data': child }, directories: [], snapshots: [] } }, devices: { cache: '' }, errors: {} };
-    const app = w.zfsmCreateWorkspace({ root, config: { refresh_interval: 30, destructive_mode: 1 }, request: async fields => {
+    const app = w.zfsmCreateWorkspace({ root, config: { refresh_hdd: 30, refresh_ssd: 30, destructive_mode: 1 }, request: async fields => {
         calls.push(structuredClone(fields));
         if (fields.cmd === 'conversionjobs') return { jobs: [], worker_running: false };
         if (fields.cmd === 'inventory') return { op: 'getAll', data: structuredClone(data) };
