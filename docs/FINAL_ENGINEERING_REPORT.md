@@ -20,7 +20,7 @@ Unraid host access or CHANGELOG version bump was performed.
 | --- | --- | --- |
 | A | Bounded audit storage | `zfsmAuditRetentionDays()` = 90 days, `zfsmAuditRetentionSweep/Run` in `src/include/ZFSMAudit.php`; files worker lane calls it once per 24 h via tmpfs marker; deletes only regular single-link `YYYY-MM-DD.jsonl` inside verified audit dir; symlinks/foreign/invalid files preserved; worker `src/scripts/zfsm-worker.php`; tests `tests/audit-retention.test.mjs` (3). |
 | B | Pool Status vdev section labels | `src/frontend/ZFSMPoolView.js` inserts `colgroup` rows for `logs`, `cache`, `spares`, `special`, `dedup` (and `data` on return) from backend `section`; existing indentation/raw output unchanged; CSS in `ZFSMWorkspace.css`; tests `tests/ui.test.mjs`; screenshot `docs/images/pool-status.png`; demo data/capture updated. |
-| C | Zvol creation + reviewed resize | `src/include/ZFSMHelpers.php` volume validation + size/BLOCK helpers; `createDataset` supports `-V` / optional `-b` / `-s` and verifies type, volsize, volblocksize, GUID readback; `zfsmVolumeGeometry/SizeScope/Commit` in `ZFSMQuotas.php`, `previewspaceproperty`/`editdatasetproperty` dispatch in `ZFSMAdmin.php`; frontend `ZFSMForms.js` adds Type select, volume-only fields, Properties `Volume size` preview/confirmation/shrink danger; backend blocks shrink unless Destructive Mode enabled; consumer checks for VM disks, `/dev/zvol` and `/dev/zdN` partitions; unknown VM/mount blocks shrink and warns growth; tests `tests/volume-management.test.mjs` (4) + integration scenario; code `nDH` added `volsize` column/normalization. |
+| C | Zvol creation + reviewed resize | `src/include/ZFSMHelpers.php` volume validation + size/BLOCK helpers; `createDataset` supports `-V` / optional `-b` / `-s` and verifies type, volsize, volblocksize, GUID readback; `zfsmVolumeGeometry/SizeScope/Commit` in `ZFSMQuotas.php`, `previewspaceproperty`/`editdatasetproperty` dispatch in `ZFSMAdmin.php`; frontend `ZFSMForms.js` adds Type select, volume-only fields, Properties `Volume size` preview/confirmation/shrink danger; backend blocks shrink unless Destructive Mode enabled; consumer checks for VM disks (including partitions and symlinks), `/dev/zvol`, `/dev/zdN`, `/dev/*` symlinks, `/sys/block/*/holders` and `/proc/swaps`; unknown VM/mount blocks shrink and warns growth; tests `tests/volume-management.test.mjs` (4) + integration scenario; added `volsize` column/normalization. |
 | D | Filter validation alignment | `src/include/ZFSMExplorer.php` validates filter length ≤255 before ZFS context/helper, matching `src/scripts/zfsm-files.pl`; tests in `tests/acceptance-explorer-filter.test.mjs`. |
 | E/F | Compatibility report + sanitized diagnostic bundle | New `src/include/ZFSMCompatibility.php` (`zfsmCompatibilityReport`, `zfsmDiagnosticBundle`), read-only commands `compatreport` and `diagnosticsbundle` in `ZFSMCommands.php`/`ZFSMAdmin.php`/fixture; `ZFSMProtection.js` Settings `Compatibility & diagnostics` card with `Check compatibility` and `Download diagnostic bundle`; bundle includes parsed pool diagnostics (no raw text), job summaries (no raw errors), redacted audit entries; tests `tests/diagnostics-bundle.test.mjs` + integration scenario. |
 | G | Observed scan history | `ZFSMMaintenance.php` `zfsmScanHistoryEntry/RecordScanHistory/ReadScanHistory` (max 100 entries, changed non-idle observed states only, bounded text, corrupt→Unknown), `ZFSMMonitor.php` records after each poll inside try/catch, diagnostics returns `scan_history`, `ZFSMPoolView.js` `Observed scan history` details block; tests `tests/scan-history.test.mjs`. |
@@ -56,7 +56,7 @@ No changes to `VERSION`, `CHANGELOG.md`, `plugin/*.plg`, `zfs-director.xml`, rel
 - Zvol create/resize reuses the existing operation/config lock, GUID identity guard, signed preview mechanism (`previewspaceproperty` → `editdatasetproperty`) and readback pattern; shrink requires Destructive Mode.
 - Scan history is a bounded per-pool JSON file under the existing monitor state directory (`scan-history-<pool>.json`), written only by the monitor on changed non-idle observed scan states, read-only from diagnostics; corrupt/unreadable returns Unknown without touching current diagnostics.
 - Frontend additions reuse existing dialog/card/button styles; no new CSS framework; mock/evidence updated to match.
-- Post-acceptance hardening: ZIP entry names are validated separately (`safe_zip_path`) from Linux restore names; symbolic-link targets are syntax-checked at every chain hop and target special files are refused; remote SSH probes capture stderr separately from stdout (bounded temp file, cleaned on success/failure/timeout) while retaining stderr in output on failure. No new feature surface was added.
+- Post-acceptance hardening: ZIP entry names are validated separately (`safe_zip_path`) from Linux restore names; symbolic-link targets are syntax-checked at every chain hop and target special files are refused; remote SSH probes capture stderr separately from stdout via a bounded concurrent pipe (64 MiB stdout cap, 64 KiB stderr cap, EINTR-safe, bounded post-exit drain, no temp file) while retaining stderr in output on failure. No new feature surface was added.
 - Stage H keeps symlink handling inside the existing helper/plan/signed-preview/journal pipeline: symlinks are recorded as `link_target` entries, previews carry `links`/`symlinks`, restore journals optionally record `symlinks`, and publication moves links themselves through `renameat2`; ZIP uses standard Info-ZIP symlink attributes. No schema migration; old manifests without `links` are normalized as empty.
 
 ## 6. Stage acceptance
@@ -198,31 +198,78 @@ The user-requested pre-close audit found and fixed:
    `artifacts/real-zfs-branch-2026-12-25/`). `protection.php` is no longer taken from
    a pre-`63d813a` run.
 
+### 7.5 Gemini Neon full-branch review, Bug Hunter, and re-check (post-`202f687`)
+
+An independent full-branch review, an independent adversarial Bug Hunter pass, and a
+verification re-check were run on `antigravity/gemini-4-neon` (high effort, read-only)
+over `a96f762..working-tree`. All confirmed BLOCKER/HIGH/MEDIUM/LOW findings were
+fixed and covered by regression tests:
+
+1. **HIGH — Active scan history wrote to `/boot` flash every 60 s and evicted history (BH-28).**
+   `zfsmRecordScanHistory` previously fingerprinted full multi-line `$scan['text']`,
+   which changes byte/rate/ETA counters on every 60-second monitor poll. Fixed in
+   `src/include/ZFSMMaintenance.php` by fingerprinting active states
+   (`running`/`paused`/`resilvering`) on the stable header line using `zfsmParsePoolScan`
+   precedence (`resilver > error scrub > scrub`), validating stored entries (including
+   `kind`/`repaired`/`percent` keys, finite `0..100` percent rejecting `"1e309"` → `INF`,
+   control bytes, UTF-8-safe `zfsmAlertTextCut`, dangling symlink refusal).
+2. **HIGH — Confirmed VM consumers dropped on Zvol grow & shrink blocked by file-backed VMs (BH-29).**
+   `zfsmVolumeSizeScope` previously read `$vm['entries']` only when `$vm['status'] === 'known'`,
+   silently dropping matched VM blockers on grow whenever any unrelated disk made status
+   `unknown`; `zfsmUsageZvolReference` also missed Zvol partitions and symlinks outside `/dev/`,
+   and counted ordinary `.img`/`.iso` regular files as unresolved. Fixed in
+   `src/include/ZFSMQuotas.php`, `src/include/ZFSMUsage.php`, and
+   `src/include/ZFSMUsageOwnership.php`: confirmed VM entries always block grow/shrink,
+   Zvol partitions (`-partN`/`zdNpM`) and symlinks to `/dev/zvol/...` match as block devices,
+   regular files outside `/dev/` return definite non-match (`false`), and unmatched `/dev/*`
+   devices remain `null` (preserving `tests/usage-ownership.php`).
+3. **HIGH — Diagnostic bundle leaked private paths & raw CLI output (BH-30).**
+   `zfsmDiagnosticBundle` previously passed `zfsmAuditPage` entries verbatim (exposing
+   `fields.directory`/`newname`/`succeeded[]`/`failed[]` paths), raw `zpool` failure messages,
+   `Permanent errors` file lists, `was /mnt/...` file-vdev notes, and `altroot` paths, and
+   unset its 12 s deadline before the pool loop. Fixed in `src/include/ZFSMCompatibility.php`:
+   structural audit summary projection (`succeeded_count`/`failed_count`, no paths),
+   path/CLI redaction including paths with spaces in `altroot` and `was /mnt/...`, computed
+   `capacity`, and shared 12 s deadline wrapping the entire pool loop.
+4. **MEDIUM — Mount/holder/swap consumer gaps & create confirmation UI (BH-31/BH-32).**
+   `zfsmVolumeSizeScope` now resolves `realpath($source)` for any `/dev/*` mount source,
+   uses strict `-part[0-9]+`/`p[0-9]+` regexes (preventing `vol-party` false positives),
+   checks `/sys/block/<zdN>/holders` (+ partition holders) and `/proc/swaps`, and checks
+   `can_proceed` + `destructive_mode` before consuming the one-use preview token; create
+   validation enforces `volsize % volblocksize === 0`; `ZFSMForms.js` skips `control.disabled`
+   so hidden fields of the inactive type no longer appear in the create confirmation `<dl>`.
+5. **MEDIUM — Symlink regular-file intermediate & concurrent pipe-reader hardening (BH-33/BH-34).**
+   `safe_link_target` tracks `$non_dir_depth` so symlinks through regular files (`notes.txt/sub`)
+   do not throw misleading `Destination contains a link or non-folder` errors while preserving
+   escape/reserved/special/chain checks. `runProcess(..., true)` closes empty stdin before
+   `stream_select`, retries `EINTR`, adds `+2.5 s` grace over `/usr/bin/timeout`, preserves
+   real exit code & stderr on early `EPIPE`, uses bounded `stream_select` post-exit drain, and
+   guards `isset($pipes[1])` after stdout EOF (verified under PHP warning-to-exception handler).
+
 ## 8. Test results
 
-Commands run 2026-12-25 during Stages A–H and the post-acceptance audit with Node 24.24.0,
-Python 3, PHP-WASM 8.3, Chrome 159.0.8154.113. Status vocabulary below is exact:
-`PASS`, `FAIL`, `BLOCKED`, `NOT_RUN`.
+Commands run 2026-12-25 with Node 24.24.0, Python 3, PHP-WASM 8.3, Chrome 159.0.8154.113.
+Status vocabulary below is exact: `PASS`, `FAIL`, `BLOCKED`, `NOT_RUN`.
 
 | Command | Status | Result |
 | --- | --- | --- |
-| `npm test` (final pre-close rerun) | PASS | **773 / 773** (85.6 s; includes audit 3, ui 20, volume 4, diagnostics 3, scan 2, symlink policy, filter tests, all existing) |
-| `npm run test:all` (final pre-close rerun) | PASS | **46 passed, 0 known failures, 0 unexpected failures**, 433.2 s; unit 773/773, integration 31/31, installer 24 tests OK |
-| `node tests/integration/run.mjs` | PASS | **31 / 31 scenarios** (including Stage H symlink review scenario), 0 page errors |
-| `node --test tests/symlink-policy.test.mjs` | PASS | 1 / 1 (3 PHP checks, including backslash/drive target rejection) |
+| `npm test` (post-review final rerun) | PASS | **774 / 774** (80.1 s; includes audit 3, ui 20, volume 4, diagnostics 4, scan 2, symlink policy, filter tests, all existing) |
+| `npm run test:all` (full suite after review/BH fixes) | PASS | **46 passed, 0 known failures, 0 unexpected failures**, 421.9 s; unit 774/774, integration 31/31, installer 24 tests OK, release-script 5 OK |
+| `node tests/integration/run.mjs` (post-recheck rerun) | PASS | **31 / 31 scenarios**, 0 page errors |
+| `npm run test:gui-policy` (post-recheck rerun) | PASS | **1 / 1** |
+| `npm run test:analysis` (post-recheck rerun) | PASS | **8 checks, 0 failures** |
+| `node --test tests/symlink-policy.test.mjs` | PASS | 1 / 1 (3 PHP checks: local POSIX policy accepts colon/backslash/trailing-dot targets, rejects escapes/absolute/reserved) |
 | `node --test tests/explorer.test.mjs` | PASS | 26 / 26 |
-| `node --test tests/volume-management.test.mjs` | PASS | 4 / 4 |
-| `node --test tests/diagnostics-bundle.test.mjs` | PASS | 2 / 2 |
-| `node --test tests/scan-history.test.mjs` | PASS | 2 / 2 |
+| `node --test tests/volume-management.test.mjs` | PASS | 4 / 4 (includes mixed-VM, partition-VM, file-VM, `/dev/block/*`, DM holders, swap, prefix non-match, disabled confirm fields) |
+| `node --test tests/diagnostics-bundle.test.mjs` | PASS | 4 / 4 (includes audit path stripping, `altroot`/space path redaction, `capacity`) |
+| `node --test tests/scan-history.test.mjs` | PASS | 2 / 2 (includes progress dedup, `resilver > scrub` precedence, `"1e309"`/`INF`, missing `kind`, UTF-8, dangling symlink) |
 | `node --test tests/acceptance-explorer-filter.test.mjs` | PASS | 2 / 2 |
 | `python3 -B tests/installer.test.py` | PASS | **24 tests OK** |
-| `npm run test:native` (final pre-close rerun) | PASS | **29 / 29 top-level PASS**, `failed: 0` (expanded symlink adversarial + bounded stderr/stdout overflow tests) |
+| `npm run test:native` (post-recheck final rerun) | PASS | **29 / 29 top-level PASS**, `failed: 0` (includes regular-file symlink intermediate, immediate EOF, early `EPIPE`, strict warning-to-exception post-exit drain) |
 | `python3 tools/check-release.py` | PASS | **435 files, 0 violations** |
 | `python3 tools/release.py --check-version` | PASS | Version literals match `2026.12.23.2` |
-| Real OpenZFS 2.3.9 nested OrbStack VM — `tests/real-zfs/scenarios.php` (post-split rerun) | PASS | **11 / 11 checks PASS** (Zvol create/resize/consumers + local restore of colon/trailing/backslash symlink targets + ZIP refusal + prior restore/delete) — see §9.1 |
-| Real OpenZFS 2.3.9 nested OrbStack VM — `protection-ssh.php` (post-split rerun) | PASS | **3 / 3 checks PASS** after bounded pipe stderr fix; pre-fix log had readback failure (root cause §9.2) |
-| Real OpenZFS 2.3.9 nested OrbStack VM — `protection.php` (post-split rerun) | PASS | **8 / 8 checks PASS** (`artifacts/real-zfs-branch-2026-12-25/vm-run.log`) |
-| Full `tests/real-zfs/setup.sh` in nested TCG VM | FAIL | Nested QEMU terminated under 4-CPU/4GB TCG during 10k-snapshot `capture` (`Connection closed by remote host`); standalone `scenarios.php` 11/11 and `protection-ssh.php` 3/3 PASS; see §9.1/§15. Environment failure, not hidden. |
+| Real OpenZFS 2.3.9 nested OrbStack VM — `scenarios.php` / `protection.php` / `protection-ssh.php` | PASS (pre-§7.5, NOT_RERUN after §7.5) | **11/11**, **8/8**, **3/3 PASS** at `9020b58` (`artifacts/real-zfs-branch-2026-12-25/`); not re-run in disposable VM after §7.5 PHP hardening |
+| Full `tests/real-zfs/setup.sh` in nested TCG VM | FAIL | Nested QEMU terminated under 4-CPU/4GB TCG during 10k-snapshot `capture` (`Connection closed by remote host`); see §9.1/§15. Environment failure, not hidden. |
 | Real Unraid 7.3.3 / OpenZFS 2.4.4 host | NOT_RUN | No production server access; independent real hardware validation remains required. |
 
 ## 9. Native integration results
@@ -430,6 +477,13 @@ data intentionally has a fixed date/time.
 | BH-25 | LOW | `up-link` assertion was silently skipped at root; report called plugin wrapper negative creation a direct native create | Fixed assertion under `folder/subdir`; report wording corrected; invalid plugin wrapper covers pre-create rejection. |
 | BH-26 | HIGH | `63d813a` applied Windows/ZIP component rules to `safe_link_target` and PHP restore validation, blocking valid Linux and local Linux restore targets (`:` ISO timestamps, trailing dot/space, literal backslash, reserved names) | Split local POSIX safety vs ZIP Windows validation; native/PHP/real-ZFS tests verify local restore succeeds and same links fail ZIP; `safe_zip_link_target` added. |
 | BH-27 | LOW | Stdout-overflow returned generic transport error and pipe-reader limits lacked explicit regression tests for >64 KiB stderr and >64 MiB stdout | Explicit `Process stdout exceeded...` code 1004 and inventory truncation throw; native tests prove 300 KB stderr drained + valid stdout returned, 64 MiB+ stdout rejected, deadline overflow throws. |
+| BH-28 | HIGH | `zfsmRecordScanHistory` fingerprinted live progress text on every 60 s monitor poll (boot-flash wear + 100-entry eviction), lacked `kind`/`repaired`/`percent` validation (`"1e309"` → `INF`), used byte `substr`, and ignored dangling symlinks | Fixed header-only active fingerprint (`resilver > error scrub > scrub`), strict entry validator, UTF-8 `zfsmAlertTextCut`, dangling symlink refusal; regression tests in `tests/scan-history.test.mjs`. |
+| BH-29 | HIGH | `zfsmVolumeSizeScope` dropped confirmed VM blockers on grow when `$vm['status'] === 'unknown'`; `zfsmUsageZvolReference` missed Zvol partitions/symlinks outside `/dev/` and marked ordinary `.img`/`.iso` VM disks as unresolved (blocking unused Zvol shrink) | Always collect `$vm['entries']` blockers; match Zvol partitions & symlinks to `/dev/`; return `false` for verified regular files outside `/dev/`; regression tests in `tests/volume-management.test.mjs`. |
+| BH-30 | HIGH | `zfsmDiagnosticBundle` leaked audit target paths, raw `zpool` CLI failure text, `Permanent errors` file paths, `altroot` and `was /mnt/...` paths (including spaces), left `capacity: null`, and unset its 12 s deadline before the pool loop | Added structural audit summary allowlist, full path/CLI redaction (incl. spaces), computed `capacity`, shared 12 s deadline; regression tests in `tests/diagnostics-bundle.test.mjs`. |
+| BH-31 | MEDIUM | Zvol mount check missed `/dev/block/*` symlinks, `/sys/block/*/holders`, `/proc/swaps`, over-matched `-part` prefixes (`vol-party`), burned preview token on refusal, and create skipped `volsize % volblocksize` | Resolved any `/dev/*` mount source, tightened `-part[0-9]+`/`p[0-9]+` regexes, added holders/swaps checks, checked gates before token consume, added create modulo check; tests in `tests/volume-management.test.mjs`. |
+| BH-32 | MEDIUM | Create dataset/Zvol confirmation `<dl>` rendered hidden disabled fields from the inactive object type | Skipped `control.disabled` in `ZFSMForms.js` `reviewMutation()`; test added in `tests/volume-management.test.mjs`. |
+| BH-33 | MEDIUM | `safe_link_target` threw misleading `Destination contains a link or non-folder` when traversing through a regular file | Added `$non_dir_depth` tracking in `src/scripts/zfsm-files.pl`; native tests in `tests/native-linux/run.py`. |
+| BH-34 | MEDIUM | `runProcess(..., true)` delayed empty-stdin EOF by 100 ms, aborted on `EINTR`, raced `/usr/bin/timeout` kill-after, masked exit code on early `EPIPE`, risked `EAGAIN` truncation/unbounded stderr drain, and hit `Undefined array key 1` when stdout closed before stderr | Closed empty stdin early, added `EINTR` retry, `+2.5 s` timeout grace, EPIPE preservation, bounded `stream_select` drain, and `isset($pipes[1])` guard; native strict-warning tests PASS. |
 
 No BLOCKER or confirmed HIGH finding remains unresolved after fixes. Independent
 adversarial review finding status is recorded in §7.3.

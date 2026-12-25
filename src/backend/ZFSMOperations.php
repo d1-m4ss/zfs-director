@@ -555,6 +555,7 @@ function createDataset($zdataset, $zoptions) {
 			$volblocksize = isset($zoptions['volblocksize']) && $zoptions['volblocksize'] !== '' ? zfsmVolumeBlockSizeBytes($zoptions['volblocksize']) : null;
 		} catch (InvalidArgumentException $error) { return zfsmFailure($zdataset, $error->getMessage()); }
 		if ($volblocksize !== null && strlen($volsize) < 10 && (int)$volsize < (int)$volblocksize) return zfsmFailure($zdataset, 'Volume size must be at least the volume block size');
+		if ($volblocksize !== null && zfsmDecimalModulo($volsize, (int)$volblocksize) !== 0) return zfsmFailure($zdataset, 'Volume size must be a multiple of the volume block size');
 		$sparse = $zoptions['sparse'] ?? '0';
 		if (!in_array($sparse, ['0','1',0,1,true,false], true)) return zfsmFailure($zdataset, 'Sparse volume must be yes or no');
 		unset($zoptions['volsize'], $zoptions['volblocksize'], $zoptions['sparse']);

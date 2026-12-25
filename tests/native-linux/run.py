@@ -124,16 +124,26 @@ def symlink_adversarial():
     (s/'backslash-target').symlink_to('folder\\..\\outside')
     (s/'bad-target').symlink_to('folder\\..\\outside');(s/'chain-bad').symlink_to('bad-target')
     (s/'trailing-target').symlink_to('.. ');(s/'colon-target').symlink_to('folder:stream')
+    # Symlink through an existing regular file must not misreport a Destination error,
+    # while escaping back out via '..' must still be caught.
+    (s/'file-child-link').symlink_to('notes.txt/sub')
+    (s/'file-escape-link').symlink_to('notes.txt/../../outside')
+    (s/'escape-abs').symlink_to('/etc')
+    (s/'file-escape-chain').symlink_to('notes.txt/../escape-abs')
     rows,_=run(a|{'op':'list','path':'','sort':'name','direction':'asc','offset':0,'hidden':True,'kind':'all'})
     listed={x['name']:x for x in rows[0]['entries']}
     assert listed['link-special']['type']=='symlink' and listed['link-special']['available'] is False
     assert listed['hop-0']['available'] is True,listed['hop-0']
     assert listed['bad-hop-0']['available'] is False
+    assert listed['file-child-link']['available'] is True,listed['file-child-link']
+    assert listed['file-escape-link']['available'] is False,listed['file-escape-link']
+    assert listed['file-escape-chain']['available'] is False,listed['file-escape-chain']
     # Windows-odd names are valid Linux targets for local restore; only ZIP rejects them.
     for name in ['backslash-target','chain-bad','trailing-target','colon-target']:
         assert listed[name]['type']=='symlink' and listed[name]['available'] is True,(name,listed[name])
     assert run(a|{'op':'plan','selection':['hop-0'],'mode':'new','target':'hop-ok'})[0][0]['links']==[{'path':'hop-0','target':'hop-1'}]
-    for bad in ['link-special','bad-hop-0']:
+    assert run(a|{'op':'plan','selection':['file-child-link'],'mode':'new','target':'file-child-ok'})[0][0]['links']==[{'path':'file-child-link','target':'notes.txt/sub'}]
+    for bad in ['link-special','bad-hop-0','file-escape-link','file-escape-chain']:
         run(a|{'op':'plan','selection':[bad],'mode':'new','target':'unsafe'},False)
         run(a|{'op':'archive','selection':[bad]},False)
     # Local Linux restore accepts valid Linux filenames and symlink targets with
@@ -345,12 +355,14 @@ def journal_contention():
 
 def separate_process_error():
     d=pathlib.Path(tempfile.mkdtemp(dir='/test'));runner=d/'probe.php'
-    runner.write_text("<?php require '/stand/src/include/ZFSMError.php'; require '/stand/src/include/ZFSMHelpers.php'; $ok=runProcess('/bin/sh',['-c','printf \"stdout-line\\n\"; printf \"warning-stderr\\n\" >&2; exit 0'],null,true); $bad=runProcess('/bin/sh',['-c','printf \"failed-out\\n\"; printf \"failure-stderr\\n\" >&2; exit 7'],null,true); $huge=runProcess('/usr/bin/perl',['-e','print STDERR \"x\" x 200000; exit 1'],null,true); $stderrBig=runProcess('/usr/bin/perl',['-e','print STDOUT \"valid-stdout\\n\"; print STDERR \"e\" x 300000; exit 0'],null,true); $overflow=runProcess('/usr/bin/perl',['-e','print \"y\" x (64*1024*1024 + 1024); exit 0'],null,true); $GLOBALS['zfsm_inventory_deadline']=microtime(true)+30; $deadline='none'; try{runProcess('/usr/bin/perl',['-e','print \"y\" x (64*1024*1024 + 1024); exit 0'],null,true);}catch(RuntimeException $e){$deadline=$e->getMessage();} unset($GLOBALS['zfsm_inventory_deadline']); echo json_encode(['ok'=>$ok,'bad'=>$bad,'huge'=>$huge,'stderrBig'=>$stderrBig,'overflow'=>$overflow,'deadline'=>$deadline]);")
+    runner.write_text("<?php set_error_handler(function($s,$m,$f,$l){if(!(error_reporting()&$s))return false;throw new ErrorException($m,0,$s,$f,$l);}); require '/stand/src/include/ZFSMError.php'; require '/stand/src/include/ZFSMHelpers.php'; $ok=runProcess('/bin/sh',['-c','printf \"stdout-line\\n\"; printf \"warning-stderr\\n\" >&2; exit 0'],null,true); $bad=runProcess('/bin/sh',['-c','printf \"failed-out\\n\"; printf \"failure-stderr\\n\" >&2; exit 7'],null,true); $huge=runProcess('/usr/bin/perl',['-e','close STDOUT; print STDERR \"x\" x 200000; exit 1'],null,true); $stderrBig=runProcess('/usr/bin/perl',['-e','print STDOUT \"valid-stdout\\n\"; print STDERR \"e\" x 300000; exit 0'],null,true); $t0=microtime(true); $eofWait=runProcess('/bin/sh',['-c','cat >/dev/null; printf \"eof-ok\\n\"'],null,true); $eofMs=(int)round((microtime(true)-$t0)*1000); $epipe=runProcess('/bin/sh',['-c','printf \"bad-arg-err\\n\" >&2; exit 9'],str_repeat('z',262144),true); $overflow=runProcess('/usr/bin/perl',['-e','print \"y\" x (64*1024*1024 + 1024); exit 0'],null,true); $GLOBALS['zfsm_inventory_deadline']=microtime(true)+30; $deadline='none'; try{runProcess('/usr/bin/perl',['-e','print \"y\" x (64*1024*1024 + 1024); exit 0'],null,true);}catch(RuntimeException $e){$deadline=$e->getMessage();} unset($GLOBALS['zfsm_inventory_deadline']); echo json_encode(['ok'=>$ok,'bad'=>$bad,'huge'=>$huge,'stderrBig'=>$stderrBig,'eofWait'=>$eofWait,'eofMs'=>$eofMs,'epipe'=>$epipe,'overflow'=>$overflow,'deadline'=>$deadline]);")
     p=subprocess.run(['php',str(runner)],capture_output=True,timeout=60);assert p.returncode==0,p.stderr.decode()
     out=json.loads(p.stdout.decode());assert out['ok']=={'code':0,'output':'stdout-line'},out
     assert out['bad']['code']==7 and out['bad']['output']=='failed-out\nfailure-stderr',out
     assert out['huge']['code']==1 and len(out['huge']['output'])==65536 and set(out['huge']['output'])=={'x'},(out['huge']['code'],len(out['huge']['output']))
     assert out['stderrBig']=={'code':0,'output':'valid-stdout'},out['stderrBig']
+    assert out['eofWait']=={'code':0,'output':'eof-ok'} and out['eofMs']<250,(out['eofWait'],out['eofMs'])
+    assert out['epipe']=={'code':9,'output':'bad-arg-err'},out['epipe']
     assert out['overflow']['code']==1004 and 'exceeded the supported size' in out['overflow']['output'] and len(out['overflow']['output'])<1024,out['overflow']
     assert 'ZFS inventory output exceeds the supported size' in out['deadline'],out['deadline']
     shutil.rmtree(d)

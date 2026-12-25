@@ -168,19 +168,27 @@ sub safe_link_target {
     }
     # Resolve the recorded target without following it at the OS level. Any
     # absolute target, root escape, reserved component or escaping link chain
-    # is refused; unresolved tails are still checked lexically.
-    my @queue=split m{/},$target,-1; my $hops=1;
+    # is refused; unresolved tails (including paths beneath a regular file or
+    # missing component) are still checked lexically without calling path_stat
+    # beneath a non-directory.
+    my @queue=split m{/},$target,-1; my $hops=1; my $non_dir_depth;
     while (@queue) {
         my $part=shift @queue;
         next if $part eq '' || $part eq '.';
         if ($part eq '..') {
             file_error('Symbolic link target escapes the snapshot root: '.$path) unless @stack;
-            pop @stack; next;
+            pop @stack;
+            $non_dir_depth=undef if defined($non_dir_depth) && scalar(@stack)<$non_dir_depth;
+            next;
         }
         file_error('Symbolic link target uses a reserved path: '.$path) if $part eq '.zfs' || $part=~/^\.zfsm-(restore|archive)-/;
         push @stack,$part;
+        next if defined($non_dir_depth);
         my $sig=path_stat($root,join('/',@stack));
-        next unless $sig;
+        if (!$sig || $sig->{type} eq 'file') {
+            $non_dir_depth=scalar(@stack);
+            next;
+        }
         file_error('Symbolic link target is a special file: '.$path) if $sig->{type} eq 'special';
         if ($sig->{type} eq 'symlink') {
             file_error('Symbolic link chain is too deep: '.$path) if ++$hops>40;

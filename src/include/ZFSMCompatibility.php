@@ -83,6 +83,53 @@ function zfsmCompatibilityReport(?array $detection = null): array {
         'syncoid' => is_array($syncoid) && is_string($syncoid['version'] ?? null) ? zfsmCompatSanitize($syncoid['version'], 40) : 'Unknown',
     ];
 }
+function zfsmCompatScrubPaths(string $text): string {
+    $clean = preg_replace('/(?<=^|[\s"\'(\[])\/(?!dev\/)[^\s"\'\)\]]+/', '[path-redacted]', $text);
+    return is_string($clean) ? $clean : $text;
+}
+function zfsmCompatSanitizeReason($reason): string {
+    if (!is_string($reason)) return 'Unknown';
+    if (preg_match('/^zpool\s+(?:status|list)\s+failed:/i', $reason) === 1) return 'zpool diagnostic command failed';
+    if (preg_match('/\bPermanent errors\b/i', $reason) === 1) return 'Permanent data errors reported (paths redacted)';
+    if (preg_match('/^Scan reports errors:/i', $reason) === 1) return 'Scan reports data errors';
+    if (preg_match('/^(Status|Action):/i', $reason, $match) === 1) return 'Pool '.strtolower($match[1]).' notice present';
+    return zfsmCompatSanitize(zfsmCompatScrubPaths($reason), 300);
+}
+function zfsmCompatSanitizePoolRows($rows, array $scrubFields) {
+    if (!is_array($rows)) return null;
+    $out = [];
+    foreach (array_slice($rows, 0, 500) as $row) {
+        if (!is_array($row)) continue;
+        foreach ($scrubFields as $field) {
+            if (is_string($row[$field] ?? null) && $row[$field] !== '' && $row[$field] !== '-') {
+                if ($field === 'altroot') {
+                    $row[$field] = '[path-redacted]';
+                } else {
+                    $value = $row[$field];
+                    if ($field === 'note') {
+                        $value = preg_replace('/\bwas\s+\/(?!dev\/)[^\r\n()]+/', 'was [path-redacted]', $value) ?? $value;
+                    }
+                    $row[$field] = zfsmCompatScrubPaths($value);
+                }
+            }
+        }
+        $out[] = $row;
+    }
+    return $out;
+}
+function zfsmCompatAuditSummary(array $entry): array {
+    $item = [];
+    foreach (['timestamp', 'command', 'phase', 'status', 'reason'] as $key) {
+        if (array_key_exists($key, $entry)) $item[$key] = is_string($entry[$key]) ? zfsmCompatSanitize($entry[$key], 80) : $entry[$key];
+    }
+    if (is_array($entry['details'] ?? null)) {
+        $details = array_intersect_key($entry['details'], array_flip(['operation', 'stage', 'tool', 'exit_code', 'error_code']));
+        if ($details) $item['details'] = zfsmCompatSanitizeValue($details);
+    }
+    if (is_array($entry['succeeded'] ?? null)) $item['succeeded_count'] = count($entry['succeeded']);
+    if (is_array($entry['failed'] ?? null)) $item['failed_count'] = count($entry['failed']);
+    return $item;
+}
 function zfsmDiagnosticBundle(): array {
     $bundle = [
         'schema' => 1,
@@ -92,13 +139,12 @@ function zfsmDiagnosticBundle(): array {
         'jobs' => ['counts' => ['active' => 0, 'needs_attention' => 0, 'completed' => 0], 'items' => []],
         'audit' => ['entries' => []],
     ];
-    // Pool diagnostics: parsed fields only, never raw native text.
+    // Pool diagnostics: parsed fields only, never raw native text or private paths.
+    $had = array_key_exists('zfsm_inventory_deadline', $GLOBALS);
+    $previous = $GLOBALS['zfsm_inventory_deadline'] ?? null;
+    $GLOBALS['zfsm_inventory_deadline'] = $previous === null ? microtime(true) + 12.0 : min($previous, microtime(true) + 12.0);
     try {
-        $had = array_key_exists('zfsm_inventory_deadline', $GLOBALS);
-        $previous = $GLOBALS['zfsm_inventory_deadline'] ?? null;
-        $GLOBALS['zfsm_inventory_deadline'] = $previous === null ? microtime(true) + 12.0 : min($previous, microtime(true) + 12.0);
-        try { $list = runProcess('zpool', ['list', '-H', '-o', 'name']); }
-        finally { if ($had) $GLOBALS['zfsm_inventory_deadline'] = $previous; else unset($GLOBALS['zfsm_inventory_deadline']); }
+        $list = runProcess('zpool', ['list', '-H', '-o', 'name']);
         if (($list['code'] ?? 1) === 0) {
             $names = [];
             foreach (preg_split('/\r\n|\r|\n/', trim((string)($list['output'] ?? '')), -1, PREG_SPLIT_NO_EMPTY) ?: [] as $name) if (zfsmValidPoolName($name)) $names[] = $name;
@@ -106,23 +152,42 @@ function zfsmDiagnosticBundle(): array {
                 try {
                     $d = zfsmReadPoolDiagnostics($pool);
                     $statusFields = is_array($d['status'] ?? null) ? array_intersect_key($d['status'], array_flip(['state','rows','errors'])) : null;
+                    if (is_array($statusFields)) {
+                        if (is_string($statusFields['errors'] ?? null)) {
+                            $statusFields['errors'] = preg_match('/\bPermanent errors\b/i', $statusFields['errors']) === 1
+                                ? 'Permanent data errors reported (paths redacted)'
+                                : zfsmCompatSanitize(zfsmCompatScrubPaths($statusFields['errors']), 300);
+                        }
+                        if (isset($statusFields['rows'])) $statusFields['rows'] = zfsmCompatSanitizePoolRows($statusFields['rows'], ['name', 'note']);
+                    }
                     $infoFields = is_array($d['information'] ?? null) ? array_intersect_key($d['information'], array_flip(['columns','rows'])) : null;
+                    if (is_array($infoFields) && isset($infoFields['rows'])) {
+                        $infoFields['rows'] = zfsmCompatSanitizePoolRows($infoFields['rows'], ['name', 'altroot']);
+                    }
+                    $capacity = ['status' => 'unknown', 'percent' => null];
+                    foreach ($d['information']['rows'] ?? [] as $row) {
+                        if (($row['name'] ?? '') === $pool && ctype_digit((string)($row['size'] ?? '')) && ctype_digit((string)($row['alloc'] ?? '')) && (float)$row['size'] > 0 && (float)$row['alloc'] <= (float)$row['size']) {
+                            $capacity = ['status' => 'known', 'percent' => round((float)$row['alloc'] / (float)$row['size'] * 100, 1)];
+                            break;
+                        }
+                    }
                     $bundle['pools'][] = [
                         'pool' => $pool,
                         'health' => zfsmCompatSanitize(is_string($d['health'] ?? null) ? $d['health'] : 'UNKNOWN', 40),
                         'severity' => zfsmCompatSanitize(is_string($d['severity'] ?? null) ? $d['severity'] : 'unknown', 20),
-                        'reasons' => array_slice(array_map(fn($reason) => zfsmCompatSanitize($reason, 300), is_array($d['reasons'] ?? null) ? $d['reasons'] : []), 0, 50),
+                        'reasons' => array_slice(array_map(fn($reason) => zfsmCompatSanitizeReason($reason), is_array($d['reasons'] ?? null) ? $d['reasons'] : []), 0, 50),
                         'status' => zfsmCompatSanitizeValue($statusFields),
                         'information' => zfsmCompatSanitizeValue($infoFields),
                         'scan' => zfsmCompatSanitizeValue($d['scan'] ?? null),
                         'trim' => zfsmCompatSanitizeValue($d['trim'] ?? null),
-                        'capacity' => zfsmCompatSanitizeValue($d['capacity'] ?? null),
+                        'capacity' => $capacity,
                         'maintenance' => zfsmCompatSanitizeValue($d['maintenance'] ?? null),
                     ];
                 } catch (Throwable $error) { $bundle['pools'][] = ['pool' => $pool, 'error' => 'Pool diagnostics unavailable']; }
             }
         }
     } catch (Throwable $error) { $bundle['pools_error'] = 'Pool inventory unavailable'; }
+    finally { if ($had) $GLOBALS['zfsm_inventory_deadline'] = $previous; else unset($GLOBALS['zfsm_inventory_deadline']); }
     // Jobs: summaries only, never raw journal payloads or errors.
     try {
         $page = zfsmJobPage(1, 50, ['listed' => true, 'filter' => 'all', 'type' => 'all', 'sort' => 'newest']);
@@ -132,10 +197,12 @@ function zfsmDiagnosticBundle(): array {
             $bundle['jobs']['items'][] = array_intersect_key($job, array_flip(['id', 'type', 'state', 'stage', 'trigger', 'created', 'updated', 'finished_at', 'verified_outcome']));
         }
     } catch (Throwable $error) { $bundle['jobs_error'] = 'Job summaries unavailable'; }
-    // Audit entries are already allowlisted and redacted by ZFSMAudit.
+    // Audit summaries only: strip dataset, snapshot and filesystem path fields.
     try {
         $audit = zfsmAuditPage(100, '');
-        $bundle['audit']['entries'] = array_slice($audit['entries'] ?? [], 0, 100);
+        foreach (array_slice($audit['entries'] ?? [], 0, 100) as $entry) {
+            if (is_array($entry)) $bundle['audit']['entries'][] = zfsmCompatAuditSummary($entry);
+        }
     } catch (Throwable $error) { $bundle['audit_error'] = 'Audit history unavailable'; }
     return $bundle;
 }

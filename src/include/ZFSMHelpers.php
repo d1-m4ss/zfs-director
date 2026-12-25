@@ -228,52 +228,87 @@ function runProcess($command, $args = array(), $stdin = null, $separateError = f
 			// Drain stdout and stderr concurrently with bounded memory. stderr is
 			// discarded on success and appended (max 64 KiB) only for a failed command.
 			$stdin_text = is_string($stdin) ? $stdin : ''; $offset = 0; $length = strlen($stdin_text);
+			if ($length === 0) { fclose($pipes[0]); unset($pipes[0]); }
 			foreach ([0, 1, 2] as $index) if (isset($pipes[$index])) stream_set_blocking($pipes[$index], false);
-			$out_limit = 67108864; $err_limit = 65536;
+			$out_limit = 67108864; $err_limit = 65536; $err_drained = 0; $err_drain_limit = 16777216;
+			// Allow /usr/bin/timeout (--kill-after=2s) to terminate the child group
+			// cleanly before PHP aborts the wrapper process.
+			$hard_deadline = $inventory_deadline !== null ? $inventory_deadline + 2.5 : null;
 			while (true) {
+				if ($hard_deadline !== null && microtime(true) >= $hard_deadline) throw new RuntimeException('ZFS inventory timed out');
 				$read = array(); foreach ([1, 2] as $index) if (isset($pipes[$index]) && !feof($pipes[$index])) $read[] = $pipes[$index];
 				$write = array(); if (isset($pipes[0]) && $offset < $length) $write[] = $pipes[0];
 				$except = null;
 				if ($read || $write) {
 					$ready = @stream_select($read, $write, $except, 0, 100000);
-					if ($ready === false) throw new RuntimeException('Unable to communicate with process');
+					if ($ready === false) {
+						$last_error = error_get_last();
+						if (is_array($last_error) && str_contains((string)($last_error['message'] ?? ''), 'Interrupted system call')) continue;
+						throw new RuntimeException('Unable to communicate with process');
+					}
 				} else usleep(10000);
 				foreach ($read as $pipe) {
 					$chunk = fread($pipe, 65536);
 					if ($chunk === false) throw new RuntimeException('Unable to read process output');
 					if ($chunk === '') continue;
-					if ($pipe === $pipes[1]) {
+					if (isset($pipes[1]) && $pipe === $pipes[1]) {
 						if (strlen($output) + strlen($chunk) > $out_limit) { $output_overflow = true; throw new RuntimeException('Process output exceeds the supported size'); }
 						$output .= $chunk;
-					} elseif (strlen($captured_error) < $err_limit) {
-						$captured_error .= substr($chunk, 0, $err_limit - strlen($captured_error));
+					} else {
+						$err_drained += strlen($chunk);
+						if (strlen($captured_error) < $err_limit) $captured_error .= substr($chunk, 0, $err_limit - strlen($captured_error));
 					}
 				}
 				if ($write) {
 					$written = @fwrite($pipes[0], substr($stdin_text, $offset, 65536));
-					if ($written === false || $written === 0) throw new RuntimeException('Unable to send process input');
-					$offset += $written;
+					if ($written === false || $written === 0) {
+						// Child may have exited early with an error message; stop writing
+						// and continue draining stdout/stderr so its real exit code survives.
+						fclose($pipes[0]); unset($pipes[0]);
+					} else {
+						$offset += $written;
+					}
 				}
 				if (isset($pipes[0]) && $offset >= $length) { fclose($pipes[0]); unset($pipes[0]); }
 				$status = proc_get_status($process);
 				if (!$status['running']) { $code = $status['exitcode']; break; }
 			}
-			foreach ([1, 2] as $index) {
-				if (!isset($pipes[$index])) continue;
-				while (!feof($pipes[$index])) {
-					$chunk = fread($pipes[$index], 65536);
+			// Bounded post-exit drain using stream_select so transient EAGAIN does
+			// not truncate buffered output and a stuck descendant cannot hang stderr.
+			$drain_deadline = microtime(true) + 2.0;
+			if ($hard_deadline !== null) $drain_deadline = min($drain_deadline, $hard_deadline);
+			while (true) {
+				$read = array();
+				foreach ([1, 2] as $index) {
+					if (!isset($pipes[$index])) continue;
+					if (feof($pipes[$index]) || ($index === 2 && $err_drained >= $err_drain_limit)) {
+						fclose($pipes[$index]); unset($pipes[$index]); continue;
+					}
+					$read[] = $pipes[$index];
+				}
+				if (!$read || microtime(true) >= $drain_deadline) break;
+				$write = null; $except = null;
+				$ready = @stream_select($read, $write, $except, 0, 50000);
+				if ($ready === false) {
+					$last_error = error_get_last();
+					if (is_array($last_error) && str_contains((string)($last_error['message'] ?? ''), 'Interrupted system call')) continue;
+					break;
+				}
+				if ($ready === 0) continue;
+				foreach ($read as $pipe) {
+					$chunk = fread($pipe, 65536);
 					if ($chunk === false) throw new RuntimeException('Unable to read process output');
-					if ($chunk === '') break;
-					if ($index === 1) {
+					if ($chunk === '') continue;
+					if (isset($pipes[1]) && $pipe === $pipes[1]) {
 						if (strlen($output) + strlen($chunk) > $out_limit) { $output_overflow = true; throw new RuntimeException('Process output exceeds the supported size'); }
 						$output .= $chunk;
-					} elseif (strlen($captured_error) < $err_limit) {
-						$captured_error .= substr($chunk, 0, $err_limit - strlen($captured_error));
+					} else {
+						$err_drained += strlen($chunk);
+						if (strlen($captured_error) < $err_limit) $captured_error .= substr($chunk, 0, $err_limit - strlen($captured_error));
 					}
 				}
-				fclose($pipes[$index]); unset($pipes[$index]);
 			}
-			if (isset($pipes[0])) { fclose($pipes[0]); unset($pipes[0]); }
+			foreach ([0, 1, 2] as $index) if (isset($pipes[$index])) { fclose($pipes[$index]); unset($pipes[$index]); }
 			$closed = proc_close($process); $process = null; if ($code < 0) $code = $closed;
 		} else {
 			$prefetched = zfsmProcessInput($process, $pipes, $stdin ?? '', $inventory_deadline);
@@ -332,6 +367,11 @@ function zfsmVolumeSizeBytes($value): string {
 	if ($bytes === '0') throw new InvalidArgumentException('Volume size must be greater than zero.');
 	return $bytes;
 }
+function zfsmDecimalModulo(string $digits, int $divisor): int {
+	$remainder = 0;
+	for ($i = 0, $n = strlen($digits); $i < $n; $i++) $remainder = ($remainder * 10 + (int)$digits[$i]) % $divisor;
+	return $remainder;
+}
 function zfsmVolumeBlockSizeBytes($value): string {
 	$bytes = zfsmExactZfsBytes($value);
 	if (strlen($bytes) > 9 || (int)$bytes < 512 || (int)$bytes > 16777216 || (((int)$bytes) & (((int)$bytes) - 1)) !== 0) throw new InvalidArgumentException('Volume block size must be a power of two between 512 bytes and 16 MiB.');
@@ -360,7 +400,10 @@ function cleanZFSCreateDatasetParams($params) {
 			if ($retParams['volblocksize'] === '' || $retParams['volblocksize'] === 'inherit') unset($retParams['volblocksize']);
 			else $retParams['volblocksize'] = zfsmVolumeBlockSizeBytes($retParams['volblocksize']);
 		}
-		if (array_key_exists('volblocksize', $retParams) && strlen($retParams['volsize']) < 10 && (int)$retParams['volsize'] < (int)$retParams['volblocksize']) throw new InvalidArgumentException('Volume size must be at least the volume block size.');
+		if (array_key_exists('volblocksize', $retParams)) {
+			if (strlen($retParams['volsize']) < 10 && (int)$retParams['volsize'] < (int)$retParams['volblocksize']) throw new InvalidArgumentException('Volume size must be at least the volume block size.');
+			if (zfsmDecimalModulo($retParams['volsize'], (int)$retParams['volblocksize']) !== 0) throw new InvalidArgumentException('Volume size must be a multiple of the volume block size.');
+		}
 		$sparse = array_key_exists('sparse', $retParams) ? $retParams['sparse'] : false;
 		if (in_array($sparse, [true, 1, '1'], true)) $retParams['sparse'] = '1';
 		elseif (in_array($sparse, [false, 0, '0', '', null], true)) unset($retParams['sparse']);

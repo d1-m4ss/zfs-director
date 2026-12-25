@@ -941,7 +941,7 @@
         if(property==='sync'&&value(state,property)==='disabled')panel.append(element('p',propertyHelp.sync,'zfsm-danger'));
       }else{
         for(const control of state.form.elements){
-          if(!control.name||control.type==='hidden'||control.type==='password'||['acknowledge','offline_confirmed'].includes(control.name))continue;
+          if(!control.name||control.disabled||control.type==='hidden'||control.type==='password'||['acknowledge','offline_confirmed'].includes(control.name))continue;
           if(control.name==='snapshot_selection'&&!control.checked)continue;
           const caption=control.name==='snapshot_selection'?'Snapshot':control.closest('label')?.querySelector('span')?.textContent||control.name;
           const display=control.type==='checkbox'?(control.name==='snapshot_selection'?control.value:control.checked?'Yes':'No'):control.value||'Default';

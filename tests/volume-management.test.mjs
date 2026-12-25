@@ -23,6 +23,7 @@ foreach([
  ['type'=>'volume','volsize'=>'0'],
  ['type'=>'volume','volsize'=>'10G;id'],
  ['type'=>'volume','volsize'=>'1K','volblocksize'=>'16K'],
+ ['type'=>'volume','volsize'=>'20000','volblocksize'=>'16K'],
  ['type'=>'volume','volsize'=>'1G','volblocksize'=>'3000'],
  ['type'=>'volume','volsize'=>'1G','sparse'=>'maybe'],
  ['type'=>'bad','volsize'=>'1G'],
@@ -59,7 +60,7 @@ echo json_encode($out,JSON_THROW_ON_ERROR);
         assert.equal(out.encrypted.keyformat, 'passphrase');
         assert.equal(out.encrypted.keylocation, 'prompt');
         assert.equal(out.encrypted.passphrase, 'secretsecret');
-        assert.equal(out.rejected, 10);
+        assert.equal(out.rejected, 11);
         assert.equal(Object.keys(out.created.failed).length, 0);
         assert.match(out.created.succeeded['cache/vol'], /Volume created; native size and identity verified/);
         assert.deepEqual(Object.keys(out.mismatch.succeeded), []);
@@ -111,6 +112,70 @@ $vmIo=zfsmUsageIO([
 ]);
 volumeExpect();
 $vmBlocked=zfsmVolumeSizeScope('cache/vol','20G',$vmIo);
+// Confirmed VM consumer must still block grow even when another block disk leaves VM status unknown.
+$vmMixedIo=zfsmUsageIO([
+ 'deadline'=>microtime(true)+10,
+ 'tool'=>fn($name)=>$name==='zfs'?'/usr/sbin/zfs':($name==='virsh'?'/usr/bin/virsh':null),
+ 'process'=>function($tool,$args){
+  if(str_ends_with($tool,'zfs'))return ['code'=>0,'output'=>"cache/vol\\t90\\tvolume"];
+  if(str_ends_with($tool,'virsh')&&$args===['--readonly','--connect','qemu:///system','list','--all','--name'])return ['code'=>0,'output'=>"vm1\\n"];
+  if(str_ends_with($tool,'virsh')&&$args===['--readonly','--connect','qemu:///system','dumpxml','vm1'])return ['code'=>0,'output'=>'<domain><devices><disk type="block"><source dev="/dev/zvol/cache/vol"/></disk><disk type="block"><source dev="/dev/zd9"/></disk></devices></domain>'];
+  return ['code'=>1,'output'=>'unexpected'];
+ },
+ 'mounts'=>fn()=>[],
+ 'realpath'=>fn($path)=>match($path){'/dev/zvol/cache/vol'=>'/dev/zd0','/dev/zd9'=>'/dev/zd9',default=>false},
+ 'stat'=>fn($path)=>['mode'=>0060000,'rdev'=>1,'ino'=>2,'dev'=>3],
+]);
+volumeExpect();
+$vmMixedBlocked=zfsmVolumeSizeScope('cache/vol','20G',$vmMixedIo);
+// VM attaching a partition of the Zvol must be blocked.
+$vmPartIo=zfsmUsageIO([
+ 'deadline'=>microtime(true)+10,
+ 'tool'=>fn($name)=>$name==='zfs'?'/usr/sbin/zfs':($name==='virsh'?'/usr/bin/virsh':null),
+ 'process'=>function($tool,$args){
+  if(str_ends_with($tool,'zfs'))return ['code'=>0,'output'=>"cache/vol\\t90\\tvolume"];
+  if(str_ends_with($tool,'virsh')&&$args===['--readonly','--connect','qemu:///system','list','--all','--name'])return ['code'=>0,'output'=>"vm-part\\n"];
+  if(str_ends_with($tool,'virsh')&&$args===['--readonly','--connect','qemu:///system','dumpxml','vm-part'])return ['code'=>0,'output'=>'<domain><devices><disk type="block"><source dev="/dev/zvol/cache/vol-part1"/></disk></devices></domain>'];
+  return ['code'=>1,'output'=>'unexpected'];
+ },
+ 'mounts'=>fn()=>[],
+ 'realpath'=>fn($path)=>match($path){'/dev/zvol/cache/vol'=>'/dev/zd0','/dev/zvol/cache/vol-part1'=>'/dev/zd0p1',default=>false},
+ 'stat'=>fn($path)=>['mode'=>0060000,'rdev'=>1,'ino'=>2,'dev'=>3],
+]);
+volumeExpect();
+$vmPartBlocked=zfsmVolumeSizeScope('cache/vol','20G',$vmPartIo);
+// Unrelated file-backed VM (.img/.iso) must not make an unused Zvol unshrinkable.
+$vmFileOnlyIo=zfsmUsageIO([
+ 'deadline'=>microtime(true)+10,
+ 'tool'=>fn($name)=>$name==='zfs'?'/usr/sbin/zfs':($name==='virsh'?'/usr/bin/virsh':null),
+ 'process'=>function($tool,$args){
+  if(str_ends_with($tool,'zfs'))return ['code'=>0,'output'=>"cache/vol\\t90\\tvolume"];
+  if(str_ends_with($tool,'virsh')&&$args===['--readonly','--connect','qemu:///system','list','--all','--name'])return ['code'=>0,'output'=>"ubuntu\\n"];
+  if(str_ends_with($tool,'virsh')&&$args===['--readonly','--connect','qemu:///system','dumpxml','ubuntu'])return ['code'=>0,'output'=>'<domain><devices><disk type="file"><source file="/mnt/cache/domains/ubuntu/vdisk1.img"/></disk></devices></domain>'];
+  return ['code'=>1,'output'=>'unexpected'];
+ },
+ 'mounts'=>fn()=>[],
+ 'realpath'=>fn($path)=>match($path){'/dev/zvol/cache/vol'=>'/dev/zd0','/mnt/cache/domains/ubuntu/vdisk1.img'=>'/mnt/cache/domains/ubuntu/vdisk1.img',default=>false},
+ 'stat'=>fn($path)=>str_starts_with($path,'/dev/')?['mode'=>0060000,'rdev'=>1,'ino'=>2,'dev'=>3]:['mode'=>0100644,'rdev'=>0,'ino'=>9,'dev'=>4],
+]);
+volumeExpect();
+$shrinkWithFileVm=zfsmVolumeSizeScope('cache/vol','5G',$vmFileOnlyIo);
+// Symlink outside /dev/ pointing to the Zvol must still block grow as a confirmed VM consumer.
+$vmSymlinkIo=zfsmUsageIO([
+ 'deadline'=>microtime(true)+10,
+ 'tool'=>fn($name)=>$name==='zfs'?'/usr/sbin/zfs':($name==='virsh'?'/usr/bin/virsh':null),
+ 'process'=>function($tool,$args){
+  if(str_ends_with($tool,'zfs'))return ['code'=>0,'output'=>"cache/vol\\t90\\tvolume"];
+  if(str_ends_with($tool,'virsh')&&$args===['--readonly','--connect','qemu:///system','list','--all','--name'])return ['code'=>0,'output'=>"vm-link\\n"];
+  if(str_ends_with($tool,'virsh')&&$args===['--readonly','--connect','qemu:///system','dumpxml','vm-link'])return ['code'=>0,'output'=>'<domain><devices><disk type="file"><source file="/mnt/cache/zvol-alias"/></disk></devices></domain>'];
+  return ['code'=>1,'output'=>'unexpected'];
+ },
+ 'mounts'=>fn()=>[],
+ 'realpath'=>fn($path)=>match($path){'/dev/zvol/cache/vol'=>'/dev/zd0','/mnt/cache/zvol-alias'=>'/dev/zd0',default=>false},
+ 'stat'=>fn($path)=>['mode'=>0060000,'rdev'=>1,'ino'=>2,'dev'=>3],
+]);
+volumeExpect();
+$vmSymlinkBlocked=zfsmVolumeSizeScope('cache/vol','20G',$vmSymlinkIo);
 volumeExpect();
 $scope=zfsmVolumeSizeScope('cache/vol','20G');
 $preview=zfsmOperationPreview($scope,'secret');
@@ -131,6 +196,63 @@ $mountIo=zfsmUsageIO([
 ]);
 volumeExpect();
 $mountBlocked=zfsmVolumeSizeScope('cache/vol','20G',$mountIo);
+$symlinkMountIo=zfsmUsageIO([
+ 'deadline'=>microtime(true)+10,
+ 'tool'=>fn($name)=>$name==='zfs'?'/usr/sbin/zfs':($name==='virsh'?'/usr/bin/virsh':null),
+ 'process'=>function($tool,$args){
+  if(str_ends_with($tool,'zfs'))return ['code'=>0,'output'=>"cache/vol\t90\tvolume"];
+  if(str_ends_with($tool,'virsh')&&$args===['--readonly','--connect','qemu:///system','list','--all','--name'])return ['code'=>0,'output'=>''];
+  return ['code'=>1,'output'=>'unexpected'];
+ },
+ 'mounts'=>fn()=>[['source'=>'/dev/disk/by-uuid/vol-part-uuid','path'=>'/mnt/vol-uuid','fs'=>'ext4'],['source'=>'/dev/disk/by-uuid/other-uuid','path'=>'/mnt/other','fs'=>'ext4']],
+ 'realpath'=>fn($path)=>match($path){'/dev/zvol/cache/vol'=>'/dev/zd0','/dev/disk/by-uuid/vol-part-uuid'=>'/dev/zd0p1','/dev/disk/by-uuid/other-uuid'=>'/dev/sda1',default=>false},
+]);
+volumeExpect();
+$symlinkMountBlocked=zfsmVolumeSizeScope('cache/vol','20G',$symlinkMountIo);
+$zvolPartMountIo=zfsmUsageIO([
+ 'deadline'=>microtime(true)+10,
+ 'tool'=>fn($name)=>$name==='zfs'?'/usr/sbin/zfs':($name==='virsh'?'/usr/bin/virsh':null),
+ 'process'=>function($tool,$args){
+  if(str_ends_with($tool,'zfs'))return ['code'=>0,'output'=>"cache/vol\t90\tvolume"];
+  if(str_ends_with($tool,'virsh')&&$args===['--readonly','--connect','qemu:///system','list','--all','--name'])return ['code'=>0,'output'=>''];
+  return ['code'=>1,'output'=>'unexpected'];
+ },
+ 'mounts'=>fn()=>[['source'=>'/dev/zvol/cache/vol-part1','path'=>'/mnt/vol-part1','fs'=>'ext4']],
+ 'realpath'=>fn($path)=>$path==='/dev/zvol/cache/vol'?'/dev/zd0':false,
+]);
+volumeExpect();
+$zvolPartBlocked=zfsmVolumeSizeScope('cache/vol','20G',$zvolPartMountIo);
+// /dev/block/* symlink resolves to /dev/zd0; unrelated vol-party must not false-match; DM holders and active swap block resize.
+$devBlockAndPrefixIo=zfsmUsageIO([
+ 'deadline'=>microtime(true)+10,
+ 'tool'=>fn($name)=>$name==='zfs'?'/usr/sbin/zfs':($name==='virsh'?'/usr/bin/virsh':null),
+ 'process'=>function($tool,$args){
+  if(str_ends_with($tool,'zfs'))return ['code'=>0,'output'=>"cache/vol\\t90\\tvolume"];
+  if(str_ends_with($tool,'virsh')&&$args===['--readonly','--connect','qemu:///system','list','--all','--name'])return ['code'=>0,'output'=>''];
+  return ['code'=>1,'output'=>'unexpected'];
+ },
+ 'mounts'=>fn()=>[['source'=>'/dev/block/230:0','path'=>'/mnt/block-alias','fs'=>'ext4'],['source'=>'/dev/zvol/cache/vol-party','path'=>'/mnt/party','fs'=>'ext4']],
+ 'realpath'=>fn($path)=>match($path){'/dev/zvol/cache/vol'=>'/dev/zd0','/dev/block/230:0'=>'/dev/zd0','/dev/zvol/cache/vol-party'=>'/dev/zd1',default=>false},
+ 'holders'=>fn($zd)=>['dm-0'],
+ 'swaps'=>fn()=>['/dev/zd0p2'],
+]);
+volumeExpect();
+$devBlockAndHolders=zfsmVolumeSizeScope('cache/vol','20G',$devBlockAndPrefixIo);
+$prefixOnlyIo=zfsmUsageIO([
+ 'deadline'=>microtime(true)+10,
+ 'tool'=>fn($name)=>$name==='zfs'?'/usr/sbin/zfs':($name==='virsh'?'/usr/bin/virsh':null),
+ 'process'=>function($tool,$args){
+  if(str_ends_with($tool,'zfs'))return ['code'=>0,'output'=>"cache/vol\\t90\\tvolume"];
+  if(str_ends_with($tool,'virsh')&&$args===['--readonly','--connect','qemu:///system','list','--all','--name'])return ['code'=>0,'output'=>''];
+  return ['code'=>1,'output'=>'unexpected'];
+ },
+ 'mounts'=>fn()=>[['source'=>'/dev/zvol/cache/vol-party','path'=>'/mnt/party','fs'=>'ext4']],
+ 'realpath'=>fn($path)=>match($path){'/dev/zvol/cache/vol'=>'/dev/zd0','/dev/zvol/cache/vol-party'=>'/dev/zd1',default=>false},
+ 'holders'=>fn($zd)=>[],
+ 'swaps'=>fn()=>[],
+]);
+volumeExpect();
+$prefixOnlyOk=zfsmVolumeSizeScope('cache/vol','20G',$prefixOnlyIo);
 $unknownMountIo=zfsmUsageIO([
  'deadline'=>microtime(true)+10,
  'tool'=>fn($name)=>$name==='zfs'?'/usr/sbin/zfs':($name==='virsh'?'/usr/bin/virsh':null),
@@ -150,16 +272,14 @@ $shrinkScope=zfsmVolumeSizeScope('cache/vol','5G',$knownIo);
 $shrinkPreview=zfsmOperationPreview($shrinkScope,'secret');
 volumeExpect();
 $shrinkDisabled=zfsmCommitVolumeSize(['zdataset'=>'cache/vol','value'=>'5G','preview_id'=>$shrinkPreview['preview_id'],'token'=>$shrinkPreview['token']],'secret',$knownIo);
+// Refusing shrink due to Destructive Mode off must not consume the preview token.
 $GLOBALS['test_destructive_mode']='1';
-volumeExpect();
-$shrinkScope2=zfsmVolumeSizeScope('cache/vol','5G',$knownIo);
-$shrinkPreview2=zfsmOperationPreview($shrinkScope2,'secret');
 volumeExpect();
 expectProcess('zfs',['set','volsize=5368709120','cache/vol'],'');
 volumeExpect('5368709120');
-$shrinkAllowed=zfsmCommitVolumeSize(['zdataset'=>'cache/vol','value'=>'5G','preview_id'=>$shrinkPreview2['preview_id'],'token'=>$shrinkPreview2['token']],'secret',$knownIo);
+$shrinkAllowed=zfsmCommitVolumeSize(['zdataset'=>'cache/vol','value'=>'5G','preview_id'=>$shrinkPreview['preview_id'],'token'=>$shrinkPreview['token']],'secret',$knownIo);
 $replay='';try{volumeExpect();zfsmCommitVolumeSize(['zdataset'=>'cache/vol','value'=>'20G','preview_id'=>$preview['preview_id'],'token'=>$preview['token']],'secret');}catch(Throwable $e){$replay=$e->getMessage();}
-echo json_encode(['grow'=>$grow,'malformed'=>$threw,'shrinkUnknown'=>$shrinkUnknown,'shrinkOk'=>$shrinkOk,'vmBlocked'=>$vmBlocked,'commit'=>$commit,'mountBlocked'=>$mountBlocked,'mountUnknown'=>$mountUnknown,'shrinkDisabled'=>$shrinkDisabled,'shrinkAllowed'=>$shrinkAllowed,'replay'=>$replay],JSON_THROW_ON_ERROR);
+echo json_encode(['grow'=>$grow,'malformed'=>$threw,'shrinkUnknown'=>$shrinkUnknown,'shrinkOk'=>$shrinkOk,'vmBlocked'=>$vmBlocked,'vmMixedBlocked'=>$vmMixedBlocked,'vmPartBlocked'=>$vmPartBlocked,'shrinkWithFileVm'=>$shrinkWithFileVm,'vmSymlinkBlocked'=>$vmSymlinkBlocked,'commit'=>$commit,'mountBlocked'=>$mountBlocked,'symlinkMountBlocked'=>$symlinkMountBlocked,'zvolPartBlocked'=>$zvolPartBlocked,'devBlockAndHolders'=>$devBlockAndHolders,'prefixOnlyOk'=>$prefixOnlyOk,'mountUnknown'=>$mountUnknown,'shrinkDisabled'=>$shrinkDisabled,'shrinkAllowed'=>$shrinkAllowed,'replay'=>$replay],JSON_THROW_ON_ERROR);
 `});
         assert.equal(r.errors, '', r.text);
         assert.equal(r.exitCode, 0, r.text);
@@ -179,10 +299,30 @@ echo json_encode(['grow'=>$grow,'malformed'=>$threw,'shrinkUnknown'=>$shrinkUnkn
         assert.match(out.shrinkOk.warning, /Shrinking a volume can destroy data/);
         assert.equal(out.vmBlocked.can_proceed, false);
         assert.match(out.vmBlocked.blockers.join(' '), /VM disk uses this volume: vm1/);
+        assert.equal(out.vmMixedBlocked.can_proceed, false);
+        assert.match(out.vmMixedBlocked.blockers.join(' '), /VM disk uses this volume: vm1/);
+        assert.equal(out.vmPartBlocked.can_proceed, false);
+        assert.match(out.vmPartBlocked.blockers.join(' '), /VM disk uses this volume: vm-part/);
+        assert.equal(out.shrinkWithFileVm.can_proceed, true);
+        assert.deepEqual(out.shrinkWithFileVm.blockers, []);
+        assert.equal(out.vmSymlinkBlocked.can_proceed, false);
+        assert.match(out.vmSymlinkBlocked.blockers.join(' '), /VM disk uses this volume: vm-link/);
+        assert.equal(out.devBlockAndHolders.can_proceed, false);
+        assert.deepEqual(out.devBlockAndHolders.blockers, [
+            'Mounted block device: /dev/block/230:0 at /mnt/block-alias',
+            'Block device holder uses this volume: dm-0',
+            'Active swap uses this volume: /dev/zd0p2'
+        ]);
+        assert.equal(out.prefixOnlyOk.can_proceed, true);
+        assert.deepEqual(out.prefixOnlyOk.blockers, []);
         assert.equal(Object.keys(out.commit.failed).length, 0);
         assert.match(out.commit.succeeded.volsize, /applied and readback verified/);
         assert.equal(out.mountBlocked.can_proceed, false);
         assert.match(out.mountBlocked.blockers.join(' '), /Mounted block device: \/dev\/zd0p1/);
+        assert.equal(out.symlinkMountBlocked.can_proceed, false);
+        assert.deepEqual(out.symlinkMountBlocked.blockers, ['Mounted block device: /dev/disk/by-uuid/vol-part-uuid at /mnt/vol-uuid']);
+        assert.equal(out.zvolPartBlocked.can_proceed, false);
+        assert.deepEqual(out.zvolPartBlocked.blockers, ['Mounted block device: /dev/zvol/cache/vol-part1 at /mnt/vol-part1']);
         assert.equal(out.mountUnknown.can_proceed, false);
         assert.match(out.mountUnknown.blockers.join(' '), /Mounted block-device usage could not be verified/);
         assert.equal(Object.keys(out.shrinkDisabled.succeeded).length, 0);
@@ -229,6 +369,9 @@ test('create dialog switches to Zvol fields and submits a volume payload without
         root.querySelector('form').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));await settle();
         const confirm=root.querySelector('[data-confirm-operation]');assert.ok(confirm);
         assert.equal(root.querySelector('.zfsm-confirmation .zfsm-form-target').textContent,'Target: cache/vol1');
+        const volumeConfirmLabels=[...root.querySelectorAll('.zfsm-confirmation-values dt')].map(n=>n.textContent);
+        for(const fsLabel of ['Mount','Mountpoint (blank uses default)','Case sensitivity','Record size','Access time','Extended attributes','Quota unit'])assert.equal(volumeConfirmLabels.includes(fsLabel),false,'disabled filesystem field must not appear in Zvol confirmation: '+fsLabel);
+        assert.equal(volumeConfirmLabels.includes('Volume size (e.g. 10G)'),true);
         confirm.click();await settle();
         const created=calls.find(call=>call.cmd==='createdataset');
         assert.ok(created);

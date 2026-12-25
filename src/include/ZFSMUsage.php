@@ -178,7 +178,7 @@ function zfsmUsageMatchEntries($entries, $properties, $io) {
     $matched=[]; $unresolved=0; $potential_ancestor=false;
     foreach ($entries as $entry) {
         if(!zfsmUsageHasTime($io))return zfsmUsageResult('unknown','Read-only service discovery exceeded its time budget',$matched);
-        if(($properties['type']??null)==='volume'){$proof=zfsmUsageZvolReference($entry,$properties,$io);if($proof!==null)$matched[]=$proof;else$unresolved++;continue;}
+        if(($properties['type']??null)==='volume'){$proof=zfsmUsageZvolReference($entry,$properties,$io);if(is_array($proof))$matched[]=$proof;elseif($proof===null)$unresolved++;continue;}
         $path=$entry['path']??null;
         if(is_string($path)&&str_starts_with($path,'/mnt/user/')){$resolved=zfsmUsageUserPath($path,$io);if($resolved===null){$unresolved++;continue;}$entry['configured_path']=$path;$entry['path']=$resolved;$entry['evidence']='verified_user_share_location';}
         $owner=zfsmUsagePathOwner($entry['path']??null,$io);

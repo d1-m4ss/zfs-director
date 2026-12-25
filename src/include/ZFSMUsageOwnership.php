@@ -34,10 +34,23 @@ function zfsmUsageVerifyVolume($p,$io) {
     $r=($io['process'])($tool,['list','-H','-p','-o','name,guid,type',$p['name']]);return ($r['code']??1)===0&&trim($r['output']??'')===$p['name']."\t".$p['guid']."\tvolume";
 }
 function zfsmUsageZvolReference($entry,$properties,$io) {
-    $path=$entry['path']??'';if(!zfsmUsageLexicalPath($path)||!str_starts_with($path,'/dev/'))return null;
-    $canonical=($io['realpath'])('/dev/zvol/'.$properties['name']);$actual=($io['realpath'])($path);
-    if(!is_string($canonical)||!preg_match('~^/dev/zd[0-9]+$~D',$canonical)||$actual!==$canonical)return null;
+    $path=$entry['path']??'';if(!zfsmUsageLexicalPath($path))return null;
+    $actual=($io['realpath'])($path);
+    if(!str_starts_with($path,'/dev/')){
+        if(is_string($actual)&&!str_starts_with($actual,'/dev/')){
+            $stat=($io['stat'])($actual);
+            if($stat&&($stat['mode']&0170000)===0100000)return false;
+            return null;
+        }
+        if(!is_string($actual)||!str_starts_with($actual,'/dev/'))return null;
+    }
+    $canonical=($io['realpath'])('/dev/zvol/'.$properties['name']);
+    if(!is_string($canonical)||!preg_match('~^/dev/zd[0-9]+$~D',$canonical)||!is_string($actual))return null;
+    $isExact=$actual===$canonical;
+    $isPartition=!$isExact&&preg_match('~^'.preg_quote($canonical,'~').'p[0-9]+$~D',$actual)===1;
+    if(!$isExact&&!$isPartition)return null;
     $before=($io['stat'])($canonical);if(!$before||($before['mode']&0170000)!==0060000)return null;
+    if($isPartition){$partStat=($io['stat'])($actual);if(!$partStat||($partStat['mode']&0170000)!==0060000)return null;}
     if(!zfsmUsageVerifyVolume($properties,$io))return null;
     clearstatcache(true,$canonical);$after=($io['stat'])($canonical);
     if(!$after||$before['rdev']!==$after['rdev']||$before['ino']!==$after['ino']||($io['realpath'])('/dev/zvol/'.$properties['name'])!==$canonical)return null;

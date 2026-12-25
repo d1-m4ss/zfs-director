@@ -384,7 +384,8 @@ function zfsmAuditSyncDirectory(string $directory): void {
 // Audit files are daily JSONL logs in persistent plugin state. The background
 // service removes daily files older than the retention window once a day.
 // Only exact daily names, regular single-link files inside the verified audit
-// directory are removed; anything else is left untouched and counted.
+// directory are removed; untrusted/symlink daily files are left untouched and
+// counted in skipped, while unrelated filenames are ignored untouched.
 function zfsmAuditRetentionDays(): int { return 90; }
 function zfsmAuditRetentionSweep($now = null, $days = null): array {
     $now = $now ?? time(); $days = $days ?? zfsmAuditRetentionDays();

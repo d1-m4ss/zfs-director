@@ -50,9 +50,6 @@ function zfsmCommitSpaceProperty($request,$secret) {
     try{$after=zfsmSpacePropertyScope($name,$property,$value);if($after['guid']!==$scope['guid']||$after['previous']!==$scope['expected'])throw new RuntimeException('Effective limit differs');return ['succeeded'=>[$property=>'Effective native limit readback verified'],'failed'=>[]];}
     catch(Throwable $error){return zfsmFailure($property,'Space limit command completed but effective limit readback was not confirmed. Inspect before retrying.');}
 }
-function zfsmDecimalModulo(string $digits, int $divisor): int {
-    $remainder=0;for($i=0,$n=strlen($digits);$i<$n;$i++)$remainder=($remainder*10+(int)$digits[$i])%$divisor;return $remainder;
-}
 function zfsmVolumeGeometry($name) {
     $identity=zfsmReadIdentity($name);if($identity['type']!=='volume')throw new InvalidArgumentException('Volume size applies only to ZFS volumes.');
     $r=runProcess('zfs',['get','-H','-p','-o','property,value,source','volsize,volblocksize',$name]);if(($r['code']??1)!==0)throw new RuntimeException('Native volume size cannot be inspected.');
@@ -71,10 +68,10 @@ function zfsmVolumeSizeScope($name,$value,$io=null) {
     $block=(int)$blocksize;if($block<512||$block>16777216||($block&($block-1))!==0||zfsmDecimalModulo($requested,$block)!==0)throw new InvalidArgumentException('Volume size must be a multiple of the volume block size ('.$blocksize.' bytes).');
     $shrinking=zfsmRollbackDecimalCompare($requested,$current)<0;
     $io=$io??zfsmUsageIO();$usage=zfsmReadDatasetUsage(['name'=>$name,'type'=>'volume','guid'=>$identity['guid']],$io);$vm=$usage['vm']??null;
-    $blockers=[];$vmUnknown=false;
-    if(is_array($vm)&&($vm['status']??'')==='known'){
-        foreach($vm['entries']??[] as $entry)if(is_array($entry))$blockers[]='VM disk uses this volume: '.((is_string($entry['name']??null)&&$entry['name']!=='')?$entry['name']:'unnamed');
-    } else $vmUnknown=true;
+    $blockers=[];$vmUnknown=!(is_array($vm)&&($vm['status']??'')==='known');
+    if(is_array($vm)&&is_array($vm['entries']??null)){
+        foreach($vm['entries'] as $entry)if(is_array($entry))$blockers[]='VM disk uses this volume: '.((is_string($entry['name']??null)&&$entry['name']!=='')?$entry['name']:'unnamed');
+    }
     $mountSource=$io['mounts']??null;$mounts=[];$mountKnown=true;
     if($mountSource==='zfsmUsageMounts'){
         $raw=@file_get_contents('/proc/self/mountinfo',false,null,0,524289);
@@ -83,14 +80,54 @@ function zfsmVolumeSizeScope($name,$value,$io=null) {
     } elseif(is_callable($mountSource)){$mounts=$mountSource();if(!is_array($mounts)){$mountKnown=false;$mounts=[];}}
     else $mountKnown=false;
     $realpath=is_callable($io['realpath']??null)?$io['realpath']:'realpath';$canonical=@$realpath('/dev/zvol/'.$name);$mountIdentityKnown=is_string($canonical)&&preg_match('~^/dev/zd[0-9]+$~D',$canonical)===1;
+    $zvolPartPattern='~^/dev/zvol/'.preg_quote($name,'~').'-part[0-9]+$~D';
+    $canonicalPartPattern=$mountIdentityKnown?'~^'.preg_quote($canonical,'~').'p[0-9]+$~D':null;
+    $matchesDevice=static function(string $source) use ($name,$canonical,$mountIdentityKnown,$zvolPartPattern,$canonicalPartPattern,$realpath): bool {
+        if($source==='/dev/zvol/'.$name||preg_match($zvolPartPattern,$source)===1)return true;
+        if(!$mountIdentityKnown)return false;
+        if($source===$canonical||preg_match($canonicalPartPattern,$source)===1)return true;
+        if(str_starts_with($source,'/dev/')){
+            $resolved=@$realpath($source);
+            if(is_string($resolved)&&($resolved===$canonical||preg_match($canonicalPartPattern,$resolved)===1))return true;
+        }
+        return false;
+    };
     foreach($mounts as$mount){
         if(!is_array($mount))continue;$source=$mount['source']??null;if(!is_string($source)||$source==='')continue;
-        $match=$source==='/dev/zvol/'.$name||($mountIdentityKnown&&($source===$canonical||str_starts_with($source,$canonical.'p')));
-        if($match)$blockers[]='Mounted block device: '.$source.' at '.(string)($mount['path']??'unknown');
+        if($matchesDevice($source))$blockers[]='Mounted block device: '.$source.' at '.(string)($mount['path']??'unknown');
+    }
+    if($mountIdentityKnown){
+        $zdBase=basename($canonical);
+        $holders=null;
+        if(is_callable($io['holders']??null)){$holders=$io['holders']($zdBase);}
+        elseif(is_dir('/sys/block/'.$zdBase.'/holders')){
+            $holders=[];
+            foreach(array_merge(['/sys/block/'.$zdBase.'/holders'],glob('/sys/block/'.$zdBase.'/'.$zdBase.'p*/holders')?:[]) as $hdir){
+                if(!is_dir($hdir)||is_link($hdir))continue;
+                $items=@scandir($hdir);if(!is_array($items)){$mountKnown=false;continue;}
+                foreach($items as $item)if($item!=='.'&&$item!=='..')$holders[]=$item;
+            }
+        }
+        if(is_array($holders)){foreach($holders as $holder)if(is_string($holder)&&$holder!=='')$blockers[]='Block device holder uses this volume: '.$holder;}
+        elseif($holders!==null)$mountKnown=false;
+        $swaps=null;
+        if(is_callable($io['swaps']??null)){$swaps=$io['swaps']();}
+        elseif(is_file('/proc/swaps')&&!is_link('/proc/swaps')){
+            $rawSwaps=@file_get_contents('/proc/swaps',false,null,0,65537);
+            if(!is_string($rawSwaps)||strlen($rawSwaps)>65536)$mountKnown=false;
+            else{
+                $swaps=[];
+                foreach(array_slice(preg_split('/\r\n|\r|\n/',trim($rawSwaps),-1,PREG_SPLIT_NO_EMPTY)?:[],1) as $line){
+                    $cols=preg_split('/\s+/',trim($line));if(is_string($cols[0]??null)&&$cols[0]!=='')$swaps[]=$cols[0];
+                }
+            }
+        }
+        if(is_array($swaps)){foreach($swaps as $swapDev)if(is_string($swapDev)&&$matchesDevice($swapDev))$blockers[]='Active swap uses this volume: '.$swapDev;}
+        elseif($swaps!==null)$mountKnown=false;
     }
     $mountUnknown=!$mountKnown||!$mountIdentityKnown;
     $blockers=array_values(array_unique($blockers));
-    if($shrinking&&$vmUnknown)$blockers[]='VM disk usage could not be verified; shrinking is blocked until the check is available or VMs are confirmed stopped.';
+    if($shrinking&&$vmUnknown)$blockers[]='VM disk usage could not be verified; shrinking is blocked while libvirt/VM inspection is unavailable.';
     if($shrinking&&$mountUnknown)$blockers[]='Mounted block-device usage could not be verified; shrinking is blocked until the device identity and mount table can be inspected.';
     $blockers=array_values(array_unique($blockers));
     $warnings=[];
@@ -103,12 +140,13 @@ function zfsmSpacePropertyPreviewScope($name,$property,$value) {
     return $property==='volsize'?zfsmVolumeSizeScope($name,$value):zfsmSpacePropertyScope($name,$property,$value);
 }
 function zfsmCommitVolumeSize($request,$secret,$io=null) {
-    $name=$request['zdataset']??'';$value=$request['value']??'';$scope=zfsmVolumeSizeScope($name,$value,$io);zfsmOperationConsume($request,$secret,$scope);
+    $name=$request['zdataset']??'';$value=$request['value']??'';$scope=zfsmVolumeSizeScope($name,$value,$io);
     if(!$scope['can_proceed'])throw new RuntimeException(implode(' ',$scope['blockers']));
     if($scope['shrinking']){
         $destructive=0;try{if(function_exists('parse_plugin_cfg')&&isset($GLOBALS['plugin']))$destructive=(int)(loadConfig(parse_plugin_cfg($GLOBALS['plugin'],true))['destructive_mode']??0);}catch(Throwable $error){$destructive=0;}
         if($destructive!==1)return zfsmFailure('volsize','Destructive Mode is disabled in ZFS Director settings; shrinking a volume requires it. Enable it in Settings, then review again.');
     }
+    zfsmOperationConsume($request,$secret,$scope);
     $r=runProcess('zfs',['set','volsize='.$scope['expected'],$name]);if(($r['code']??1)!==0)return commandAnswer('volsize',$r);
     try{$after=zfsmVolumeGeometry($name);if($after['identity']['guid']!==$scope['guid']||$after['volsize']!==$scope['expected']||$after['volblocksize']!==$scope['volblocksize'])throw new RuntimeException('Volume size readback differs');return ['succeeded'=>['volsize'=>'Volume size applied and readback verified'],'failed'=>[]];}
     catch(Throwable $error){return zfsmFailure('volsize','Volume size command completed, but effective size readback could not be confirmed. Inspect before retrying.');}
