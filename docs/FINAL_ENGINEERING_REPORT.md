@@ -406,12 +406,12 @@ adversarial review finding status is recorded in §7.3.
   untracked repository clutter. `artifacts/` and `evidence/` are ignored; visual
   acceptance artifacts live under `artifacts/visual/stage-h-audit/` and real-ZFS
   evidence under `artifacts/real-zfs-audit-2026-12-25/`.
-- **`docs/images`:** baseline images were not deleted or replaced with unrelated
-  content. Intentional changes: added `pool-status.png`, recaptured `settings.png`
-  and `restore-review.png` for UI changes, updated `manifest.json` source hashes.
-  `theme-gray.png` (2-byte nondeterministic diff) was restored to baseline after
-  audit; `manifest.json` screenshot entry restored accordingly while keeping current
-  source hashes.
+- **`docs/images`:** exact `git diff --name-status 7bef951^..HEAD -- docs/images` at
+  `63d813a`: `M manifest.json`, `A pool-status.png`, `M restore-review.png`,
+  `M settings.png`. No baseline image was deleted or replaced with unrelated content;
+  `theme-gray.png` (2-byte nondeterministic recapture diff) was restored to baseline
+  and its manifest entry restored while keeping current source hashes. Other docs/images
+  files are unchanged.
 
 ## 14. Fixed defects
 
@@ -496,11 +496,67 @@ No release, tag or push was performed.
   evidence: `e9cfd433f7d66f7f648f01d04d5c2a72620f341b` (parent `bb915325...`).
 - Stage H implementation/tests/docs: `da2ec88560f9b8c63035de3613812317aa3553b3` (local commit; no remote was
   updated, no tags, no releases, no push, no Unraid production host access).
-- Post-acceptance audit implementation/tests/docs: `AUDIT_COMMIT` (local commit).
+- Post-acceptance audit implementation/tests/docs: `63d813a8d4a62fa1db9e49f47014a0e16398be4b` (local commit).
 - This report is a docs-only follow-up commit after the audit; no remote was updated.
-- `git diff --stat 7bef951^..HEAD` final summary: `DIFF_STAT_FINAL` (see the exact
-  command output captured in the audit handoff; no files deleted; docs/images only
-  intentional changes).
+  The final `HEAD` is this report's docs-only commit; the implementation/tests commit is
+  `63d813a`.
+- Exact `git diff --stat 7bef951^..HEAD` at audit commit `63d813a` (before this
+  docs-only report update); no files deleted, docs/images only intentional changes
+  (`manifest.json`, added `pool-status.png`, updated `restore-review.png`, `settings.png`;
+  `theme-gray.png` restored to baseline):
+
+```
+ README.md                                 |  11 +
+ README.ru.md                              |  11 +
+ docs/FEATURE_ROADMAP.md                   | 283 ++++++++++++++++
+ docs/FINAL_ENGINEERING_REPORT.md          | 521 ++++++++++++++++++++++++++++++
+ docs/IMPROVEMENT_AUDIT.md                 | 281 ++++++++++++++++
+ docs/SYMLINK_SECURITY.md                  |  79 +++++
+ docs/TESTING.md                           |   3 +-
+ docs/UI_MOCKUPS.md                        | 141 ++++++++
+ docs/images/manifest.json                 |  31 +-
+ docs/images/pool-status.png               | Bin 0 -> 92532 bytes
+ docs/images/restore-review.png            | Bin 125350 -> 127624 bytes
+ docs/images/settings.png                  | Bin 114255 -> 125014 bytes
+ docs/preview/capture.mjs                  |   1 +
+ docs/preview/data.mjs                     |   2 +-
+ src/backend/ZFSMAdmin.php                 |   9 +-
+ src/backend/ZFSMOperations.php            |  50 ++-
+ src/frontend/ZFSMExplorer.js              |  26 +-
+ src/frontend/ZFSMForms.js                 |  92 ++++--
+ src/frontend/ZFSMPoolView.js              |  19 +-
+ src/frontend/ZFSMProtection.js            |   9 +-
+ src/frontend/ZFSMWorkspace.css            |   3 +
+ src/include/ZFSMAudit.php                 |  51 +++
+ src/include/ZFSMCommands.php              |   2 +
+ src/include/ZFSMCompatibility.php         | 141 ++++++++
+ src/include/ZFSMExplorer.php              |  52 ++-
+ src/include/ZFSMHelpers.php               | 154 +++++++--
+ src/include/ZFSMMaintenance.php           |  48 ++-
+ src/include/ZFSMMonitor.php               |   8 +-
+ src/include/ZFSMProtection.php            |   4 +-
+ src/include/ZFSMQuotas.php                |  69 +++-
+ src/include/ZFSMRestore.php               |   6 +-
+ src/include/ZFSMSyncoid.php               |   2 +-
+ src/scripts/zfsm-files.pl                 | 181 +++++++++--
+ src/scripts/zfsm-worker.php               |   2 +-
+ tests/acceptance-explorer-filter.test.mjs |  22 ++
+ tests/audit-retention.test.mjs            |  92 ++++++
+ tests/diagnostics-bundle.test.mjs         |  72 +++++
+ tests/explorer.test.mjs                   |  17 +-
+ tests/fixtures/command-matrix.json        |  12 +
+ tests/gui/mock-server.mjs                 |   9 +-
+ tests/integration/run.mjs                 |  26 ++
+ tests/integration/server.mjs              |   2 +-
+ tests/integration/system.php              |  28 +-
+ tests/native-linux/run.py                 | 160 ++++++++-
+ tests/real-zfs/scenarios.php              | 126 +++++++-
+ tests/scan-history.test.mjs               |  49 +++
+ tests/symlink-policy.test.mjs             |  58 ++++
+ tests/ui.test.mjs                         |  48 +++
+ tests/volume-management.test.mjs          | 316 ++++++++++++++++++
+ 49 files changed, 3194 insertions(+), 135 deletions(-)
+```
 
 ### Draft CHANGELOG section (not applied)
 
