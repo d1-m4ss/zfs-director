@@ -604,7 +604,7 @@
     }
     function settingsValues() {
       const config = getConfig();
-      const menuLocations = ['Main:2', 'UNRAID-OS', 'Utilities'];
+      const menuLocations = ['Main:2', 'Utilities'];
       const values = {
         menu_location: menuLocations.includes(config.menu_location) ? config.menu_location : 'Main:2',
         refresh_interval: config.refresh_interval ?? 30, lazy_load: config.lazy_load ?? 0,
@@ -629,7 +629,7 @@
       const values = settingsValues();
       state.settingsBaseline = values;
       state.dirtySettings = new Set(Object.keys(state.draft).filter(name => Object.prototype.hasOwnProperty.call(values, name) && String(state.draft[name]) !== values[name]));
-      const menuField = field(state, 'menu_location', 'Unraid menu location', values.menu_location, [['Main:2', 'Main tab (default)'], ['UNRAID-OS', 'Tools'], ['Utilities', 'Settings only (hide Main tab)']]);
+      const menuField = field(state, 'menu_location', 'Unraid menu location', values.menu_location, [['Main:2', 'Main tab (default)'], ['Utilities', 'Settings only (hide Main tab)']]);
       const menuHelp = element('small', 'Changing where ZFS Director appears takes effect after reloading the Unraid WebGUI page.', 'zfsm-muted');
       menuHelp.id = menuField.id + '-help';
       menuField.setAttribute('aria-describedby', menuHelp.id);

@@ -75,21 +75,22 @@ test('PHP schema, loadConfig, validate, save, and protection settings handle men
       $schema=zfsmSettingsSchema();
       $defaultLoaded=loadConfig(['general'=>[]]);
       $invalidLoaded=loadConfig(['general'=>['menu_location'=>'Bogus']]);
-      $toolsLoaded=loadConfig(['general'=>['menu_location'=>'UNRAID-OS']]);
+      $legacyToolsLoaded=loadConfig(['general'=>['menu_location'=>'UNRAID-OS']]);
       $utilLoaded=loadConfig(['general'=>['menu_location'=>'Utilities']]);
 
       $validResults=[];
-      foreach(['Main:2','UNRAID-OS','Utilities'] as $loc){
+      foreach(['Main:2','Utilities'] as $loc){
         $v=zfsmValidateSettings($base+['menu_location'=>$loc]);
         $validResults[$loc]=$v['valid'];
       }
       $badString=zfsmValidateSettings($base+['menu_location'=>'Dashboard']);
+      $badTools=zfsmValidateSettings($base+['menu_location'=>'UNRAID-OS']);
       $badNull=zfsmValidateSettings($base+['menu_location'=>null]);
       $badArray=zfsmValidateSettings($base+['menu_location'=>['Main:2']]);
 
       file_put_contents($GLOBALS['plugin_config'],"[general]\\n");
-      $saveTools=zfsmSaveSettings($base+['menu_location'=>'UNRAID-OS']);
-      $afterTools=parse_ini_file($GLOBALS['plugin_config'],true,INI_SCANNER_NORMAL);
+      $saveUtil=zfsmSaveSettings($base+['menu_location'=>'Utilities']);
+      $afterUtil=parse_ini_file($GLOBALS['plugin_config'],true,INI_SCANNER_NORMAL);
 
       // Omitting menu_location preserves the stored value.
       $saveOmit=zfsmSaveSettings($base);
@@ -99,27 +100,28 @@ test('PHP schema, loadConfig, validate, save, and protection settings handle men
       $protSave=zfsmProtectionSettings(['enabled'=>'0']);
       $afterProt=parse_ini_file($GLOBALS['plugin_config'],true,INI_SCANNER_NORMAL);
 
-      $saveUtil=zfsmSaveSettings($base+['menu_location'=>'Utilities']);
-      $afterUtil=parse_ini_file($GLOBALS['plugin_config'],true,INI_SCANNER_NORMAL);
+      $saveMain=zfsmSaveSettings($base+['menu_location'=>'Main:2']);
+      $afterMain=parse_ini_file($GLOBALS['plugin_config'],true,INI_SCANNER_NORMAL);
 
       echo json_encode([
         'schema_entry'=>$schema['menu_location']??null,
         'default_loaded'=>$defaultLoaded['menu_location']??null,
         'invalid_loaded'=>$invalidLoaded['menu_location']??null,
-        'tools_loaded'=>$toolsLoaded['menu_location']??null,
+        'legacy_tools_loaded'=>$legacyToolsLoaded['menu_location']??null,
         'util_loaded'=>$utilLoaded['menu_location']??null,
         'valid_results'=>$validResults,
         'bad_string'=>$badString,
+        'bad_tools'=>$badTools,
         'bad_null'=>$badNull,
         'bad_array'=>$badArray,
-        'save_tools_failed'=>$saveTools['failed'],
-        'after_tools'=>$afterTools['general']['menu_location']??null,
+        'save_util_failed'=>$saveUtil['failed'],
+        'after_util'=>$afterUtil['general']['menu_location']??null,
         'save_omit_failed'=>$saveOmit['failed'],
         'after_omit'=>$afterOmit['general']['menu_location']??null,
         'prot_failed'=>$protSave['failed'],
         'after_prot'=>$afterProt['general']['menu_location']??null,
-        'save_util_failed'=>$saveUtil['failed'],
-        'after_util'=>$afterUtil['general']['menu_location']??null
+        'save_main_failed'=>$saveMain['failed'],
+        'after_main'=>$afterMain['general']['menu_location']??null
       ],JSON_THROW_ON_ERROR);
     `});
     assert.equal(result.exitCode,0,result.errors);
@@ -130,21 +132,21 @@ test('PHP schema, loadConfig, validate, save, and protection settings handle men
     assert.equal(out.schema_entry.optional,true);
     assert.equal(out.default_loaded,'Main:2');
     assert.equal(out.invalid_loaded,'Main:2');
-    assert.equal(out.tools_loaded,'UNRAID-OS');
+    assert.equal(out.legacy_tools_loaded,'Main:2');
     assert.equal(out.util_loaded,'Utilities');
-    assert.deepEqual(out.valid_results,{'Main:2':true,'UNRAID-OS':true,'Utilities':true});
-    for(const bad of [out.bad_string,out.bad_null,out.bad_array]){
+    assert.deepEqual(out.valid_results,{'Main:2':true,'Utilities':true});
+    for(const bad of [out.bad_string,out.bad_tools,out.bad_null,out.bad_array]){
       assert.equal(bad.valid,false);
-      assert.equal(bad.errors.menu_location,'Choose Main tab, Tools, or Settings only.');
+      assert.equal(bad.errors.menu_location,'Choose Main tab or Settings only.');
     }
-    assert.deepEqual(out.save_tools_failed,[]);
-    assert.equal(out.after_tools,'UNRAID-OS');
-    assert.deepEqual(out.save_omit_failed,[]);
-    assert.equal(out.after_omit,'UNRAID-OS');
-    assert.deepEqual(out.prot_failed,[]);
-    assert.equal(out.after_prot,'UNRAID-OS');
     assert.deepEqual(out.save_util_failed,[]);
     assert.equal(out.after_util,'Utilities');
+    assert.deepEqual(out.save_omit_failed,[]);
+    assert.equal(out.after_omit,'Utilities');
+    assert.deepEqual(out.prot_failed,[]);
+    assert.equal(out.after_prot,'Utilities');
+    assert.deepEqual(out.save_main_failed,[]);
+    assert.equal(out.after_main,'Main:2');
   }finally{php.exit();}
 });
 
@@ -196,7 +198,7 @@ test('simulated Unraid PageBuilder parse_ini_string, Menu=, and ZFSMasterSetting
       missing:{menu:'Main:2',settings_visible:true},
       no_key:{menu:'Main:2',settings_visible:true},
       main:{menu:'Main:2',settings_visible:true},
-      tools:{menu:'UNRAID-OS',settings_visible:true},
+      tools:{menu:'UNRAID-OS',settings_visible:false},
       utilities:{menu:'Utilities',settings_visible:false}
     });
   }finally{php.exit();}
@@ -279,26 +281,25 @@ test('ZFSMForms renders menu_location select, sends it in validation and save pa
     assert.ok(select);
     assert.deepEqual([...select.options].map(o=>[o.value,o.textContent]),[
       ['Main:2','Main tab (default)'],
-      ['UNRAID-OS','Tools'],
       ['Utilities','Settings only (hide Main tab)']
     ]);
     assert.equal(select.value,'Main:2');
     assert.match(select.closest('.zfsm-field').textContent,/reloading the Unraid WebGUI page/i);
-    select.value='UNRAID-OS';
+    select.value='Utilities';
     select.dispatchEvent(new w.Event('change',{bubbles:true}));
     await settle();
     const lastValidation=calls.filter(c=>c.cmd==='validatesettings').at(-1);
-    assert.equal(lastValidation.settings.menu_location,'UNRAID-OS');
+    assert.equal(lastValidation.settings.menu_location,'Utilities');
     root.querySelector('form').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
     const confirmPanel=root.querySelector('.zfsm-confirmation');
     assert.ok(confirmPanel);
     assert.match(confirmPanel.textContent,/Unraid menu location/);
-    assert.match(confirmPanel.textContent,/Tools/);
+    assert.match(confirmPanel.textContent,/Settings only \(hide Main tab\)/);
     confirmPanel.querySelector('[data-confirm-operation]').click();
     await settle();
     const saveCall=calls.find(c=>c.cmd==='saveconfig');
     assert.ok(saveCall);
-    assert.equal(saveCall.settings.menu_location,'UNRAID-OS');
+    assert.equal(saveCall.settings.menu_location,'Utilities');
   }finally{forms.dispose();w.close();}
 });
 

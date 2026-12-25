@@ -10,7 +10,7 @@ test('canonical Director page is the only Director block embedded into native Ma
  assert.match(main[0].text,/collapsible:\s*<\?=json_encode\(\$zfsm_collapsible\)\?>/);
  const settingsAlias=pages.find(page=>page.name==='ZFSMasterSettings.page');
  assert.ok(settingsAlias);
- assert.match(settingsAlias.text,/^Cond="\(@parse_ini_file\('\/boot\/config\/plugins\/zfs\.master\.ui\/zfs\.master\.ui\.cfg'\)\['menu_location'\]\?\?'Main:2'\)!='Utilities'"$/m);
+ assert.match(settingsAlias.text,/^Cond="\(@parse_ini_file\('\/boot\/config\/plugins\/zfs\.master\.ui\/zfs\.master\.ui\.cfg'\)\['menu_location'\]\?\?'Main:2'\)=='Main:2'"$/m);
  for(const page of pages){
   const icon=page.text.match(/^Icon="([^"]+\.png)"$/m);
   if(icon)assert.ok(existsSync('src/images/'+icon[1]),page.name+' Icon '+icon[1]+' must exist in src/images/');

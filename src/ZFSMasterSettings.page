@@ -1,5 +1,5 @@
 Menu="Utilities"
-Cond="(@parse_ini_file('/boot/config/plugins/zfs.master.ui/zfs.master.ui.cfg')['menu_location']??'Main:2')!='Utilities'"
+Cond="(@parse_ini_file('/boot/config/plugins/zfs.master.ui/zfs.master.ui.cfg')['menu_location']??'Main:2')=='Main:2'"
 Title="ZFS Director"
 Icon="zfs.master.ui.png"
 Tag="zfs.master.ui.png"

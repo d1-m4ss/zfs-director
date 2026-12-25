@@ -134,7 +134,7 @@ function zfsmSettingsSchema(): array {
 		'replication_lag_hours'  => ['type' => 'int',    'default' => 24, 'optional' => true],
 		// How long finished jobs are kept: 1, 7 or 30 days, or 0 = always.
 		'job_retention_days'     => ['type' => 'int',    'default' => 7,  'optional' => true],
-		'menu_location'          => ['type' => 'string', 'default' => 'Main:2', 'optional' => true, 'values' => ['Main:2', 'UNRAID-OS', 'Utilities']],
+		'menu_location'          => ['type' => 'string', 'default' => 'Main:2', 'optional' => true, 'values' => ['Main:2', 'Utilities']],
 	];
 }
 
