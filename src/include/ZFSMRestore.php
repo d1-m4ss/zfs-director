@@ -41,7 +41,7 @@ function zfsmArchivePoolGuid($pool,$deadline=null) {
 function zfsmQueueArchive($snapshot,$selection,$guid,$count=null) {
     if($guid==='')throw new InvalidArgumentException('Reopen the snapshot before downloading');
     $ctx=zfsmExplorerContext($snapshot,$guid);
-    if($ctx['readonly']!=='off')throw new RuntimeException('ZIP preparation needs temporary space on this dataset. It is read-only; individual file downloads remain available');
+    if($ctx['readonly']!=='off')throw new RuntimeException('ZIP preparation needs temporary space on this dataset. It is read-only; download the selection directly instead');
     $selection=zfsmArchiveSelection($selection,$count);
     $pool_guid=zfsmArchivePoolGuid(explode('/',$ctx['dataset'],2)[0]);
     $id=gmdate('Ymd-His').'-'.bin2hex(random_bytes(6));

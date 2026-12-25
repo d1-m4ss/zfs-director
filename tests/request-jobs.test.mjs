@@ -154,3 +154,18 @@ test('the repeat counter of a refused scheduled launch lives under the runtime d
  const r=await s.run({code:`<?php require '/acceptance/system.php';require '/app/src/backend/ZFSMOperations.php';echo json_encode(['file'=>zfsmProtectionBlockedFile('policy','abc'),'runtime'=>$GLOBALS['plugin_runtime'],'state'=>$GLOBALS['plugin_state']]);`});
  assert.equal(r.errors,'');const out=JSON.parse(r.text);assert.equal(out.file.startsWith(out.runtime+'/'),true);assert.equal(out.file.startsWith(out.state+'/'),false);
 }));
+
+// The helper appends the user's path to its reason; only the reason may pick the Jobs summary.
+test('a path in a file helper error does not choose the cause and stays out of the summary',async()=>fixture(async({s})=>{
+ const helper=readFileSync('src/scripts/zfsm-files.pl','utf8'),reasons=[...helper.matchAll(/file_error\((?:\$context\.)?'([^']*): '\s*\.\s*\$/g)].map(m=>(m[1].startsWith(' ')?'Archive path'+m[1]:m[1]));
+ assert.ok(reasons.length>=30,String(reasons.length));
+ const hostile='photos/Household/Readonly docs/busy: preview/quota exceeded/invalid';
+ const messages=reasons.flatMap(reason=>[reason+': x',reason+': '+hostile]);
+ const r=await s.run({code:`<?php require '/acceptance/system.php';require '/app/src/backend/ZFSMOperations.php';echo json_encode(array_map(fn($m)=>zfsmRequestJobFailure([$m]),json_decode('${JSON.stringify(messages)}',true)));`});
+ const summaries=JSON.parse(r.text);
+ reasons.forEach((reason,i)=>assert.equal(summaries[2*i+1],summaries[2*i],reason));
+ assert.equal(summaries[2*reasons.indexOf('Special files cannot be archived')+1],'The operation failed. Review its stage and inspect the actual state before retrying.');
+ // Native messages keep their cause after the colon.
+ const native=await s.run({code:`<?php require '/acceptance/system.php';require '/app/src/backend/ZFSMOperations.php';echo zfsmRequestJobFailure(["cannot destroy 'tank/a': dataset is busy",'Special files cannot be archived: a','cannot open: permission denied']);`});
+ assert.match(native.text,/^Permission denied/);
+}));

@@ -3,6 +3,8 @@
 /** Authenticated, read-only snapshot access and signed restore previews. */
 // Larger selections are not prepared as a temporary ZIP on the dataset; they are streamed.
 const ZFSM_ARCHIVE_LIMIT=536870912;
+// A helper that sends nothing for this long is stuck. A whole transfer has no limit.
+const ZFSM_STREAM_IDLE=120;
 function zfsmExplorerPath($path) {
     if (!is_string($path) || strlen($path)>4096 || str_contains($path,"\0") || str_starts_with($path,'/') || !preg_match('//u',$path)) throw new InvalidArgumentException('Invalid relative path');
     if ($path==='') return $path;
@@ -20,6 +22,10 @@ function zfsmExplorerGuid($name) {
     $r=runProcess('zfs',['get','-H','-p','-o','value','guid',$name]);
     if ($r['code']!==0 || !preg_match('/^[1-9][0-9]*$/D',$r['output'])) throw new RuntimeException('Snapshot or dataset is no longer available');
     return $r['output'];
+}
+// One cheap zfs call: refuses a snapshot recreated under the same name since the request was checked.
+function zfsmExplorerSameSnapshot($snapshot,$guid) {
+    if(zfsmExplorerGuid($snapshot)!==$guid)throw new RuntimeException('Snapshot was replaced; reopen it before accessing files');
 }
 function zfsmExplorerContext($snapshot,$expected_guid='') {
     if (!zfsmValidSnapshotName($snapshot)) throw new InvalidArgumentException('Invalid snapshot');
@@ -152,6 +158,7 @@ function zfsmArchiveEstimate($snapshot,$selection,$guid,$count=null) {
     if($guid==='')throw new InvalidArgumentException('Reopen the snapshot before downloading');
     $ctx=zfsmExplorerContext($snapshot,$guid);
     $answer=zfsmExplorerCall($ctx+['op'=>'archive-estimate','selection'=>zfsmArchiveSelection($selection,$count)]);
+    zfsmExplorerSameSnapshot($snapshot,$ctx['snapshot_guid']);
     $numbers=[];
     foreach(['bytes','files','directories','symlinks','entries']as$key){if(!is_int($answer[$key]??null)||$answer[$key]<0)throw new RuntimeException('Invalid file response');$numbers[$key]=$answer[$key];}
     $reason=$ctx['readonly']!=='off'?'readonly':($numbers['bytes']>ZFSM_ARCHIVE_LIMIT?'size':null);
@@ -168,27 +175,48 @@ function zfsmArchiveStream($snapshot,$selection,$guid,$count=null) {
     $request=$ctx+['op'=>'archive-stream','selection'=>zfsmArchiveSelection($selection,$count)];
     zfsmStreamDownload($request,zfsmArchiveFileName($ctx['dataset'],explode('@',$snapshot,2)[1]),'application/zip');
 }
+// Next bytes of the helper's stdout, '' once it has closed both pipes. stderr is drained so it cannot block the helper.
+function zfsmStreamRead($pipes,&$errors,$length,$deadline=null) {
+    // Counted from this call: time spent sending to a slow browser is not the helper's silence.
+    $deadline??=microtime(true)+ZFSM_STREAM_IDLE;
+    stream_set_blocking($pipes[1],false);stream_set_blocking($pipes[2],false);
+    while(true){
+        $read=array_values(array_filter([$pipes[1],$pipes[2]],fn($pipe)=>!feof($pipe)));
+        if(!$read)return '';
+        if(microtime(true)>=$deadline)throw new RuntimeException('Reading the snapshot timed out');
+        $write=$except=null;
+        if(@stream_select($read,$write,$except,0,200000)===false)throw new RuntimeException('Unable to communicate with process');
+        if(in_array($pipes[2],$read,true))$errors=substr($errors.fread($pipes[2],65536),-65536);
+        if(!in_array($pipes[1],$read,true))continue;
+        $bytes=fread($pipes[1],$length);
+        if($bytes===false)throw new RuntimeException('Unable to read process output');
+        if($bytes!=='')return $bytes;
+    }
+}
 function zfsmStreamDownload($request,$filename,$type) {
     set_time_limit(0); // Large transfers outlast max_execution_time.
     $p=null;$pipes=[];$headers_started=false;$previous_abort=ignore_user_abort(true);
     try {
         [$p,$pipes,$prefetched]=zfsmExplorerOpen($request);
-        stream_set_timeout($pipes[1],30);
-        $buffer=$prefetched[1];
-        while(!str_contains($buffer,"\n") && strlen($buffer)<4095){$part=fgets($pipes[1],4096-strlen($buffer));if($part===false||$part==='')break;$buffer.=$part;}
+        $buffer=$prefetched[1];$errors=$prefetched[2];$deadline=microtime(true)+ZFSM_STREAM_IDLE;
+        while(!str_contains($buffer,"\n") && strlen($buffer)<4096){$part=zfsmStreamRead($pipes,$errors,4096-strlen($buffer),$deadline);if($part==='')break;$buffer.=$part;}
         $at=strpos($buffer,"\n");
         // The helper refused before the first byte: report its reason.
-        if($at===false&&feof($pipes[1]))throw new RuntimeException(zfsmExplorerError($prefetched[2].stream_get_contents($pipes[2]),'Invalid download response'));
+        if($at===false&&strlen($buffer)<4096)throw new RuntimeException(zfsmExplorerError($errors,'Invalid download response'));
         if($at===false||$at>=4096)throw new RuntimeException('Invalid download response');$head=substr($buffer,0,$at);$buffer=substr($buffer,$at+1);$ready=json_decode($head,true);
         if(!is_array($ready)||($ready['ready']??false)!==true||!is_int($ready['size']??null)||$ready['size']<0)throw new RuntimeException('File cannot be downloaded; refresh the snapshot and try again');
+        // The helper now holds the snapshot root open, which pins the snapshot. A prepared ZIP does not read it.
+        if(in_array($request['op']??'',['download','archive-stream'],true))zfsmExplorerSameSnapshot($request['snapshot'],$request['snapshot_guid']);
         zfsmRequestJobStage('transferring');zfsmRequestJobProgress(0,$ready['size']);
+        // Headers wait for the first file bytes, so a helper that stops here still gets a normal error.
+        if($buffer===''&&$ready['size']>0)$buffer=zfsmStreamRead($pipes,$errors,min(1048576,$ready['size']));
         while(ob_get_level())ob_end_clean();
         header('Content-Type: '.$type);header('X-Content-Type-Options: nosniff');header('Cache-Control: no-store');header('Content-Length: '.$ready['size']);
         header('X-Accel-Buffering: no'); // Otherwise nginx spools gigabytes into a temporary file.
         header("Content-Disposition: attachment; filename=\"snapshot-download".($type==='application/zip'?'.zip':'')."\"; filename*=UTF-8''".rawurlencode($filename));
         $headers_started=true;$left=$ready['size'];
         if($buffer!==''){$bytes=substr($buffer,0,$left);echo $bytes;$left-=strlen($bytes);flush();zfsmRequestJobProgress($ready['size']-$left,$ready['size']);}
-        while($left>0&&!connection_aborted()){$bytes=fread($pipes[1],min(1048576,$left));if($bytes===false||$bytes==='')break;echo $bytes;$left-=strlen($bytes);flush();zfsmRequestJobProgress($ready['size']-$left,$ready['size']);}
+        while($left>0&&!connection_aborted()){$bytes=zfsmStreamRead($pipes,$errors,min(1048576,$left));if($bytes==='')break;echo $bytes;$left-=strlen($bytes);flush();zfsmRequestJobProgress($ready['size']-$left,$ready['size']);}
         $aborted=connection_aborted();$complete=$left===0&&!$aborted;
         zfsmRequestJobFinish($complete?'completed':($aborted?'cancelled':'failed'),$complete?'Server transfer finished. Check browser Downloads to confirm the file was saved.':($aborted?'The browser disconnected; the server transfer was interrupted.':'The file stream ended before all bytes were sent. Request a fresh download.'),$complete?'completed':'interrupted',['confirmation'=>'server_stream_only']);
         if(!$complete)error_log('ZFS Director: snapshot download was interrupted');

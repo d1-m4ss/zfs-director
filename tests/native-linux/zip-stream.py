@@ -65,7 +65,7 @@ def digest(handle):
 def file_digest(path):
     with open(path,'rb') as handle:return digest(handle)
 def unzip_test(path):
-    if not shutil.which('unzip'):return
+    assert shutil.which('unzip'),'unzip is missing; build the image from tests/native-linux/Dockerfile'
     p=subprocess.run(['unzip','-tqq',str(path)],capture_output=True,timeout=600);assert p.returncode==0,p.stdout+p.stderr
 def extra_ids(extra):
     ids=[]
@@ -239,6 +239,37 @@ def closed_pipe():
             assert time.monotonic()-started<5 and p.returncode!=0 and p.stderr.read()==b'',(restore,p.returncode)
             assert not pathlib.Path(f'/proc/{p.pid}').exists()
 
+def times_outside_the_formats():
+    # name: (mtime, DOS year); the UT field holds signed 32-bit seconds only.
+    times={'before 1901':(-(1<<31)-10,1980),'1969':(-31536000,1980),'last UT second':((1<<31)-1,2038),'after 2038':(1<<31,2038),
+        'after 2106':((1<<32)+100,2106),'after 2107':(4500000000,2107),'far future':(1<<40,2107)}
+    with Fixture() as f:
+        for name,(mtime,_) in times.items():
+            (f.s/name).write_text(name);os.utime(f.s/name,(mtime,mtime));assert os.stat(f.s/name).st_mtime==mtime,name
+        (f.s/'folder').mkdir();os.utime(f.s/'folder',(1<<40,1<<40))
+        path,_,_=stream(f,[*times,'folder'])
+        with zipfile.ZipFile(path) as z:
+            assert z.testzip() is None
+            for name,(mtime,year) in times.items():
+                info=z.getinfo(name);head=local_header(path,info)
+                assert info.date_time[0]==year,(name,info.date_time)
+                if -(1<<31)<=mtime<(1<<31):
+                    assert struct.unpack('<HHBi',head['extra'][:9])==(0x5455,5,1,mtime),(name,head['extra'])
+                else:assert 0x5455 not in head['ids'] and 0x5455 not in extra_ids(info.extra),name
+        unzip_test(path)
+
+def bytes_flow_while_reading_is_slow():
+    # Small entries must not wait in the 1 MiB buffer: PHP treats a long silence as a stuck helper.
+    slow="require $ARGV[0]; no warnings 'redefine'; my $real=\\&archive_content; my $n=0; *archive_content=sub { sleep 2 if $n++; return $real->(@_) }; @ARGV=(); main();"
+    with Fixture() as f:
+        for name in 'abcd':(f.s/name).write_text(name)
+        p=subprocess.Popen(['perl','-e',slow,str(HELPER)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,bufsize=0)
+        p.stdin.write(f.request('archive-stream',list('abcd')));p.stdin.close();p.stdin=None
+        size=ready_line(p);started=time.monotonic();first=p.stdout.read(1);waited=time.monotonic()-started
+        out,err=p.communicate(timeout=60)
+        assert p.returncode==0 and len(first+out)==size,(p.returncode,err)
+        assert waited<4.5,('first bytes came only after',waited)
+
 if __name__=='__main__':
     os.chmod('/test',0o755)
     cases={'ZIP layout, names, links, parents, exact length and no writes':layout,
@@ -249,7 +280,9 @@ if __name__=='__main__':
      'temporary ZIP limit: 512 MiB passes, one byte more is refused before any write':temporary_zip_limit,
      'special, escaping, unsafe and foreign-root requests are refused before the first byte':refusals,
      'a change during the stream gives fewer bytes than declared':changed_during_stream,
-     'a closed pipe ends the helper quickly and quietly':closed_pipe}
+     'a closed pipe ends the helper quickly and quietly':closed_pipe,
+     'times outside the ZIP fields keep the announced length':times_outside_the_formats,
+     'bytes flow while the next entry is slow to read':bytes_flow_while_reading_is_slow}
     for name,fn in cases.items():
         if len(sys.argv)<2 or any(word in name for word in sys.argv[1:]):test(name,fn)
     failed=sum(r['status']=='FAIL' for r in RESULTS)

@@ -72,7 +72,8 @@ function zfsmRequestJobFinish($state,$summary,$stage=null,$details=[]) {
     try{return zfsmJobUpdate($tracking['id'],$changes);}finally{if(is_resource($tracking['lease']))fclose($tracking['lease']);unset($GLOBALS['zfsm_request_job']);}
 }
 function zfsmRequestJobFailure($failed) {
-    $text=implode("\n",array_filter($failed,'is_string'));
+    // The file helper ends a reason with ": <path>"; a name such as "Household" must not choose the cause.
+    $text=implode("\n",preg_replace('/(characters|dot or space|device name|backslash|drive prefix|symbolic link|non-folder|entry is unavailable|too long|UTF-8|link target|is absolute|link path|snapshot root|reserved path|special file|too deep|be restored|be archived|different type|destination folder|during publication): .*/s','$1',array_filter($failed,'is_string')));
     foreach([
         '/operation lock|Another operation is running|Unable to lock queue/i'=>'Another operation is running. Wait for it to finish, then review and submit again.',
         '/identity|GUID|replaced|changed since/i'=>'Object identity changed or could not be verified. Refresh and review the current object.',

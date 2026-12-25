@@ -397,6 +397,12 @@ def zip_stream_cases():
     result=json.loads(p.stdout.decode().strip().splitlines()[-1]);assert result['failed']==0,result
     SUBCHECKS['zip-stream']=result
 
+def stream_download_cases():
+    p=subprocess.run(['python3','/stand/tests/native-linux/stream-download.py'],capture_output=True,timeout=300)
+    assert p.returncode==0,p.stdout.decode()+p.stderr.decode()
+    result=json.loads(p.stdout.decode().strip().splitlines()[-1]);assert result['failed']==0,result
+    SUBCHECKS['stream-download']=result
+
 def operation_status():
     p=subprocess.run(['php','/stand/tests/native-linux/operation-status.php'],capture_output=True,timeout=20)
     assert p.returncode==0,p.stdout.decode()+p.stderr.decode()
@@ -469,6 +475,7 @@ def main():
     test('folder helper deletes a retained restore folder and refuses everything inside it',directory_cases)
     test('native audit cursor pagination bounds identity redaction and retained history',audit_cases)
     test('streamed ZIP exact length, ZIP64, temporary ZIP limit, refusals and closed pipe',zip_stream_cases)
+    test('streamed download bounds a silent helper, drains stderr and rechecks the snapshot',stream_download_cases)
     test('native worker kill restart stop and recovery integration',worker_cases)
     test('protection worker defers config lock contention without losing its queued occurrence',protection_lock)
     test('operation bar reads the real lock owner without taking the lock',operation_status)

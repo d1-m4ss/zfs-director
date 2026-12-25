@@ -10,6 +10,8 @@ for(const [mode,size,payload,state,sent]of [['ok',6,'ABCDEF','completed',6],['ab
   const r=await php.run({code:`<?php namespace TransferProbe;
    require '/app/harness.php';$GLOBALS['zfsm_boot_id']='download-test-boot';
    function zfsmExplorerOpen($request){$p=fopen('php://memory','w+');$out=fopen('php://memory','w+');$err=fopen('php://memory','w+');fwrite($out,substr(${JSON.stringify(payload)},2));rewind($out);return [$p,[1=>$out,2=>$err],[1=>json_encode(['ready'=>true,'size'=>${size}])."\\n".substr(${JSON.stringify(payload)},0,2),2=>'']];}
+   const ZFSM_STREAM_IDLE=120;
+   function zfsmStreamRead($pipes,&$errors,$length,$deadline=null){return (string)fread($pipes[1],$length);}
    function zfsmAbortProcess($p,$pipes){foreach($pipes as$h)fclose($h);fclose($p);$GLOBALS['aborted']++;}
    function connection_aborted(){return ${JSON.stringify(mode)}==='abort'?1:0;}
    function ob_get_level(){return 0;}
@@ -27,6 +29,8 @@ async function streamProbe(body){
   const r=await php.run({code:`<?php namespace TransferProbe;
    require '/app/harness.php';$GLOBALS['zfsm_boot_id']='download-test-boot';$GLOBALS['headers']=[];$GLOBALS['limits']=[];$GLOBALS['stdout']='';$GLOBALS['stderr']='';
    function zfsmExplorerOpen($request){$out=fopen('php://memory','w+');$err=fopen('php://memory','w+');$p=fopen('php://memory','w+');return [$p,[1=>$out,2=>$err],[1=>$GLOBALS['stdout'],2=>$GLOBALS['stderr']]];}
+   const ZFSM_STREAM_IDLE=120;
+   function zfsmStreamRead($pipes,&$errors,$length,$deadline=null){return (string)fread($pipes[1],$length);}
    function zfsmAbortProcess($p,$pipes){}
    function header($line){$GLOBALS['headers'][]=$line;}
    function set_time_limit($seconds){$GLOBALS['limits'][]=$seconds;return true;}

@@ -41,6 +41,19 @@ test('the estimate chooses the temporary ZIP up to 512 MiB and streaming above i
  assert.deepEqual((await s.run({code:BOOT+"echo json_encode(zfsmPendingJobs());"})).text,'[]');
 });
 
+test('the estimate of a snapshot replaced while it was read is refused',async t=>{
+ const {s,snapshot,post}=await fixture(t);
+ const file='/acceptance/system.php',marker="if($op==='archive-estimate')",text=s.php.readFileAsText(file);assert.ok(text.includes(marker));
+ s.php.writeFile(file,text.replace(marker,`if($op==='archive-estimate'){$m['snapshots']['${snapshot}']['guid']='999';integrationSave($m);}\n    `+marker));
+ assert.match(failure(await post('snapshotarchiveestimate')),/Snapshot was replaced/);
+});
+
+test('a readonly dataset is told that the selection can be streamed, not only single files',async t=>{
+ const {post,change}=await fixture(t);
+ change(m=>{m.datasets[DATASET].readonly='on';});
+ assert.match(failure(await post('archivesnapshotfiles')),/read-only; download the selection directly/);
+});
+
 test('a selection is downloaded as a streamed ZIP and journaled like other downloads, also from a readonly dataset',async t=>{
  const {s,snapshot,post,change}=await fixture(t);
  change(m=>{m.datasets[DATASET].readonly='on';});

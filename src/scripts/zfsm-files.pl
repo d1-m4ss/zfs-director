@@ -470,9 +470,11 @@ sub zip_entry {
     my $size=$isdir?0:$row->{stat}{size}; my $deferred=$type eq 'file' && $size>0;
     my $csize=$deferred?$size+5*int(($size+65534)/65535):$size;
     my @t=localtime($row->{mtime});
-    my $dos=$t[5]<80?33<<16:(($t[5]-80)<<25)|(($t[4]+1)<<21)|($t[3]<<16)|($t[2]<<11)|($t[1]<<5)|($t[0]>>1);
+    # DOS dates cover 1980..2107. The UT field holds signed 32-bit seconds and is left out beyond them.
+    my $mtime=$row->{mtime}; my $year=$t[5]//($mtime<0?0:208);
+    my $dos=$year<80?33<<16:$year>207?(127<<25)|(12<<21)|(31<<16)|(23<<11)|(59<<5)|29:(($year-80)<<25)|(($t[4]+1)<<21)|($t[3]<<16)|($t[2]<<11)|($t[1]<<5)|($t[0]>>1);
     return {row=>$row,name=>utfpath($row->{path}.($isdir?'/':'')),size=>$size,csize=>$csize,deferred=>$deferred,big=>$csize>=ZIP_MAX,
-        flags=>0x800|($deferred?8:0),method=>$deferred?8:0,dos=>$dos,time=>pack('vvCV',0x5455,5,1,$row->{mtime}<0?0:$row->{mtime}),
+        flags=>0x800|($deferred?8:0),method=>$deferred?8:0,dos=>$dos,time=>($mtime>=-2147483648&&$mtime<=2147483647?pack('vvCl<',0x5455,5,1,$mtime):''),
         external=>(($row->{stat}{mode}&0xFFFF)<<16)|($isdir?16:0)};
 }
 sub zip_local {
@@ -519,8 +521,9 @@ sub stream_archive {
     my $total=$offset+$length+length(zip_trailer(scalar(@entries),$length,$offset));
     local $SIG{PIPE}='DEFAULT';
     emit({ready=>JSON::PP::true,size=>0+$total});
-    my ($buffer,$written,@central)=('',0);
-    my $out=sub { $buffer.=$_[0]; $written+=length($_[0]); zip_flush(\$buffer) if length($buffer)>=1048576; };
+    my ($buffer,$written,@central)=('',0); my $flushed=time();
+    # At least once a second while entries go by: PHP treats a silent helper as stuck.
+    my $out=sub { $buffer.=$_[0]; $written+=length($_[0]); if (length($buffer)>=1048576 || time()!=$flushed) { zip_flush(\$buffer); $flushed=time(); } };
     for my $e (@entries) {
         my ($fh,$link)=archive_content($source,$e->{row});
         my $start=$written; my $crc=defined($link)?Compress::Raw::Zlib::crc32($link):0;
