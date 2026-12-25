@@ -256,27 +256,82 @@ function commandAnswer($subject, $result) {
 	return $answer;
 }
 	
+function zfsmExactZfsBytes($value): string {
+	if (!is_string($value) || strlen($value) > 64 || !preg_match('/^(0|[1-9][0-9]{0,18})([KMGTPE]?)(?:B)?$/iD', $value, $match)) throw new InvalidArgumentException('Use whole bytes or an integer K/M/G/T/P/E size.');
+	$digits = $match[1]; $power = $match[2] === '' ? 0 : strpos('KMGTPE', strtoupper($match[2])) + 1;
+	for ($n = 0; $n < $power; $n++) {
+		$carry = 0; $next = '';
+		for ($i = strlen($digits) - 1; $i >= 0; $i--) { $v = (int)$digits[$i] * 1024 + $carry; $next = ($v % 10).$next; $carry = intdiv($v, 10); }
+		while ($carry) { $next = ($carry % 10).$next; $carry = intdiv($carry, 10); }
+		$digits = ltrim($next, '0') ?: '0';
+	}
+	if (strlen($digits) > 19 || (strlen($digits) === 19 && strcmp($digits, '9223372036854775807') > 0)) throw new InvalidArgumentException('Size exceeds the supported exact integer range.');
+	return $digits;
+}
+function zfsmVolumeSizeBytes($value): string {
+	$bytes = zfsmExactZfsBytes($value);
+	if ($bytes === '0') throw new InvalidArgumentException('Volume size must be greater than zero.');
+	return $bytes;
+}
+function zfsmVolumeBlockSizeBytes($value): string {
+	$bytes = zfsmExactZfsBytes($value);
+	if (strlen($bytes) > 9 || (int)$bytes < 512 || (int)$bytes > 16777216 || (((int)$bytes) & (((int)$bytes) - 1)) !== 0) throw new InvalidArgumentException('Volume block size must be a power of two between 512 bytes and 16 MiB.');
+	return $bytes;
+}
+
 function cleanZFSCreateDatasetParams($params) {
 	$retParams = is_array($params) ? $params : array();
+	$type = array_key_exists('type', $retParams) ? $retParams['type'] : 'filesystem';
+	if (!is_string($type) || !in_array($type, ['filesystem', 'volume'], true)) throw new InvalidArgumentException('Dataset type must be filesystem or volume');
+	unset($retParams['type']);
 	$encryption = array_key_exists('encryption', $retParams) ? $retParams['encryption'] : 'inherit';
 	if (!is_string($encryption) || !in_array($encryption, ['inherit','new-root','no','yes'], true)) throw new InvalidArgumentException('Encryption must inherit from the parent or create a new root');
 
 	unset($retParams['zpool']);
 	unset($retParams['name']);
-		
+	if ($type === 'volume') {
+		foreach (['mount', 'mountpoint', 'atime', 'casesensitivity', 'quota', 'quotaunit', 'recordsize', 'xattr'] as $unsupported) {
+			if (array_key_exists($unsupported, $retParams) && $retParams[$unsupported] !== '') throw new InvalidArgumentException('Filesystem property is not supported on a volume: '.$unsupported);
+			unset($retParams[$unsupported]);
+		}
+		if (!isset($retParams['volsize']) || !is_string($retParams['volsize']) || $retParams['volsize'] === '') throw new InvalidArgumentException('Volume size is required for a volume');
+		$retParams['volsize'] = zfsmVolumeSizeBytes($retParams['volsize']);
+		if (array_key_exists('volblocksize', $retParams)) {
+			if (!is_string($retParams['volblocksize'])) throw new InvalidArgumentException('Volume block size must be a string.');
+			if ($retParams['volblocksize'] === '' || $retParams['volblocksize'] === 'inherit') unset($retParams['volblocksize']);
+			else $retParams['volblocksize'] = zfsmVolumeBlockSizeBytes($retParams['volblocksize']);
+		}
+		if (array_key_exists('volblocksize', $retParams) && strlen($retParams['volsize']) < 10 && (int)$retParams['volsize'] < (int)$retParams['volblocksize']) throw new InvalidArgumentException('Volume size must be at least the volume block size.');
+		$sparse = array_key_exists('sparse', $retParams) ? $retParams['sparse'] : false;
+		if (in_array($sparse, [true, 1, '1'], true)) $retParams['sparse'] = '1';
+		elseif (in_array($sparse, [false, 0, '0', '', null], true)) unset($retParams['sparse']);
+		else throw new InvalidArgumentException('Sparse volume must be yes or no');
+	} else {
+		foreach (['volsize', 'volblocksize', 'sparse'] as $volumeOnly) if (array_key_exists($volumeOnly, $retParams)) throw new InvalidArgumentException('Volume options require type volume');
+	}
+
 	foreach ($retParams as $key => $value):
 		if ($value == 'inherit'):
 			unset($retParams[$key]);
 		endif;
 	endforeach;
 		
-	if (($retParams['mount'] ?? 'yes') == 'no'):
-		$retParams['mountpoint'] = 'none';
-	else:
-		if (!isset($retParams['mountpoint']) || $retParams['mountpoint'] == ''):
-			unset($retParams['mountpoint']);
+	if ($type === 'filesystem') {
+		if (($retParams['mount'] ?? 'yes') == 'no'):
+			$retParams['mountpoint'] = 'none';
+		else:
+			if (!isset($retParams['mountpoint']) || $retParams['mountpoint'] == ''):
+				unset($retParams['mountpoint']);
+			endif;
 		endif;
-	endif;
+		unset($retParams['mount']);
+		if (!isset($retParams['quota']) || $retParams['quota'] == '' || $retParams['quota'] == '0'):
+			unset($retParams['quota']);
+		else:
+			$retParams['quota'] = $retParams['quota'].$retParams['quotaunit'];
+		endif;
+		unset($retParams['quotaunit']);
+	} else unset($retParams['mount']);
 
 	if (in_array($encryption, ['inherit','no'], true)):
 		unset($retParams['encryption']);
@@ -286,16 +341,6 @@ function cleanZFSCreateDatasetParams($params) {
 		$retParams['keylocation'] = 'prompt';
 		$retParams['keyformat'] = 'passphrase';
 	endif;
-		
-	unset($retParams['mount']);
-	
-	if (!isset($retParams['quota']) || $retParams['quota'] == '' || $retParams['quota'] == '0'):
-		unset($retParams['quota']);
-	else:
-		$retParams['quota'] = $retParams['quota'].$retParams['quotaunit'];
-	endif;
-
-	unset($retParams['quotaunit']);
 		
 	return $retParams;
 }

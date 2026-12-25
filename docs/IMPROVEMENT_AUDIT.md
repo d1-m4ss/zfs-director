@@ -46,9 +46,9 @@ Status vocabulary: IMPLEMENTED, PARTIAL, MISSING, DEFECT, NOT_VERIFIED, NOT_APPL
 | Pool discovery | IMPLEMENTED | `getZFSPools()` in `src/backend/ZFSMOperations.php` reads `zpool list -H -p`; inventory returns imported pools. |
 | Pool import state | PARTIAL | Only imported pools are listed; no `zpool import` discovery/import/export commands exist in `src/`. Unraid owns pool import. `NOT_VERIFIED` that this is intentional product scope; recorded as a gap, not changed. |
 | Pool health, errors, capacity | IMPLEMENTED | `zfsmReadPoolDiagnostics` (`src/include/ZFSMPoolDiagnostics.php`) parses `zpool status -p -t` and `list -v -p`; capacity thresholds in `zfsmMaintenanceEvaluate` (`src/include/ZFSMMaintenance.php`). Tests: `tests/maintenance.test.mjs`, `tests/rc-trim-status.test.mjs`, `tests/real-zfs-fixtures.test.mjs`. |
-| Topology / vdev hierarchy | **DEFECT (Medium, UI)** | Backend parser preserves `depth` and `section` on rows (`zfsmParsePoolDiagnosticStatus`), but the Status table in `src/frontend/ZFSMPoolView.js` renders only `NAME/STATE/READ/WRITE/CKSUM`; section header lines (`logs`, `cache`, `spares`, `special`, `dedup`) are deliberately skipped by the parser and the `section` field is not rendered. The structured table therefore shows special/log/cache devices at the same levels as data vdevs without a group label; raw `zpool status` text remains available in a collapsed block and the separate Devices tab lists names flat (`getZFSPoolDevices`). This is a presentation defect, not a storage-safety bug. Fix needs a UI mockup (see roadmap). |
+| Topology / vdev hierarchy | IMPLEMENTED (Stage B; was DEFECT Medium UI) | `zfsmParsePoolDiagnosticStatus` preserves `depth` and `section`; `src/frontend/ZFSMPoolView.js` now inserts labelled `colgroup` rows for `logs`, `cache`, `spares`, `special` and `dedup` (and `data` if a pool returns to data), keeping row indentation and the raw `zpool status` block. Tests: `tests/ui.test.mjs` (`pool status table keeps vdev groups labelled...`, plain pools unchanged, hostile section text safe); screenshot `docs/images/pool-status.png`. |
 | Device identity / paths / availability | IMPLEMENTED / PARTIAL | Native `status`/`list` rows are parsed with states and error counters; GUID-based pool/device identity checks exist for pool creation/removal boundaries. Device path replacement is not a mutation workflow (no replace command). |
-| Special, log, cache, spare, dedup vdevs | PARTIAL | Backend parses and returns all rows with `section`; display issue above. `tests/rc-trim-status.test.mjs` and real-ZFS fixtures cover parser cases; no GUI test covers section labeling because it is absent. |
+| Special, log, cache, spare, dedup vdevs | IMPLEMENTED (Stage B) | Backend parses and returns all rows with `section`; the Status table now renders explicit group labels. `tests/rc-trim-status.test.mjs`, real-ZFS fixtures and `tests/ui.test.mjs` cover parser and GUI rendering. |
 | Pool properties | IMPLEMENTED (read-only) | Diagnostics returns native status/list fields and `maintenance`; no pool property editing command. Deliberate boundary; Unraid manages pool configuration. |
 | Scrub / resilver state | IMPLEMENTED | `zfsmParsePoolScan`, `zfsmStartPoolScrub`, `zfsmObserveScrubJob`; progress attribution via pool GUID, start time and terminal-time match; no scrub stop/pause command exposed. Tests `tests/scrub-jobs.test.mjs`, `tests/maintenance.test.mjs`. |
 | Maintenance warnings / scheduling | IMPLEMENTED (read-only native cron) | `zfsmNativeMaintenance` reads `/etc/cron.d/root`; no writes to native cron. `tests/native-maintenance.test.mjs`. History is limited (see 4.8). |
@@ -68,16 +68,16 @@ Status vocabulary: IMPLEMENTED, PARTIAL, MISSING, DEFECT, NOT_VERIFIED, NOT_APPL
 | Clone / promote / dependencies | IMPLEMENTED | `clonesnapshot`, `promotedataset`, dependency reports (`ZFSMDependencies.php`, `ZFSMUsage.php`); tests `tests/dependencies.test.mjs`, `tests/acl-editor-ui.test.mjs`, `tests/usage-acl.test.mjs`, `tests/native-linux/usage-*.php`. |
 | Dataset quotas | IMPLEMENTED | Standard quota/refquota in properties; user/group/object quotas in `ZFSMQuotas.php` with preview and readback; POSIX numeric IDs only (SMB SID quotas not supported). Tests `tests/acceptance-ux.properties.test.mjs`, `tests/native-linux/space-properties.php`. |
 | Dataset space accounting | IMPLEMENTED | Overview shows Used/Referenced/usedby* with `Unknown` when unavailable; sources shown only when reported. Tests `tests/overview.test.mjs`, `tests/acceptance-overview.metadata.test.mjs`. |
-| Dataset encryption of volumes | IMPLEMENTED (inherit/new root at create) | `createDataset` only creates filesystems (see 4.3). |
+| Dataset encryption of volumes | IMPLEMENTED (inherit/new root at create) | `createDataset` now supports filesystems and volumes; volumes accept the same inherit/new-root encryption flow (see 4.3). |
 
 ### 4.3 Zvol management
 
 | Area | Status | Evidence and notes |
 | --- | --- | --- |
 | Zvol inventory / snapshots / destroy / promote / clone / holds | IMPLEMENTED | Inventory includes `volume` objects; snapshot and destroy paths handle volumes; `zfsmValidateDeletionJob` covers both; usage verifies zvol VM identity (`ZFSMUsageOwnership.php`). Tests `tests/usage-ownership.test.mjs`, `tests/native-linux/usage-ownership.mjs`. |
-| Zvol creation (volsize, volblocksize, sparse) | **MISSING** | `createDataset` (`src/backend/ZFSMOperations.php`) has no `-V`/`-s`/`volsize`/`volblocksize` handling, and `ZFSMForms.js` `createFields` creates filesystems only. |
-| Zvol resize / safe size change | **MISSING** | `volsize` is not in `zfsmAllowedDatasetProperties`; no preview/readback workflow for resizing. |
-| Zvol consumer checks for management | PARTIAL | Read-only usage reports VM device identity and zvol proof; no workflow that requires checking consumers before a resize (no resize exists). File Manager/Restore/ACL/quota correctly refuse or mark volumes as not applicable (`tests/usage-acl-overview.test.mjs`, `tests/acl-editor.test.mjs`). |
+| Zvol creation (volsize, volblocksize, sparse) | IMPLEMENTED (Stage C) | `cleanZFSCreateDatasetParams` validates type/volsize/volblocksize/sparse; `createDataset` builds `zfs create -p -V <bytes> [-b <bytes>] [-s]` and reads back type, volsize, volblocksize and GUID before reporting success. `ZFSMForms.js` create dialog now has Type = Filesystem / Volume (Zvol) and volume-only fields. Tests: `tests/volume-management.test.mjs` (PHP and JSDOM), integration scenario in `tests/integration/run.mjs`. |
+| Zvol resize / safe size change | IMPLEMENTED (Stage C) | `volsize` is read in dataset columns/properties and edited via the Properties dialog with `previewspaceproperty` → signed preview → `editdatasetproperty` commit; `zfsmVolumeSizeScope` validates block-size multiple, detects VM/mount consumers and marks shrink danger; `zfsmCommitVolumeSize` consumes the preview, runs `zfs set volsize` and verifies GUID/size/volblocksize readback. Tests: `tests/volume-management.test.mjs`, integration scenario. Real ZFS resize remains `NOT_VERIFIED` on hardware. |
+| Zvol consumer checks for management | PARTIAL / IMPLEMENTED (Stage C) | Preview checks VM disk references (via bounded usage proof) and host mounts of `/dev/zvol/<name>` or resolved `/dev/zdN`; known consumers block resize, unknown VM discovery allows growth with an explicit warning but blocks shrink. Consumer detection is not exhaustive (e.g. arbitrary raw block-device users outside VM/mountinfo), documented as risk. File Manager/Restore/ACL/quota keep refusing or marking volumes not applicable. |
 | Zvol device validation | IMPLEMENTED (read-only) | `zfsmUsageVerifyVolume` verifies `zpool`/`zfs list` identity and path while checking references. |
 
 ### 4.4 Snapshot management
@@ -151,12 +151,11 @@ Status vocabulary: IMPLEMENTED, PARTIAL, MISSING, DEFECT, NOT_VERIFIED, NOT_APPL
 
 ## 3. Confirmed defects and risks found
 
-1. **DEFECT (Medium) — pool topology group labels omitted in the structured Status table.**
-   `zfsmParsePoolDiagnosticStatus` skips `logs`, `cache`, `spares`, `special`, `dedup` header lines
-   and stores `section` per row; `src/frontend/ZFSMPoolView.js` renders neither `section` nor
-   group rows. Consequence: special allocation classes are visually flattened into the data-vdev
-   indentation. Raw output tab still shows the true text, so no data mutation is affected.
-   Fix requires a UI mockup per project rules; proposed in roadmap.
+1. **DEFECT (Medium, fixed in Stage B) — pool topology group labels omitted in the structured Status table.**
+   `zfsmParsePoolDiagnosticStatus` skipped group header lines and stores `section` per row;
+   `ZFSMPoolView.js` now renders labelled group rows for `logs`, `cache`, `spares`, `special`,
+   `dedup` (and `data` on return), preserving per-row indentation and raw output. Tested in
+   `tests/ui.test.mjs`; screenshot `docs/images/pool-status.png`; see `docs/UI_MOCKUPS.md`.
 
 2. **DEFECT (Medium, fixed in Stage A) — unbounded audit log growth on the boot flash.**
    `zfsmAuditAppend` had no retention; daily files accumulated on `/boot/config/plugins/.../audit`.
@@ -169,9 +168,10 @@ Status vocabulary: IMPLEMENTED, PARTIAL, MISSING, DEFECT, NOT_VERIFIED, NOT_APPL
    dialog instead of the filter being applied or refused at the API boundary. No incorrect data
    returned; recorded, not changed in Stage A to keep the diff focused.
 
-4. **PARTIAL — Zvol lifecycle management.** Inventory, snapshots, destroy, clone, holds, usage and
-   VM identity checks work; creation and resize are absent (no `volsize` command/property and no
-   create form). See roadmap P1.
+4. **FIXED (Stage C) — Zvol lifecycle management.** Inventory, snapshots, destroy, clone, holds, usage
+   and VM identity checks already worked; Stage C adds volume creation (`-V`, optional `-b`, `-s`),
+   native geometry readback, and reviewed `volsize` resize with consumer checks and danger-marked
+   shrink. Covered by `tests/volume-management.test.mjs` and an actual-endpoint integration scenario.
 
 5. **PARTIAL — maintenance history.** Only monitor state transitions are persisted; no structured
    history of native scrubs/resilvers (start time, duration, bytes, errors). See roadmap P2.
@@ -241,8 +241,8 @@ Residual risks / limitations (not confirmed exploitable):
 
 Known test gaps verified by reading tests:
 
-- No GUI test for vdev section labels in the pool Status table.
-- No test for Zvol creation/resize (feature absent).
+- Pool Status vdev section labels are covered by `tests/ui.test.mjs` (including return to data and hostile section text).
+- Zvol creation/resize is covered by `tests/volume-management.test.mjs` and the integration scenario; real OpenZFS resize remains not run.
 - No test for audit retention before Stage A; Stage A adds `tests/audit-retention.test.mjs`.
 - No automated test for ACL/xattr/hardlink/sparse preservation in restore; native test checks
   content/uid/gid/mode/mtime.
@@ -255,8 +255,8 @@ Summary:
 
 | Priority | Improvement | Status now | Implementation risk |
 | --- | --- | --- | --- |
-| P1 | Show vdev section/group labels in Pool Status topology | DEFECT, UI mockup required | Medium (UI display only; parser already returns `section`) |
-| P1 | Zvol creation and resize with consumer checks | MISSING | High (new native mutations, preview/readback, UI) |
+| P1 | Show vdev section/group labels in Pool Status topology | **Implemented in Stage B** | Low–Medium (display only; verified via `docs/images/pool-status.png`) |
+| P1 | Zvol creation and resize with consumer checks | **Implemented in Stage C** (real-host ZFS `NOT_VERIFIED`) | High (new native mutations; simulated tests + integration pass) |
 | P2 | Bound audit log storage (90-day retention) | **Implemented in Stage A** (pending final validation) | Low–Medium (plugin-owned files; safety checks + tests) |
 | P2 | Structured scrub/resilver history | PARTIAL | Medium (state storage + UI) |
 | P2 | Filter length validation alignment | DEFECT (Low) | Low |

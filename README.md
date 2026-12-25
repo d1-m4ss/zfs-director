@@ -204,6 +204,8 @@ Destructive operations require the appropriate mode, fresh inventory, target ide
 
 A verified read-only Docker mount of a parent does not block deletion of every ordinary child directory. Writable or unknown access, references to the selected directory or its contents, and nested mounts remain protected. The worker rechecks dependencies before execution.
 
+**Create dataset** can create a **Volume (Zvol)** with a required size, optional block size and sparse flag instead of a filesystem. On an existing volume, **Properties → Volume size** asks for a server preview before saving: it shows the current and requested size, blocks the change when a known VM disk or mounted device uses the volume, marks a shrink as dangerous with the exact size change, and blocks shrinking when VM or mount usage cannot be verified (growth shows a warning). After applying, Director reads back the native size and GUID and leaves any partial failure for inspection.
+
 ### Convert a directory without discarding its original
 
 Conversion is a background Job. Stop every writer first, allow room for the copies, and inspect the verified result before restarting writers. The operation copies through a confined workflow and retains the original for recovery.

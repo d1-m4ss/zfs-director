@@ -97,7 +97,13 @@ function integrationProcess($command,$args,$stdin=null) {
         if($op==='create') {
             if(isset($all[$target]))return $bad('dataset already exists');
             $parent=dirname($target);$row=$m['datasets'][$parent]??$m['datasets']['cache'];$row['name']=$target;$row['guid']=(string)++$m['guid'];$row['mountpoint']='/mnt/'.$target;$row['origin']='-';$row['creation']=time();
-            foreach($args as $i=>$arg)if($arg==='-o'){[$key,$value]=explode('=',$args[$i+1],2);$row[$key]=$value;}
+            $row['type']='filesystem';$row['volsize']='-';$row['volblocksize']='-';$row['sparse']='off';
+            foreach($args as $i=>$arg){
+                if($arg==='-V'&&isset($args[$i+1])){$row['type']='volume';$row['volsize']=(string)$args[$i+1];$row['mountpoint']='none';$row['mounted']='-';$row['volblocksize']='16384';}
+                if($arg==='-b'&&isset($args[$i+1]))$row['volblocksize']=(string)$args[$i+1];
+                if($arg==='-s')$row['sparse']='on';
+                if($arg==='-o'&&isset($args[$i+1])){[$key,$value]=explode('=',$args[$i+1],2);$row[$key]=$value;}
+            }
             if(($row['encryption']??'off')!=='off'&&$stdin!==null){$row['encryptionroot']=$target;$row['keystatus']='available';}
             $m['datasets'][$target]=$row;integrationSave($m);return $ok();
         }

@@ -21,9 +21,10 @@
   };
   snapshotHelp.browsesnapshot = 'Browse the saved files without changing the snapshot. Download a file or restore selected files and folders to the current dataset.';
   global.zfsmSnapshotActionHelp = snapshotHelp;
-  const propertyLabels = { mountpoint: 'Mountpoint', compression: 'Compression', quota: 'Quota (bytes or ZFS size, 0 for unlimited)', refquota:'Referenced quota (bytes or ZFS size)', reservation:'Reservation (bytes or ZFS size)', refreservation:'Refreservation (bytes or ZFS size)', recordsize: 'Record size', atime: 'Access time', xattr: 'Extended attributes', primarycache: 'Primary cache', readonly: 'Read only', sync: 'Sync' };
+  const propertyLabels = { mountpoint: 'Mountpoint', compression: 'Compression', quota: 'Quota (bytes or ZFS size, 0 for unlimited)', refquota:'Referenced quota (bytes or ZFS size)', reservation:'Reservation (bytes or ZFS size)', refreservation:'Refreservation (bytes or ZFS size)', recordsize: 'Record size', atime: 'Access time', xattr: 'Extended attributes', primarycache: 'Primary cache', readonly: 'Read only', sync: 'Sync', volsize: 'Volume size (bytes or ZFS size)' };
   const propertyHelp = {
     mountpoint: 'Directory where this filesystem appears. Changing it can affect application paths and require remounting.',
+    volsize: 'Size of the Zvol block device. Resizing is reviewed against current VM and mount consumers; shrinking can destroy data beyond the new size. Existing filesystems inside the volume are not resized automatically.',
     compression: 'Compress newly written data to save space. Existing blocks are not recompressed automatically. lz4 prioritises speed.',
     refquota:'Limit referenced data in this dataset; children and snapshots are excluded. Use 0 for unlimited.',reservation:'Minimum space reserved for this dataset and descendants. Use 0 for none.',refreservation:'Minimum space reserved for this dataset alone. Use 0 for none.',
     quota: 'Space limit for this dataset, snapshots and children. Use 0 for unlimited; reaching the limit blocks further allocation.',
@@ -515,6 +516,7 @@
     function createFields(state) {
       const ctx = state.context;
       field(state, 'zpool', 'Pool', ctx.pool, null, { type: 'hidden' });
+      const type = field(state, 'type', 'Type', 'filesystem', [['filesystem', 'Filesystem'], ['volume', 'Volume (Zvol)']]);
       const name = field(state, 'name', 'Dataset path without pool name', ctx.dataset && ctx.dataset.startsWith(ctx.pool + '/') ? ctx.dataset.slice(ctx.pool.length + 1) + '/' : '', null, { required: true, maxLength: 768, placeholder: 'parent/new-dataset' });
       const list = element('datalist'); list.id = 'zfsm-datasets-' + (++sequence); name.setAttribute('list', list.id);
       const names = getDatasets(ctx.pool);
@@ -525,20 +527,23 @@
       state.grid.append(list);
       const mount = field(state, 'mount', 'Mount', 'yes', [['yes', 'Yes'], ['no', 'No']]);
       const mountpoint = field(state, 'mountpoint', 'Mountpoint (blank uses default)', '', null, { placeholder: '/mnt/' + ctx.pool + '/new-dataset', maxLength: 1024 });
-      field(state, 'atime', propertyLabels.atime, 'inherit', propertyOptions.atime);
-      field(state, 'casesensitivity', 'Case sensitivity', 'sensitive', ['sensitive', 'insensitive', 'mixed']);
-      field(state, 'compression', 'Compression', 'inherit', propertyOptions.compression);
-      field(state, 'quota', 'Quota (blank for unlimited)', '', null, { inputMode: 'decimal', pattern: '[0-9]+(?:\\.[0-9]+)?', maxLength: 32 });
-      field(state, 'quotaunit', 'Quota unit', 'M', [['M', 'MiB'], ['G', 'GiB'], ['T', 'TiB']]);
+      const atime = field(state, 'atime', propertyLabels.atime, 'inherit', propertyOptions.atime);
+      const casesensitivity = field(state, 'casesensitivity', 'Case sensitivity', 'sensitive', ['sensitive', 'insensitive', 'mixed']);
+      const compression = field(state, 'compression', 'Compression', 'inherit', propertyOptions.compression);
+      const quota = field(state, 'quota', 'Quota (blank for unlimited)', '', null, { inputMode: 'decimal', pattern: '[0-9]+(?:\\.[0-9]+)?', maxLength: 32 });
+      const quotaunit = field(state, 'quotaunit', 'Quota unit', 'M', [['M', 'MiB'], ['G', 'GiB'], ['T', 'TiB']]);
+      const volsize = field(state, 'volsize', 'Volume size (e.g. 10G)', '', null, { required: false, maxLength: 32, placeholder: '10G' });
+      const volblocksize = field(state, 'volblocksize', 'Volume block size (e.g. 16K)', '', null, { maxLength: 32, placeholder: '16K' });
+      const sparse = checkbox(state, 'sparse', 'Sparse volume');
       const encryption = field(state, 'encryption', 'Encryption', 'inherit', [['inherit', 'Inherit from parent'], ['new-root', 'Create new encryption root']]);
       const effectiveEncryption = element('p', '', 'zfsm-notice'); effectiveEncryption.dataset.effectiveEncryption = '';
       const passphrase = field(state, 'passphrase', 'Encryption passphrase (8–512 bytes)', '', null, { type: 'password', minLength: 8 });
-      field(state, 'xattr', propertyLabels.xattr, 'inherit', propertyOptions.xattr);
-      field(state, 'recordsize', propertyLabels.recordsize, 'inherit', propertyOptions.recordsize);
-      field(state, 'primarycache', propertyLabels.primarycache, 'inherit', propertyOptions.primarycache);
-      field(state, 'readonly', propertyLabels.readonly, 'off', propertyOptions.readonly);
-      field(state, 'sync', propertyLabels.sync, 'standard', propertyOptions.sync);
-      const syncMount = () => { mountpoint.disabled = mount.value === 'no'; };
+      const xattr = field(state, 'xattr', propertyLabels.xattr, 'inherit', propertyOptions.xattr);
+      const recordsize = field(state, 'recordsize', propertyLabels.recordsize, 'inherit', propertyOptions.recordsize);
+      const primarycache = field(state, 'primarycache', propertyLabels.primarycache, 'inherit', propertyOptions.primarycache);
+      const readonly = field(state, 'readonly', propertyLabels.readonly, 'off', propertyOptions.readonly);
+      const sync = field(state, 'sync', propertyLabels.sync, 'standard', propertyOptions.sync);
+      const syncMount = () => { mountpoint.disabled = type.value === 'volume' || mount.value === 'no'; };
       const syncEncryption = () => {
         // Map drafts produced by the legacy No/Yes selector without changing semantics.
         if (encryption.value === 'no') encryption.value = 'inherit';
@@ -559,11 +564,29 @@
           : parent.encryption === 'off' ? 'Effective encryption: unencrypted, inherited from ' + parentName + '.'
           : 'Effective encryption: encrypted, inheriting the key from ' + (parent.encryptionroot || parentName) + (parent.keystatus === 'unavailable' ? ' (currently locked).' : '.');
       };
-      mount.addEventListener('change', syncMount); encryption.addEventListener('change', syncEncryption); name.addEventListener('input', syncEncryption); syncMount(); syncEncryption();
+      let volumeGroup = null;
+      const syncType = () => {
+        const isVolume = type.value === 'volume';
+        for (const control of [mount, mountpoint, atime, casesensitivity, quota, quotaunit, recordsize, xattr]) {
+          control.disabled = isVolume; control.closest('.zfsm-field').hidden = isVolume;
+        }
+        for (const control of [volsize, volblocksize, sparse]) {
+          control.disabled = !isVolume; control.closest('.zfsm-field').hidden = !isVolume;
+        }
+        volsize.required = isVolume;
+        if (volumeGroup) volumeGroup.hidden = !isVolume;
+        notice.textContent = isVolume
+          ? 'A Zvol is a block device. Create it with an explicit size; existing consumers must be stopped before use.'
+          : 'New filesystems inherit unset properties. Encryption passphrases stay only in this live form.';
+        syncMount();
+      };
+      type.addEventListener('change', () => { syncType(); syncEncryption(); });
+      mount.addEventListener('change', syncMount); encryption.addEventListener('change', syncEncryption); name.addEventListener('input', syncEncryption);
       state.form.classList.add('zfsm-create-form');
       state.grid.classList.add('zfsm-grouped-grid');
-      for (const [title, names] of [
-        ['Location', ['name', 'mountpoint', 'mount', 'casesensitivity']],
+      for (const [title, fieldNames] of [
+        ['Location', ['type', 'name', 'mountpoint', 'mount', 'casesensitivity']],
+        ['Volume', ['volsize', 'volblocksize', 'sparse']],
         ['Storage', ['compression', 'recordsize', 'quota', 'quotaunit']],
         ['Filesystem behavior', ['atime', 'xattr', 'primarycache', 'readonly', 'sync']],
         ['Encryption', ['encryption', 'passphrase']]
@@ -571,11 +594,13 @@
         const group = element('fieldset', undefined, 'zfsm-form-group');
         group.append(element('legend', title));
         const fields = element('div', undefined, 'zfsm-group-fields');
-        for (const name of names) fields.append(state.fields[name].closest('.zfsm-field'));
+        for (const fieldName of fieldNames) fields.append(state.fields[fieldName].closest('.zfsm-field'));
         group.append(fields); state.grid.append(group);
+        if (title === 'Volume') volumeGroup = group;
       }
       state.grid.append(effectiveEncryption);
-      state.grid.append(element('p', 'New filesystems inherit unset properties. Encryption passphrases stay only in this live form.', 'zfsm-notice'));
+      const notice = element('p', '', 'zfsm-notice'); state.grid.append(notice);
+      syncType(); syncMount(); syncEncryption();
     }
     function settingsValues() {
       const config = getConfig();
@@ -670,7 +695,7 @@
         state.propertyValues = Object.assign({}, properties);state.propertyFeedback={};state.propertySources={};
         const groups=new Map();for(const title of ['General','Performance','Space','Security','Advanced']){const group=element('fieldset',undefined,'zfsm-form-group');group.append(element('legend',title));groups.set(title,group);state.grid.append(group);}
         for (const property of requested) {
-          if (!Object.prototype.hasOwnProperty.call(propertyLabels, property) || (volume && filesystemOnly.has(property))) continue;
+          if (!Object.prototype.hasOwnProperty.call(propertyLabels, property) || (volume && filesystemOnly.has(property)) || (property === 'volsize' && !volume)) continue;
           const control = field(state, property, propertyLabels[property], properties[property], propertyOptions[property], { required: true, maxLength: 1024 });
           control.parentNode.classList.add('zfsm-property-field');
           control.setAttribute('aria-label',propertyLabels[property]);
@@ -682,12 +707,12 @@
             reviewMutation(state, property);
           });
           const source=element('small',properties._sources?.[property]?'Source: '+properties._sources[property]:'','zfsm-property-help'),feedback=element('span','','zfsm-property-feedback');feedback.setAttribute('role','status');feedback.setAttribute('aria-live','polite');control.parentNode.append(save,help,source,feedback);state.propertyFeedback[property]=feedback;state.propertySources[property]=source;
-          const group=['quota','refquota','reservation','refreservation'].includes(property)?'Space':['mountpoint','atime','readonly'].includes(property)?'General':'Performance';groups.get(group).append(control.parentNode);
+          const group=['quota','refquota','reservation','refreservation','volsize'].includes(property)?'Space':['mountpoint','atime','readonly'].includes(property)?'General':'Performance';groups.get(group).append(control.parentNode);
         }
         const readOnly = {
           General: [['name','Name'],['type','Type'],...(!volume?[['casesensitivity','Case sensitivity']]:[]),['creation','Creation']],
           Security: [['encryption','Effective encryption'],['encryptionroot','Encryption root'],['keystatus','Key status'],['keyformat','Key format'],...(!volume?[['mounted','Mounted state'],['acltype','ACL type'],['aclmode','ACL mode'],['aclinherit','ACL inheritance']]:[])],
-          Advanced: [['guid','GUID'],['origin','Clone origin'],['used','Used (bytes)'],['available','Available (bytes)'],['referenced','Referenced (bytes)'],['usedbydataset','Used by dataset (bytes)'],['usedbychildren','Used by children (bytes)'],['usedbysnapshots','Used by snapshots (bytes)'],['usedbyrefreservation','Used by refreservation (bytes)'],['compressratio','Compression ratio'],['dedup','Deduplication'],...(volume?[['volblocksize','Volume block size (bytes)'],['volsize','Volume size (bytes)']]:[])]
+          Advanced: [['guid','GUID'],['origin','Clone origin'],['used','Used (bytes)'],['available','Available (bytes)'],['referenced','Referenced (bytes)'],['usedbydataset','Used by dataset (bytes)'],['usedbychildren','Used by children (bytes)'],['usedbysnapshots','Used by snapshots (bytes)'],['usedbyrefreservation','Used by refreservation (bytes)'],['compressratio','Compression ratio'],['dedup','Deduplication'],...(volume?[['volblocksize','Volume block size (bytes)']]:[])]
         };
         for (const [title, definitions] of Object.entries(readOnly)) {
           const list=element('dl',undefined,'zfsm-properties');
@@ -768,7 +793,12 @@
       switch (state.action) {
         case 'createdataset':
           data.data = {};
-          for (const key of ['name', 'mount', 'mountpoint', 'atime', 'casesensitivity', 'compression', 'quota', 'quotaunit', 'encryption', 'xattr', 'recordsize', 'primarycache', 'readonly', 'sync']) data.data[key] = value(state, key);
+          const createType = value(state, 'type') === 'volume' ? 'volume' : 'filesystem';
+          if (createType === 'volume') data.data.type = 'volume';
+          const createKeys = createType === 'volume'
+            ? ['name', 'volsize', 'volblocksize', 'compression', 'primarycache', 'readonly', 'sync', 'sparse', 'encryption']
+            : ['name', 'mount', 'mountpoint', 'atime', 'casesensitivity', 'compression', 'quota', 'quotaunit', 'encryption', 'xattr', 'recordsize', 'primarycache', 'readonly', 'sync'];
+          for (const key of createKeys) data.data[key] = value(state, key);
           data.data.zpool = ctx.pool;
           if (['yes','new-root'].includes(value(state, 'encryption'))) data.data.passphrase = value(state, 'passphrase');
           break;
@@ -885,23 +915,29 @@
       if (!readyToMutate(state) || !(property ? state.fields[property].reportValidity() : state.form.reportValidity())) return;
       clearConfirmation(state);
       let nativeReview=null;
-      if(['quota','refquota','reservation','refreservation'].includes(property)){
+      if(['quota','refquota','reservation','refreservation','volsize'].includes(property)){
         if(state.validationBusy)return;state.validationBusy=true;enable(state);const signature=confirmationSignature(state),requested=value(state,property);
         try{
           nativeReview=await request({cmd:'previewspaceproperty',zdataset:state.context.dataset,property,value:requested});if(!current(state))return;
           if(signature!==confirmationSignature(state)||!readyToMutate(state))throw Error('Fields or object state changed; review the limit again.');
-          const r=nativeReview?.review;if(!/^[a-f0-9]{64}$/.test(nativeReview?.token||'')||!/^[a-f0-9]{32}$/.test(nativeReview?.preview_id||'')||r?.kind!=='space_property'||r.name!==state.context.dataset||r.property!==property||r.requested!==requested||r.can_proceed!==true||(state.context.node.guid&&r.guid!==String(state.context.node.guid)))throw Error(failureText(nativeReview)||'Invalid native limit preview.');
-        }catch(error){if(current(state)){note(state,'Space limit preview failed: '+error.message,true);if(state.propertyFeedback[property])state.propertyFeedback[property].textContent='Preview failed — '+error.message;}return;}
+          const r=nativeReview?.review;
+          const blockers=Array.isArray(r?.blockers)?r.blockers.filter(item=>typeof item==='string'&&item!==''):[];
+          const valid=/^[a-f0-9]{64}$/.test(nativeReview?.token||'')&&/^[a-f0-9]{32}$/.test(nativeReview?.preview_id||'')&&r?.kind==='space_property'&&r.name===state.context.dataset&&r.property===property&&r.requested===requested&&(!state.context.node.guid||r.guid===String(state.context.node.guid));
+          if(!valid||r.can_proceed!==true)throw Error(blockers.join(' ')||failureText(nativeReview)||'Invalid native '+(property==='volsize'?'volume size':'limit')+' preview.');
+          if(property==='volsize'&&r.shrinking&&Number(getConfig().destructive_mode)!==1)throw Error('Destructive Mode is disabled. Enable it in Settings before shrinking a volume.');
+        }catch(error){if(current(state)){note(state,(property==='volsize'?'Volume size':'Space limit')+' preview failed: '+error.message,true);if(state.propertyFeedback[property])state.propertyFeedback[property].textContent='Preview failed — '+error.message;}return;}
         finally{if(current(state)){state.validationBusy=false;enable(state);}}
       }
-      const panel=element('section',undefined,'zfsm-confirmation'),heading=element('h4','Are you sure you want to '+(property?'change '+propertyLabels[property].toLowerCase():titles[state.action].toLowerCase())+'?');
+      const panel=element('section',undefined,'zfsm-confirmation'),heading=element('h4',property==='volsize'?'Are you sure you want to resize this volume?':'Are you sure you want to '+(property?'change '+propertyLabels[property].toLowerCase():titles[state.action].toLowerCase())+'?');
       panel.setAttribute('aria-label','Confirm operation');if(destructive.has(state.action))panel.dataset.destructive='true';panel.append(heading);
       const target=state.action==='createdataset'?state.context.pool+'/'+value(state,'name'):state.context.snapshot||state.context.directory||state.context.dataset||state.context.job.id||state.context.pool||'Plugin settings';
       panel.append(element('p','Target: '+target,'zfsm-form-target'));
       const values=element('dl',undefined,'zfsm-confirmation-values');
       if(property){
         values.append(element('dt',propertyLabels[property]),element('dd',String(state.propertyValues[property]??'—')+' → '+value(state,property)));
-        if(nativeReview)values.append(element('dt','Verified native scope'),element('dd',nativeReview.review.previous+' → '+nativeReview.review.expected+' bytes · Source: '+nativeReview.review.source));
+        if(nativeReview){values.append(element('dt','Verified native scope'),element('dd',nativeReview.review.previous+' → '+nativeReview.review.expected+' bytes · Source: '+nativeReview.review.source));
+          if(typeof nativeReview.review.warning==='string'&&nativeReview.review.warning!=='')panel.append(element('p',nativeReview.review.warning,property==='volsize'&&nativeReview.review.shrinking?'zfsm-danger':'zfsm-notice'));
+        }
         if(property==='sync'&&value(state,property)==='disabled')panel.append(element('p',propertyHelp.sync,'zfsm-danger'));
       }else{
         for(const control of state.form.elements){
@@ -915,9 +951,9 @@
       if(values.children.length)panel.append(values);
       if(state.action==='destroysnapshot'||state.action==='destroydataset'||state.action==='deletedirectory'||state.action==='cleanupmutation')panel.append(element('p','Deletion is permanent. Only proceed if you have reviewed the target and selected scope.','zfsm-danger'));
       if(state.action==='rollbacksnapshot')panel.append(element('p','Current file changes after this restore point will be lost. Review the preview above.','zfsm-danger'));
-      const controls=element('div',undefined,'zfsm-buttons'),confirm=element('button','Confirm '+(property?'change':titles[state.action].toLowerCase())),cancel=element('button',state.modal?'Back':'Cancel');
+      const controls=element('div',undefined,'zfsm-buttons'),confirmLabel=property==='volsize'?(nativeReview?.review?.shrinking?'Confirm shrink volume':'Confirm resize volume'):'Confirm '+(property?'change':titles[state.action].toLowerCase()),confirm=element('button',confirmLabel),cancel=element('button',state.modal?'Back':'Cancel');
       confirm.type=cancel.type='button';confirm.dataset.confirmOperation='';
-      if(destructive.has(state.action))confirm.className='zfsm-danger';
+      if(destructive.has(state.action)||(property==='volsize'&&nativeReview?.review?.shrinking))confirm.className='zfsm-danger';
       controls.append(confirm,cancel);panel.append(controls);
       const pending={panel,controls,confirm,cancel,opener:document.activeElement,editScroll:state.body.scrollTop,signature:confirmationSignature(state)};state.pendingConfirmation=pending;
       cancel.addEventListener('click',()=>{if(state.pendingConfirmation===pending){clearConfirmation(state);enable(state);if(state.modal&&pending.opener?.isConnected)pending.opener.focus({preventScroll:true});}});

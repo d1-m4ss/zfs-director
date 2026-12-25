@@ -121,7 +121,7 @@ try {
 	switch ($command) {
 		case 'protectionexternalpreview': echo json_encode(zfsmOwnershipTransferPreview(['id'=>zfsmPostString('id'),'type'=>zfsmPostString('type'),'data'=>is_array($_POST['data']??null)?$_POST['data']:[]],$request_token),JSON_THROW_ON_ERROR);break;
 		case 'protectionexternaltransfer': zfsmReturnAnswer(zfsmOwnershipTransferCommit($_POST,$request_token));break;
-		case 'previewspaceproperty': echo json_encode(zfsmOperationPreview(zfsmSpacePropertyScope(zfsmPostString('zdataset'),zfsmPostString('property'),zfsmPostString('value')),$request_token),JSON_THROW_ON_ERROR);break;
+		case 'previewspaceproperty': echo json_encode(zfsmOperationPreview(zfsmSpacePropertyPreviewScope(zfsmPostString('zdataset'),zfsmPostString('property'),zfsmPostString('value')),$request_token),JSON_THROW_ON_ERROR);break;
 		case 'acleditorinfo': echo json_encode(zfsmACLEditorInfo(zfsmPostString('zdataset')),JSON_THROW_ON_ERROR);break;
 		case 'previewacl': echo json_encode(zfsmACLPreview(zfsmPostString('zdataset'),zfsmPostString('acl'),$request_token),JSON_THROW_ON_ERROR);break;
 		case 'editacl': zfsmReturnAnswer(zfsmCommitACL($_POST,$request_token));break;
@@ -261,7 +261,8 @@ try {
 			break;
 
 		case 'editdatasetproperty':
-			$ret=in_array(zfsmPostString('property'),['quota','refquota','reservation','refreservation'],true)?zfsmCommitSpaceProperty($_POST,$request_token):setDatasetProperty(zfsmPostString('zdataset'), zfsmPostString('property'), zfsmPostString('value'));
+			$edit_name=zfsmPostString('zdataset');$edit_property=zfsmPostString('property');
+			$ret=in_array($edit_property,['quota','refquota','reservation','refreservation'],true)?zfsmCommitSpaceProperty($_POST,$request_token):($edit_property==='volsize'?zfsmCommitVolumeSize($_POST,$request_token):setDatasetProperty($edit_name,$edit_property,zfsmPostString('value')));
 			zfsmReturnAnswer($ret);
 			break;
 

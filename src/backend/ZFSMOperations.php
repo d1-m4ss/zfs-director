@@ -90,7 +90,7 @@ function zfsmSnapshotExists($name) {
 }
 
 function zfsmDatasetColumns() {
-	return array('name', 'type', 'used', 'available', 'referenced', 'encryption', 'keystatus', 'mountpoint', 'compression', 'compressratio', 'usedbysnapshots', 'quota', 'recordsize', 'atime', 'xattr', 'primarycache', 'readonly', 'casesensitivity', 'sync', 'creation', 'origin', 'volblocksize', 'encryptionroot', 'mounted', 'keyformat', 'guid', 'usedbydataset', 'usedbychildren', 'usedbyrefreservation', 'refquota', 'reservation', 'refreservation', 'dedup');
+	return array('name', 'type', 'used', 'available', 'referenced', 'encryption', 'keystatus', 'mountpoint', 'compression', 'compressratio', 'usedbysnapshots', 'quota', 'recordsize', 'atime', 'xattr', 'primarycache', 'readonly', 'casesensitivity', 'sync', 'creation', 'origin', 'volblocksize', 'encryptionroot', 'mounted', 'keyformat', 'guid', 'usedbydataset', 'usedbychildren', 'usedbyrefreservation', 'refquota', 'reservation', 'refreservation', 'dedup', 'volsize');
 }
 
 function zfsmSnapshotColumns() {
@@ -140,7 +140,7 @@ function zfsmNormalizeProperty($property, $value) {
 		if (preg_match('/^([0-9.]+)x$/', $value, $match)) return (int)round(((float)$match[1]) * 100);
 		return is_numeric($value) ? (int)round(((float)$value)*100) : 0;
 	}
-	$numeric = array('used', 'available', 'referenced', 'usedbysnapshots', 'quota', 'recordsize', 'creation', 'volblocksize', 'written', 'userrefs', 'usedbydataset', 'usedbychildren', 'usedbyrefreservation', 'refquota', 'reservation', 'refreservation');
+	$numeric = array('used', 'available', 'referenced', 'usedbysnapshots', 'quota', 'recordsize', 'creation', 'volblocksize', 'volsize', 'written', 'userrefs', 'usedbydataset', 'usedbychildren', 'usedbyrefreservation', 'refquota', 'reservation', 'refreservation');
 	return in_array($property, $numeric, true) && is_numeric($value) ? (int)$value : $value;
 }
 
@@ -166,7 +166,7 @@ function zfsmParseTable($output, $columns) {
 			if ($property === 'mounted' && !in_array($raw, ['yes','no','-'], true)) throw new RuntimeException('Invalid mounted state');
 			if ($property === 'keystatus' && !in_array($raw, ['none','available','unavailable','-'], true)) throw new RuntimeException('Invalid key status');
 			if ($property === 'encryptionroot' && !in_array($raw, ['-','none'], true) && !zfsmValidDatasetName($raw)) throw new RuntimeException('Invalid encryption root');
-			$numeric = ['used','available','referenced','usedbysnapshots','quota','recordsize','creation','volblocksize','written','userrefs','usedbydataset','usedbychildren','usedbyrefreservation','refquota','reservation','refreservation'];
+			$numeric = ['used','available','referenced','usedbysnapshots','quota','recordsize','creation','volblocksize','volsize','written','userrefs','usedbydataset','usedbychildren','usedbyrefreservation','refquota','reservation','refreservation'];
 			if (in_array($property,$numeric,true) && $raw !== '-' && !ctype_digit($raw) && !(in_array($property,['quota','refquota','reservation','refreservation'],true) && $raw === 'none')) throw new RuntimeException('Invalid numeric inventory value: '.$property);
 			$value = zfsmNormalizeProperty($property, $raw);
 			if ($value !== null) $row[$property] = $value;
@@ -543,8 +543,24 @@ function createDataset($zdataset, $zoptions) {
 	$passphrase = $zoptions['passphrase'] ?? '';
 	if (strlen($passphrase) > 512 || strpbrk($passphrase, "\0\r\n") !== false) return zfsmFailure($zdataset, 'Passphrase contains unsupported control bytes or exceeds 512 bytes');
 	unset($zoptions['passphrase']);
-	$allowed = array('mountpoint', 'compression', 'quota', 'refquota', 'reservation', 'refreservation', 'recordsize', 'atime', 'xattr', 'primarycache', 'readonly', 'casesensitivity', 'sync', 'encryption', 'keylocation', 'keyformat');
+	$volume = array_key_exists('volsize', $zoptions);
+	$allowed = $volume
+		? array('compression', 'primarycache', 'readonly', 'sync', 'reservation', 'refreservation', 'encryption', 'keylocation', 'keyformat')
+		: array('mountpoint', 'compression', 'quota', 'refquota', 'reservation', 'refreservation', 'recordsize', 'atime', 'xattr', 'primarycache', 'readonly', 'casesensitivity', 'sync', 'encryption', 'keylocation', 'keyformat');
 	$args = array('create', '-p');
+	if ($volume) {
+		try {
+			$volsize = zfsmVolumeSizeBytes($zoptions['volsize']);
+			$volblocksize = isset($zoptions['volblocksize']) && $zoptions['volblocksize'] !== '' ? zfsmVolumeBlockSizeBytes($zoptions['volblocksize']) : null;
+		} catch (InvalidArgumentException $error) { return zfsmFailure($zdataset, $error->getMessage()); }
+		if ($volblocksize !== null && strlen($volsize) < 10 && (int)$volsize < (int)$volblocksize) return zfsmFailure($zdataset, 'Volume size must be at least the volume block size');
+		$sparse = $zoptions['sparse'] ?? '0';
+		if (!in_array($sparse, ['0','1',0,1,true,false], true)) return zfsmFailure($zdataset, 'Sparse volume must be yes or no');
+		unset($zoptions['volsize'], $zoptions['volblocksize'], $zoptions['sparse']);
+		$args[] = '-V'; $args[] = $volsize;
+		if ($volblocksize !== null) { $args[] = '-b'; $args[] = $volblocksize; }
+		if (in_array($sparse, ['1',1,true], true)) $args[] = '-s';
+	}
 	foreach ($zoptions as $property => $value) {
 		if (!in_array($property, $allowed, true) || !zfsmSafePropertyValue($property, (string)$value)) return zfsmFailure($zdataset, 'Invalid dataset property: '.$property);
 		$args[] = '-o';
@@ -556,10 +572,27 @@ function createDataset($zdataset, $zoptions) {
 	$result = runProcess('zfs', $args, $encrypted ? $passphrase."\n".$passphrase."\n" : null);
 	$answer = commandAnswer($zdataset, $result);
 	if (($result['code'] ?? 1) === 0) {
-		$mountpoint = getDatasetProperty($pool, $zdataset, 'mountpoint');
-		if (is_string($mountpoint) && $mountpoint !== '' && $mountpoint[0] === '/' && is_dir($mountpoint)) {
-			@chown($mountpoint, 'nobody');
-			@chgrp($mountpoint, 'users');
+		if ($volume) {
+			try {
+				$read = runProcess('zfs', ['get', '-H', '-p', '-o', 'property,value', 'type,volsize,volblocksize,guid', $zdataset]);
+				if (($read['code'] ?? 1) !== 0) throw new RuntimeException('Volume geometry readback unavailable');
+				$state = [];
+				foreach (preg_split('/\r\n|\r|\n/', rtrim($read['output'] ?? '', "\r\n"), -1, PREG_SPLIT_NO_EMPTY) ?: [] as $line) {
+					$parts = explode("\t", $line);
+					if (count($parts) !== 2 || isset($state[$parts[0]]) || !in_array($parts[0], ['type','volsize','volblocksize','guid'], true)) throw new RuntimeException('Malformed volume geometry readback');
+					$state[$parts[0]] = $parts[1];
+				}
+				if (($state['type'] ?? '') !== 'volume' || ($state['volsize'] ?? '') !== $volsize || preg_match('/^[1-9][0-9]*$/D', $state['guid'] ?? '') !== 1 || ($volblocksize !== null && ($state['volblocksize'] ?? '') !== $volblocksize)) throw new RuntimeException('Volume type, size, block size or identity readback differs');
+				$answer['succeeded'][$zdataset] = 'Volume created; native size and identity verified';
+			} catch (Throwable $error) {
+				return zfsmFailure($zdataset, 'Volume was created, but its geometry could not be verified: '.$error->getMessage().'. Inspect it before use.');
+			}
+		} else {
+			$mountpoint = getDatasetProperty($pool, $zdataset, 'mountpoint');
+			if (is_string($mountpoint) && $mountpoint !== '' && $mountpoint[0] === '/' && is_dir($mountpoint)) {
+				@chown($mountpoint, 'nobody');
+				@chgrp($mountpoint, 'users');
+			}
 		}
 	}
 	return $answer;

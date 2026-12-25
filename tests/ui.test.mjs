@@ -102,6 +102,13 @@ test('pool status leaves plain data pools unchanged and renders section text saf
         assert.equal(hostile.root.querySelector('img'),null);
         assert.equal(hostile.root.querySelector('.zfsm-vdev-section th').textContent,'<img src=x>');
     } finally {hostile.instance.window.close();}
+    const round=diagnostic();
+    round.status.rows=[{name:'cache',state:'ONLINE',read:'0',write:'0',cksum:'0',depth:0,section:'data'},{name:'log1',state:'ONLINE',read:'0',write:'0',cksum:'0',depth:1,section:'logs'},{name:'disk1',state:'ONLINE',read:'0',write:'0',cksum:'0',depth:1,section:'data'}];
+    const returned=view(round);
+    try {
+        assert.deepEqual([...returned.root.querySelectorAll('.zfsm-vdev-section th')].map(node=>node.textContent),['logs','data']);
+        assert.deepEqual([...returned.root.querySelectorAll('.zfsm-status-table tbody tr')].map(row=>row.classList.contains('zfsm-vdev-section')?'['+row.textContent+']':row.querySelector('td').textContent),['cache','[logs]','log1','[data]','disk1']);
+    } finally {returned.instance.window.close();}
 });
 
 async function workspace(initial = diagnostic()) {

@@ -5,16 +5,16 @@ Companion document: `docs/IMPROVEMENT_AUDIT.md`.
 
 Selection rule: only confirmed gaps from the audit are considered. UI layout/text changes
 require an approved before/after mockup (project rule), so items marked **Needs mockup** are
-planned here and were not edited in this session. A small backend-only hardening stage
-(**Stage A — bounded audit storage**) was selected and implemented; see
-`docs/FINAL_ENGINEERING_REPORT.md`.
+planned here and were not edited in this session. Three stages were selected and implemented: **Stage A — bounded audit storage**
+(backend), **Stage B — pool vdev section labels** (UI) and **Stage C — Zvol
+creation and reviewed resize** (UI + backend); see `docs/FINAL_ENGINEERING_REPORT.md`.
 
 ## 1. Priority matrix
 
 | ID | Priority | Candidate | Confirmed gap | Decision this session | Blocking dependency |
 | --- | --- | --- | --- | --- | --- |
-| P1-TOP | P1 | Show vdev section labels in pool Status topology | `ZFSMPoolDiagnostics.php` returns `section`; `ZFSMPoolView.js` ignores it; header lines are skipped, flattening log/cache/spare/special/dedup rows. | Deferred — **Needs mockup** (UI) | User mockup approval |
-| P1-ZVOL | P1 | Zvol creation and safe resize | No create-volume form/`-V` support; `volsize` not editable; no resize preview/readback. | Deferred — **Needs mockup + design review** | User mockup approval; disposable real-ZFS VM for native tests |
+| P1-TOP | P1 | Show vdev section labels in pool Status topology | `ZFSMPoolDiagnostics.php` returns `section`; `ZFSMPoolView.js` ignores it; header lines are skipped, flattening log/cache/spare/special/dedup rows. | **Implemented in Stage B** | None remaining; visual verified (`docs/images/pool-status.png`) |
+| P1-ZVOL | P1 | Zvol creation and safe resize | No create-volume form/`-V` support; `volsize` not editable; no resize preview/readback. | **Implemented in Stage C** | Real OpenZFS host verification remains `NOT_VERIFIED` |
 | P2-AUDIT | P2 | Bounded audit storage (90 days) | `zfsmAuditAppend` wrote daily files forever; no cleanup. | **Implemented in Stage A** | None; validated by unit tests and worker call review |
 | P2-HIST | P2 | Structured scrub/resilver history | Only monitor severity transitions are stored (200 max); UI explicitly says not a complete native history. | Deferred — storage design + UI mockup | User mockup approval; retention/space budget decision |
 | P2-FILTER | P2 | Align snapshot file filter length validation | API accepts 1024 bytes; native helper rejects >255 with a generic error. | Deferred — minor; candidate for next backend bundle | None |
@@ -36,7 +36,7 @@ Items intentionally not implemented and why:
 
 ## 2. Candidate detail
 
-### P1-TOP — Pool Status topology section labels
+### P1-TOP — Pool Status topology section labels (implemented Stage B)
 
 - **User problem:** On pools with `logs`, `cache`, `spares`, `special` or `dedup` vdevs, the
   structured Status table shows their devices at the same visual levels as data vdevs without a
@@ -67,7 +67,7 @@ Items intentionally not implemented and why:
   errors; existing `maintenance-ui.test.mjs` and fixtures pass.
 - **Rollback implications:** Pure frontend revert; no state/storage migration.
 
-### P1-ZVOL — Zvol creation and safe resize
+### P1-ZVOL — Zvol creation and safe resize (implemented Stage C)
 
 - **User problem:** Users can list, snapshot, clone and delete Zvols and see VM/usage evidence,
   but cannot create a Zvol or resize one through Director.
@@ -246,13 +246,12 @@ Items intentionally not implemented and why:
 
 ## 3. Order of implementation
 
-1. **Stage A (done):** audit retention (`P2-AUDIT`) — backend-only, validated; see final report.
-2. **Next backend-only candidate:** filter validation alignment (`P2-FILTER`) with a small unit
-   test, no UI dependency.
-3. **After user mockup approval:** topology labels (`P1-TOP`) first (read-only display, lowest
-   risk); then compatibility report (`P3-COMPAT`); then scrub history (`P2-HIST`).
-4. **After design/security review:** Zvol create/resize (`P1-ZVOL`) with disposable real-ZFS VM;
-   diagnostic bundle (`P3-BUNDLE`); symlink restore (`P3-SYMLINK`) only if explicitly accepted.
+1. **Stage A (done):** audit retention (`P2-AUDIT`).
+2. **Stage B (done):** topology labels (`P1-TOP`) with mockup and visual capture.
+3. **Stage C (done):** Zvol creation/resize (`P1-ZVOL`) with reviewed preview, consumer checks, readback, UI tests and actual-endpoint integration; real OpenZFS host run remains pending.
+4. **Next:** filter validation alignment (`P2-FILTER`) backend-only; then compatibility report (`P3-COMPAT`), scrub history (`P2-HIST`), diagnostic bundle (`P3-BUNDLE`), symlink restore (`P3-SYMLINK`) only under their stated conditions.
 
-No release, push, or CHANGELOG version section was produced in this session; see
-`docs/FINAL_ENGINEERING_REPORT.md` for exact verification status and the release-notes draft.
+Stages A, B and C are complete and committed locally. Remaining candidates keep
+their stated gate conditions. No release, push, or CHANGELOG version section was
+produced; see `docs/FINAL_ENGINEERING_REPORT.md` for exact status and the release-notes
+draft.

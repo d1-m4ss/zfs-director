@@ -54,8 +54,8 @@ Wording rules:
   another section). DOM text is the lowercase native name; CSS renders uppercase with
   letter spacing. No translated or invented section names.
 - A group row has `scope="colgroup"` and `colspan` equal to the table columns.
-- A plain pool with only data vdevs has no added header row and is rendered exactly
-  as before.
+- A plain pool with only data vdevs has no added header row; its visible table is
+  unchanged (status rows carry a `data-vdev-section` attribute for tests).
 - Values are still rendered with `textContent`; a hostile section string cannot create
   markup.
 
@@ -69,21 +69,25 @@ Mockup recorded before implementing; exact labels:
 - **Create dataset** dialog: a `Type` select appears first in Location with options
   `Filesystem` (default, unchanged) and `Volume (Zvol)`. When `Volume (Zvol)` is
   selected: `Mount`, `Mountpoint`, `Case sensitivity`, `Record size`, `Atime`, `Xattr`
-  and `Quota` are hidden; `Volume size` (required, e.g. `10G`), `Volume block size`
-  (default `16K`), and `Sparse volume` checkbox appear; the form notice becomes
-  `A Zvol is a block device. Create it with an explicit size; existing consumers must
-  be stopped before use.` Default filesystem path and field values are unchanged.
-- **Dataset actions → Resize volume** (only for Zvol): opens the standard action
-  dialog with `New volume size` (required, current `volsize` shown), a review button
-  `Review resize`, then preview: `Volume size: <current> → <requested>`, list of
-  blocking consumers if any (`VM disk: <name> (attached)` etc.), and the standard
-  acknowledgment + `Resize volume` confirmation. Shrinking is refused unless the
-  volume is not in use and the new size is explicitly confirmed; if consumer discovery
-  is unavailable/unknown the operation is blocked with the reason. After success only
-  the result and Close remain, as for other actions.
-- Readback is verified (type `volume`, exact `volsize`, GUID unchanged); failure leaves
-  the object for inspection and is reported in the dialog/audit, never reported as
-  success.
+  and `Quota` are hidden; `Volume size (e.g. 10G)` (required), `Volume block size
+  (e.g. 16K)` (optional; blank uses the native default) and `Sparse volume` checkbox
+  appear; the form notice becomes `A Zvol is a block device. Create it with an explicit
+  size; existing consumers must be stopped before use.` Default filesystem path and
+  field values are unchanged.
+- **Dataset Properties → Volume size (bytes or ZFS size)** (only for Zvol): the
+  current native byte value is shown; clicking `Save` requests the preview. A blocked
+  preview is refused in the result/feedback text as `Volume size preview failed:
+  <blocker>` and no confirmation opens. When the preview is allowed, the review shows
+  `Volume size (bytes or ZFS size) <current> → <requested>`, `Verified native scope
+  <previous> → <expected> bytes · Source: <source>`, and a warning when VM or mount
+  usage could not be checked or when shrinking. The confirmation button reads
+  `Confirm resize volume` or, for a shrink, `Confirm shrink volume` with danger styling.
+  Shrink requires Destructive Mode enabled in Settings (checked in frontend and backend)
+  and the explicit danger confirmation. After success the field refreshes to the
+  readback value and shows `Saved — <bytes>`; failure leaves the object for inspection
+  and is reported in the dialog/audit, never reported as success.
 
-This section was written before the Stage C implementation and is finalized in
-`docs/FINAL_ENGINEERING_REPORT.md`.
+This section was written before the Stage C implementation; the implemented wording
+matches it (confirmed by the Playwright integration screenshots
+`volume-resize-review.png` and `volume-properties.png` in the ignored
+`artifacts/visual/2026-12-25-zvol/screenshots/` directory).
