@@ -28,6 +28,7 @@ async function setup({hdd=0,ssd=30,ages={tank:5000,vault:7200},query='?pool=vaul
    data.pools[name]={Health:state.health?.[name]||'ONLINE',Size:1000,Used:100,Media:media[name],MountPoint:known?'/mnt/'+name:'',Snapshots:known?1:null,CheckedAt:known?NOW-age:null};
    data.datasets[name]=known?tree(name,state.guids[name]):{};data.pools[name].Guid=state.guids[name];
    if(!isStored&&state.broken?.[name]){data.errors[name]=state.broken[name]+' ';data.datasets[name]={name,type:'filesystem',mountpoint:'none',child:{},directories:[],snapshots:[],total_snapshots:0,_error:state.broken[name]};Object.assign(data.pools[name],{MountPoint:'none',Snapshots:0,CheckedAt:null});}
+   if(!isStored&&state.noSnapshots?.[name]){data.errors[name]=state.noSnapshots[name]+' ';data.datasets[name]={...data.datasets[name],snapshots:[],total_snapshots:0,_snapshot_error:state.noSnapshots[name]};Object.assign(data.pools[name],{Snapshots:0,CheckedAt:null});}
    if(known&&retained&&name==='vault')data.datasets[name].directories=[RETAINED];data.devices[name]=name+'-disk';
   }
   return data;
@@ -785,5 +786,55 @@ test('the status does not keep the age of a result the server no longer has',asy
   assert.match(x.status(),/^Last checked 2 h ago/,'a refresh of one pool keeps the age of the others');
   x.state.ages.vault=null;await collapseExpand(x);
   assert.ok(x.root.querySelector('.zfsm-unchecked'));assert.equal(x.status(),'Not checked yet');
+ }finally{x.close();}
+});
+
+// The first load failed, so the read names no pool: the first pool is read completely, the second is interrupted.
+for(const [name,interrupt] of [
+ ['a timeout',async x=>{x.state.part=pool=>{if(pool==='vault')throw Error('simulated timeout');};await x.click('[aria-label=Refresh]');await x.click('[data-collapse-toggle]');}],
+ ['collapsing',async x=>{let release;const held=new Promise(resolve=>release=resolve);x.state.part=pool=>pool==='vault'?held:undefined;await x.click('[aria-label=Refresh]');await x.click('[data-collapse-toggle]');release();await settle();}],
+])test('a read interrupted by '+name+' leaves no pool half current and reads none again',async()=>{
+ const x=await setup({hdd:300,ssd:0,media:{tank:'hdd',vault:'hdd'},query:'?pool=tank',collapsible:true,failStored:true});try{
+  await interrupt(x);x.state.failStored=false;await x.click('[data-collapse-toggle]');
+  assert.match(x.status(),/^Last checked/);assert.ok(x.notice());
+  for(const timer of x.timers.values())assert.ok(timer.ms>1000,'waits '+timer.ms);
+  assert.equal(x.inventory().filter(c=>!c.stored).length,1,'only the Refresh of the user');
+  assert.equal(x.calls.filter(c=>c.cmd==='inventorysnapshots').length,2);
+ }finally{x.close();}
+});
+
+for(const [name,fail,message] of [
+ ['timeout',x=>{x.state.part=()=>{throw Error('simulated timeout');};},/simulated timeout/],
+ ['snapshot error',x=>{x.state.part=()=>{x.state.noSnapshots={vault:'snapshot read failed'};};},/snapshot read failed/],
+ ['snapshot error in one phase',x=>{x.state.noSnapshots={vault:'snapshot read failed'};},/snapshot read failed/],
+])test('a '+name+' keeps the snapshots shown before, as stale',async()=>{
+ const x=await setup({ssd:0,query:'?pool=vault'});try{
+  fail(x);x.byText('Refresh pool').click();await settle();
+  assert.match(x.status(),/^Stale data/);assert.match(x.status(),message);
+  assert.equal(x.root.querySelector('[data-section=create]').disabled,true);
+  assert.equal(await snapshotRows(x),1);
+ }finally{x.close();}
+});
+
+test('a snapshot error on a pool with no earlier result still shows its datasets',async()=>{
+ const x=await setup({ssd:0,ages:{tank:10,vault:null},query:'?pool=vault'});try{
+  x.state.noSnapshots={vault:'snapshot read failed'};x.byText('Check now').click();await settle();
+  assert.ok(x.root.querySelector('[data-node="vault/data"]'));assert.match(x.status(),/snapshot read failed/);
+ }finally{x.close();}
+});
+
+test('a stored result shown after a timeout replaces the error of that read',async()=>{
+ const x=await setup({ssd:0,query:'?pool=vault',collapsible:true});try{
+  x.state.fail=true;x.byText('Refresh pool').click();await settle();assert.match(x.status(),/^Stale data.*simulated timeout/);
+  x.state.fail=false;await collapseExpand(x);
+  assert.match(x.status(),/^Last checked 2 h ago/);assert.ok(x.notice());
+ }finally{x.close();}
+});
+
+test('the error of a read stays when no stored result replaced what is shown',async()=>{
+ const x=await setup({ssd:0,query:'?pool=vault',collapsible:true});try{
+  x.state.fail=true;x.byText('Refresh pool').click();await settle();
+  x.state.fail=false;x.state.ages.vault=null;await collapseExpand(x);
+  assert.match(x.status(),/^Stale data.*simulated timeout/);
  }finally{x.close();}
 });

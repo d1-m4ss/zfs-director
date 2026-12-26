@@ -144,11 +144,19 @@ function createZFSMInventoryController(options) {
         });
     }
 
-    // A read that failed answers an empty tree: the one shown before stays, with the error. Not of a recreated pool.
+    // A failed read answers an empty tree or no snapshots: what was shown before stays, with the error. Not of a recreated pool.
     function keep(next, before, pool) {
         const tree = next.datasets[pool], kept = before?.datasets[pool], old = before?.pools[pool];
-        if (!next.errors?.[pool] || tree?.name && !tree._error) return;
-        if (!kept?.name || kept._error || old?.Guid !== next.pools[pool].Guid) return;
+        if (!next.errors?.[pool]) return;
+        // Without the snapshot list the fresh tree stays only if no earlier one had it.
+        if (tree?.name && !tree._error && !(tree._snapshot_error && old?.Snapshots != null && !kept?._snapshot_error)) return;
+        restore(next, before, pool);
+    }
+
+    // The whole earlier entry, with the current health and capacity.
+    function restore(next, before, pool) {
+        const kept = before?.datasets[pool], old = before?.pools[pool];
+        if (!kept?.name || kept._error || old.Guid !== next.pools[pool].Guid) return;
         next.datasets[pool] = kept; next.devices[pool] = before.devices[pool];
         next.pools[pool] = Object.assign({}, next.pools[pool], {MountPoint: old.MountPoint, Snapshots: old.Snapshots, CheckedAt: old.CheckedAt});
     }
@@ -199,15 +207,18 @@ function createZFSMInventoryController(options) {
         const data = job.stored ? {cmd: 'inventory', stored: '1'} : job.pools ? {cmd: 'inventory', pools: job.pools} : {cmd: 'inventory'};
         const asked = job.stored ? [] : job.pools || Object.keys(inventory?.pools || {});
         const requestedGeneration = configGeneration;
-        // Pools whose snapshots did not arrive yet: they are not read completely.
+        // The pools of this answer, those whose snapshots did not arrive yet, and what was shown before it.
+        let read = [], before = null;
         const unfinished = new Set();
-        const drop = () => unfinished.forEach(pool => live.delete(pool));
+        // Without complete() none of them is checked, so none is current; it was still an attempt for the timer.
+        const drop = () => read.forEach(pool => { live.delete(pool); attempted.set(pool, Date.now()); });
         for (const pool of asked) attempted.set(pool, Date.now());
         if (!job.stored) options.started(asked);
         const failed = function(message) {
             if (stopped) return;
             for (const pool of asked) live.delete(pool);
             drop();
+            for (const pool of unfinished) if (before?.pools[pool]?.Snapshots != null) restore(inventory, before, pool);
             if (!inventory) unanswered = true;
             options.failed(asked, message + ' Existing rows may be stale.');
             finish();
@@ -220,11 +231,11 @@ function createZFSMInventoryController(options) {
                 options.configChanged(config);
             }
             const stored = answer.stored === true;
-            const before = inventory;
+            before = inventory;
             inventory = merge(answer, job);
             if (!stored) for (const pool of Object.keys(answer.data.pools)) if (inventory.pools[pool]) keep(inventory, before, pool);
             for (const pool of live) if (!inventory.pools[pool]) live.delete(pool);
-            const read = stored ? [] : Object.keys(answer.data.pools).filter(pool => inventory.pools[pool]);
+            read = stored ? [] : Object.keys(answer.data.pools).filter(pool => inventory.pools[pool]);
             const pending = answer.op === 'getDatasets' && !stored ? read.slice() : [];
             for (const pool of pending) unfinished.add(pool);
             for (const pool of read) {
