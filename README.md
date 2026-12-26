@@ -186,6 +186,8 @@ Overview starts with a **Status** card: pool health and any job that needs atten
 
 If the background services did not start after a reboot, Overview and Jobs say that ZFS Director is paused, how many scheduled policies and replications are not running, and why; **Start now** tries again. Unraid also sends one notification.
 
+![Synthetic Overview while the background services are paused](docs/images/paused.png)
+
 The interface uses a dense, neutral zinc palette with consistent semantic colours and compact controls; technical values such as paths, GUIDs and timestamps use a monospace face. Themes include **Black, Gray, White and Azure**, plus **Unraid (auto)** to inherit the host theme. The interface adapts to narrow screens. Dialogs keep long reviews inside a bounded window rather than extending the entire page.
 
 ![Dataset workspace with synthetic projects and storage statistics](docs/images/datasets.png)
