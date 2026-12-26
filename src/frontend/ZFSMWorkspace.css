@@ -1139,9 +1139,9 @@ html:has(#zfsm-workspace dialog[open]), html:has(#zfsm-workspace dialog[open]) b
 #zfsm-workspace[data-screen="overview"] .zfsm-dashboard-summary ul {gap:var(--space-2)}
 #zfsm-workspace[data-screen="overview"] .zfsm-summary-item {font-size:12px;gap:var(--space-2) var(--space-4);padding:var(--space-2) 0;color:var(--text-primary)}
 #zfsm-workspace[data-screen="overview"] .zfsm-summary-item button {margin-left:auto;min-height:26px;padding:0 var(--space-5);font-size:11px}
-#zfsm-workspace[data-screen="overview"] .zfsm-dashboard-pool {grid-template-columns:minmax(0,1fr) 84px 56px 120px;align-items:center;gap:var(--space-2) var(--space-5);padding:var(--space-4) 0}
+#zfsm-workspace[data-screen="overview"] .zfsm-dashboard-pool {grid-template-columns:minmax(0,1fr) 100px 64px 168px;align-items:center;gap:var(--space-2) var(--space-5);padding:var(--space-4) 0}
 #zfsm-workspace[data-screen="overview"] .zfsm-dashboard-pool>button {font-family:var(--font-mono);font-size:12px;font-weight:600;color:var(--text-primary);padding:0;min-height:24px}
-#zfsm-workspace[data-screen="overview"] .zfsm-dashboard-pool>.zfsm-overview-health {font-size:12px}
+#zfsm-workspace[data-screen="overview"] .zfsm-dashboard-pool>.zfsm-overview-health {font-size:12px;white-space:normal}
 #zfsm-workspace[data-screen="overview"] .zfsm-pool-state {font-family:var(--font-mono);font-size:11px;color:var(--text-muted)}
 #zfsm-workspace[data-screen="overview"] .zfsm-pool-capacity {justify-self:end;text-align:right;white-space:nowrap;font-family:var(--font-mono);font-size:11px;color:var(--text-secondary)}
 /* Jobs: bounded working column, compact progress bars and clear title hierarchy */
@@ -1178,8 +1178,9 @@ html:has(#zfsm-workspace dialog[open]), html:has(#zfsm-workspace dialog[open]) b
   #zfsm-workspace[data-screen="overview"] .zfsm-dashboard-metrics {grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-4)}
   #zfsm-workspace[data-screen="overview"] .zfsm-dashboard-metric:last-child {grid-column:1/-1}
   #zfsm-workspace[data-screen="overview"] .zfsm-dashboard-metric {padding:var(--space-5)}
-  #zfsm-workspace[data-screen="overview"] .zfsm-dashboard-pool {grid-template-columns:max-content max-content minmax(0,1fr);gap:var(--space-2) var(--space-4)}
-  #zfsm-workspace[data-screen="overview"] .zfsm-dashboard-pool>button {grid-column:1/-1}
+  #zfsm-workspace[data-screen="overview"] .zfsm-dashboard-pool {display:flex;flex-wrap:wrap;gap:var(--space-2) var(--space-5)}
+  #zfsm-workspace[data-screen="overview"] .zfsm-dashboard-pool>button {flex:1 0 100%}
+  #zfsm-workspace[data-screen="overview"] .zfsm-pool-capacity {margin-left:auto}
   #zfsm-workspace[data-screen="jobs"] .zfsm-job-summary {grid-template-columns:minmax(0,1fr) auto;gap:var(--space-2)}
   #zfsm-workspace[data-screen="jobs"] .zfsm-job-summary strong {grid-column:1/-1;font-size:11px}
   #zfsm-workspace[data-screen="jobs"] .zfsm-job progress {width:100%}

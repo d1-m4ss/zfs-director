@@ -154,6 +154,12 @@ test('a pool that was never checked explains itself and reads only on Check now'
  }finally{x.close();}
 });
 
+test('an SSD pool that was never checked is not described as sleeping',async()=>{
+ const x=await setup({ssd:0,ages:{tank:null,vault:10},query:'?pool=tank'});try{
+  assert.equal(x.root.querySelector('.zfsm-unchecked small').textContent,'Pool health and capacity above are current. Datasets and snapshots are read only when you ask.');
+ }finally{x.close();}
+});
+
 test('each media group has its own timer and nothing is read while the page is hidden',async()=>{
  const x=await setup({hdd:300,ssd:30,ages:{tank:10,vault:60}});try{
   assert.deepEqual(x.inventory(),[stored,{cmd:'inventory',pools:['tank']}]);

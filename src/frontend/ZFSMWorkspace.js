@@ -486,7 +486,7 @@ function zfsmCreateWorkspace(options) {
     function renderUnchecked(host){
         const box=node('div',undefined,'zfsm-unchecked'),text=node('span'),target=pool;box.append(zfsmCreateIcon('moon'),text);
         if(refreshing.has(target)){box.tabIndex=-1;text.append(node('strong','Reading ZFS datasets and snapshots…'));}
-        else{text.append(node('strong','This pool has not been checked since the server started'),node('small','Pool health and capacity above are current. Datasets and snapshots are read only when you ask, because that can wake sleeping disks.'));box.append(button('Check now',()=>inventory.refresh([target]),{class:'zfsm-primary'}));}
+        else{text.append(node('strong','This pool has not been checked since the server started'),node('small','Pool health and capacity above are current. Datasets and snapshots are read only when you ask'+(data?.pools?.[target]?.Media==='ssd'?'.':', because that can wake sleeping disks.')));box.append(button('Check now',()=>inventory.refresh([target]),{class:'zfsm-primary'}));}
         host.append(box);
     }
     function renderOverview(host,item){
