@@ -1,5 +1,9 @@
 ### 2026.12.26.1
 
+Fixed: after a server reboot ZFS Director could stay paused, so scheduled snapshots and replications did not run and nothing said so. It happened when another installed plugin has its own schedule. Director now starts during boot, tries again when the array starts, and still never removes a cron entry that no plugin has saved. A ZIP that was still kept, or a job that the reboot interrupted, no longer keeps it paused; an interrupted job is shown in Jobs and is never repeated without your approval. If you are affected, installing this update starts the services at once.
+
+If Director is paused, Overview and Jobs now say so, give the reason and offer **Start now**. When snapshot policies or replications are enabled, Unraid also sends one notification. The reason is written to the system log.
+
 Hard disks can sleep while ZFS Director is open. Settings now has two refresh intervals: HDD (default: No refresh) and SSD / NVMe (default: 30 seconds). The page opens from the last result, which is kept in the server's RAM, and shows its age; pools on hard disks are read only when you press Refresh or Check now. Pool health and capacity stay current, because reading them does not wake disks. A pool counts as SSD only when all of its devices are known to be solid-state. Scheduled policies, replications and scrubs still read the disks when they run. If you have saved Settings before, your interval is kept for both kinds of disks: set HDD to No refresh to let them sleep. If you have never saved Settings, the new defaults apply at once.
 
 Large selections in Snapshot File Manager download without temporary space. Up to 512 MiB the ZIP is prepared in the background as before; larger selections, and any selection from a read-only dataset, are sent straight to the browser with real download progress. Such a download cannot be resumed, and until it ends ZFS refuses to delete that snapshot or its dataset or to export the pool ("dataset is busy").

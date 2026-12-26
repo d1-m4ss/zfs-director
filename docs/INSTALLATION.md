@@ -40,7 +40,9 @@ Active ZFS Master operations, conflicting schedules, unrecognized hooks or unsaf
 
 ## After reboot
 
-Unraid reconstructs the plugin from its retained package and starts the services. If pending recovery needs inspection, the interface is restored with background execution paused. Inspect the affected Jobs through the GUI. Completed operations are not automatically resumed.
+Unraid reconstructs the plugin from its retained package and starts the services. If they could not start during boot, Director tries again when the array starts. Jobs that the reboot interrupted are marked for review in Jobs and are not resumed automatically.
+
+If the services still cannot start, for example because the system cron table has an entry that no plugin has saved, background execution stays paused. Overview and Jobs show the reason and a **Start now** button, and Unraid sends one notification when snapshot policies or replications are enabled. The exact message is in the system log: `grep "ZFS Director" /var/log/syslog`.
 
 ## Code-only rollback
 
