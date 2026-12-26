@@ -199,7 +199,7 @@ function zfsmCreateWorkspace(options) {
     const cleanupNotice=node('section',undefined,'zfsm-notice');cleanupNotice.hidden=true;cleanupNotice.setAttribute('role','status');
     // UX-012: the operation holding the operation lock, from every Jobs poll; visible on all screens.
     const operationNotice=node('section',undefined,'zfsm-operation-bar');operationNotice.hidden=true;operationNotice.setAttribute('role','status');let operationNow=null;
-    const poolHost=node('nav',undefined,'zfsm-pools');poolHost.setAttribute('aria-label','Pools');const content=node('div',undefined,'zfsm-content'),body=node('div',undefined,'zfsm-main-body');const topbar=node('div',undefined,'zfsm-topbar'),attentionHost=node('div',undefined,'zfsm-attention');attentionHost.hidden=true;attentionHost.setAttribute('role','status');topbar.append(poolHost,status,datasetTools,attentionHost);body.append(cleanupNotice,operationNotice,topbar,content);workspace.append(header,body);shell.append(sidebar,workspace);root.append(shell);applyTheme();if(collapsible)updateCollapseUI();
+    const poolHost=node('nav',undefined,'zfsm-pools');poolHost.setAttribute('aria-label','Pools');const content=node('div',undefined,'zfsm-content'),body=node('div',undefined,'zfsm-main-body');const topbar=node('div',undefined,'zfsm-topbar'),attentionHost=node('div',undefined,'zfsm-attention');attentionHost.hidden=true;attentionHost.setAttribute('role','status');topbar.append(poolHost,status,datasetTools,attentionHost);body.append(cleanupNotice,operationNotice,topbar,content);workspace.append(header,body);shell.append(sidebar,workspace);root.append(shell);const serviceAnnouncer=node('div',undefined,'zfsm-sr-only');serviceAnnouncer.setAttribute('role','status');serviceAnnouncer.dataset.serviceAnnouncer='';shell.append(serviceAnnouncer);applyTheme();if(collapsible)updateCollapseUI();
     const forms=zfsmCreateInlineForms({request,getConfig:()=>config,getDataset:name=>flatten(name.split('/')[0],false).find(row=>row.name===name)?.node,getDatasets:name=>flatten(name,false).filter(item=>item.kind==='dataset').map(item=>item.name),getOperationIssue:snapshotOperationIssue,getMutationFields:mutationFields,onComplete:operationComplete,onClose:()=>closeActionForm(),onViewJob:id=>{jobsExpanded.delete(id);jobsPage=1;jobsFilter='all';jobsSort='newest';navigate('jobs');}});
     const protectionHost=node('div',undefined,'zfsm-protection'),protectionButton=sectionButtons.get('protection'),replicationButton=sectionButtons.get('replication');protectionButton.hidden=true;replicationButton.hidden=true;
     const protection=typeof zfsmCreateProtection==='function'?zfsmCreateProtection({root:protectionHost,request,getLayout:()=>layout,embeddedNavigation:true,readScope:()=>{const names=Object.keys(data?.pools||{}),saving=Number(config.refresh_hdd)===0&&(!data||names.some(name=>data.pools[name].Media!=='ssd'));return saving?{stored:'1',pools:names.filter(poolFresh)}:{};},refreshPools:names=>{const wanted=(names||Object.keys(data?.pools||{})).filter(name=>data?.pools?.[name]&&data.pools[name].Media!=='ssd'&&!autoRefreshed(name)&&!poolFresh(name));return wanted.length?inventory.refresh(wanted):Promise.resolve();},getDatasets:()=>Object.keys(data?.datasets||{}).flatMap(name=>flatten(name,false).filter(item=>item.kind==='dataset').map(item=>item.name)),poolError:failure,onAvailability:(visible,detection)=>{const ready=Boolean(visible&&detection?.visible&&detection?.compatible);protectionButton.hidden=!ready;replicationButton.hidden=!ready;if(typeof detection?.enabled==='boolean'){config.sanoid_integration=detection.enabled?1:0;if(activeForm?.action==='saveconfig')forms.render(activeForm.host,activeForm.action,activeForm.context);}},onNavigate:next=>navigate(next==='settings'?'settings':next==='replication'?'replication':next==='jobs'?'jobs':'protection'),onJobs:()=>navigate('jobs'),onOpenSnapshots:(dataset,entries)=>openDestinationSnapshots(dataset,entries)}):null;
@@ -326,8 +326,59 @@ function zfsmCreateWorkspace(options) {
         else if(section==='create'){if(!pool)surface.append(node('p','Select an imported pool first.','zfsm-notice'));else openForm(surface,'createdataset',selected()?context(selected()):{pool});}
     }
     function pageHeading(host,title,subtitle){const head=node('header',undefined,'zfsm-pagehead'),text=node('div');text.append(node('h2',title),node('p',subtitle,'zfsm-muted'));head.append(text);host.append(head);return head;}
+    // The server pauses Director when its services did not start; an older server sends no `services`.
+    let resumeStep='',resumeError='';
+    function serviceState(){const state=jobs.services?.state;return ['failed','recovery','maintenance','starting'].includes(state)?state:'';}
+    function servicesPaused(){return ['failed','recovery','maintenance'].includes(serviceState());}
+    const STARTING='ZFS Director is starting after a reboot. Scheduled jobs run again in a few minutes.';
+    function pausedText(){const count=jobs.services.schedules;return 'ZFS Director is paused. '+(count>0?count+(count===1?' scheduled snapshot policy or replication is':' scheduled snapshot policies and replications are')+' not running.':'Background tasks are not running.');}
+    // Lower case after "Reason: " only for an article; a name such as ZFS stays as delivered.
+    function pausedReason(){const reason=jobs.services.reason;return typeof reason==='string'&&reason?'Reason: '+reason.replace(/^(The|A|An|This|Another) /,word=>word.toLowerCase()):'';}
+    function resumeFailure(){return resumeError?'Start failed.'+(resumeError===jobs.services?.reason?'':' '+resumeError):'';}
+    function startButton(){
+        const busy=Boolean(resumeStep),control=button(busy?'Starting…':'Start now',resumeServices,{'data-service-action':'start'});
+        // Not `disabled`: a disabled button would drop the keyboard focus.
+        if(busy){control.setAttribute('aria-disabled','true');control.setAttribute('aria-busy','true');}
+        return control;
+    }
+    function keepServiceFocus(){
+        const held=document.activeElement;if(!held?.matches?.('[data-service-action]'))return ()=>{};
+        return ()=>{const now=document.activeElement;if(now&&now!==document.body&&(now!==held||held.isConnected))return;(content.querySelector('[data-service-action]')||content.querySelector('button'))?.focus({preventScroll:true});};
+    }
+    function redrawServices(){const restore=keepServiceFocus();renderJobs();if(section==='overview')renderSection();restore();}
+    // Starting the services reads no pool. After a success only a new Jobs answer ends the busy state.
+    async function resumeServices(){
+        if(resumeStep)return;resumeStep='request';resumeError='';serviceAnnouncer.textContent='';redrawServices();
+        try{
+            const answer=await request({cmd:'resumeservices'});if(stopped)return;
+            const failed=Object.values(answer.failed||{}).join(' ');
+            if(failed||!answer.succeeded){resumeError=failed||'Invalid server response';if(answer.services)jobs={...jobs,services:answer.services};}
+        }catch(error){if(stopped)return;resumeError=error.message;}
+        resumeStep=resumeError?'':'verify';
+        if(resumeError)serviceAnnouncer.textContent=[resumeFailure(),servicesPaused()?pausedReason():''].filter(Boolean).join(' ');
+        redrawServices();loadJobs();
+    }
+    function serviceSummary(){
+        const state=serviceState(),paused=servicesPaused(),li=node('li',undefined,'zfsm-summary-item zfsm-service-item');li.dataset.severity=paused?'warning':'info';
+        const icon=node('span',paused?'⚠':'•','zfsm-health-icon'),text=node('div');icon.setAttribute('aria-hidden','true');li.append(icon,text);
+        text.append(node('span',paused?pausedText():STARTING));
+        if(!paused)return li;
+        for(const [line,cls]of [[pausedReason(),'zfsm-muted'],[resumeFailure(),'zfsm-error-text']])if(line)text.append(node('small',line,cls));
+        if(state==='failed')li.append(startButton());
+        else if(state==='recovery')li.append(button('Open Jobs',()=>navigate('jobs'),{'data-service-action':'jobs'}));
+        return li;
+    }
+    function serviceNotice(){
+        const box=node('div',undefined,'zfsm-notice zfsm-service-notice');
+        if(!servicesPaused()){box.textContent=STARTING;return box;}
+        box.append(node('strong',pausedText()),node('span',[pausedReason(),'Queued tasks wait too.'].filter(Boolean).join(' ')));
+        if(resumeFailure())box.append(node('span',resumeFailure(),'zfsm-error-text'));
+        if(serviceState()!=='maintenance')box.append(startButton());
+        return box;
+    }
     function backgroundTaskStatus(){
         if(jobsError||!jobsScope||typeof jobs.worker_running!=='boolean')return 'Status unavailable';
+        if(serviceState())return servicesPaused()?'Paused':'Starting';
         if(!jobs.worker_running)return 'Stopped';
         const active=jobs.counts?.active;
         if(!Number.isSafeInteger(active)||active<0)return 'Ready · Activity unavailable';
@@ -348,6 +399,7 @@ function zfsmCreateWorkspace(options) {
         const pools=Object.keys(data?.pools||{}),checked=[];let problems=0;
         for(const name of pools){const d=diagnostics.get(name),severity=d?.stale&&severityFor(name)!=='error'?'unknown':severityFor(name);
             if(severity==='ok')checked.push(name);else if(severity==='unknown')continue;else{problems++;add(severity,'Pool '+name+': '+((d?.reasons||[])[0]||(severity==='error'?'Error':'Warning')),'Open pool',()=>{pool=name;selection=name;selectionIdentity=selectionFingerprint();navigate('datasets');});}}
+        if(serviceState())items.append(serviceSummary());
         const attention=Number(jobs.counts?.needs_attention),active=Number(jobs.counts?.active);
         if(Number.isFinite(attention)&&attention>0){problems++;add('warning',attention+(attention===1?' job needs':' jobs need')+' attention','Open Jobs',()=>{jobsFilter='needs_attention';jobsType='all';jobsPage=1;navigate('jobs');});}
         for(const failure of Array.isArray(jobs.policy_failures)?jobs.policy_failures:[]){problems++;add('warning','Snapshot policy '+failure.dataset+': last check failed','Open policy',()=>{protection?.select('policy',failure.id);navigate('protection');});}
@@ -355,10 +407,10 @@ function zfsmCreateWorkspace(options) {
             const unknown=pools.length-checked.length;
             if(!data||!pools.length)add('unknown','No current inventory. Refresh to check pools.');
             else if(unknown)add('unknown',checked.length+' of '+pools.length+' pools checked; the rest are not verified yet.');
-            else add('ok','All '+pools.length+(pools.length===1?' pool is':' pools are')+' healthy and no job needs attention.');
+            else add('ok','All '+pools.length+(pools.length===1?' pool is':' pools are')+' healthy'+(serviceState()?'.':' and no job needs attention.'));
         }
         if(Number.isFinite(active)&&active>0)add('info',active+' background '+(active===1?'job':'jobs')+' running','Open Jobs',()=>{jobsFilter='active';jobsType='all';jobsPage=1;navigate('jobs');});
-        box.append(node('h3','Status'),items);box.dataset.state=problems?'attention':'ok';return box;
+        box.append(node('h3','Status'),items);box.dataset.state=problems||servicesPaused()?'attention':'ok';return box;
     }
     function renderDashboard(host){
         const head=pageHeading(host,'Overview','Pools, datasets and background operations.'),open=button('Open datasets',()=>navigate('datasets'),{class:'zfsm-primary'});head.append(open);
@@ -807,7 +859,7 @@ function zfsmCreateWorkspace(options) {
     }
     async function loadJobs(){
         if(stopped||isCollapsed())return;if(jobsBusy){jobsPending=true;return;}jobsBusy=true;clearTimeout(jobsTimer);
-        const fields=jobRequestFields(),scope=JSON.stringify(fields),tracked=[...inventoryJobs.keys()];
+        const fields=jobRequestFields(),scope=JSON.stringify(fields),tracked=[...inventoryJobs.keys()],verifying=resumeStep==='verify';
         try{
             const answer=await request(fields);if(stopped||isCollapsed())return;
             if(scope!==JSON.stringify(jobRequestFields())){jobsPending=true;return;}
@@ -829,9 +881,10 @@ function zfsmCreateWorkspace(options) {
             const finished=[];
             for(const id of tracked){const job=observed.get(id);if(job? !active(job):complete){finished.push({...inventoryJobs.get(id),...job});inventoryJobs.delete(id);}}
             jobs=answer;jobsScope=scope;jobsError='';if(finished.length)jobsFinished(finished);
+            if(verifying)resumeStep='';if(!servicesPaused())resumeError='';
         }
-        catch(error){if(scope!==JSON.stringify(jobRequestFields()))jobsPending=true;else jobsError='Job status unavailable. Retained results may be stale: '+error.message;}
-        finally{jobsBusy=false;if(!stopped){if(!jobsError)renderOperation(jobs.operation);const running=Number(jobs.counts?.active)||0;sectionButtons.get('jobs').querySelector('.zfsm-nav-label').textContent='Jobs'+(running>0?' · '+running:'');renderJobs();if(section==='overview')renderSection();if(activeForm&&['cancelconversion','resumeconversion','cancelrestore'].includes(activeForm.action))forms.render(activeForm.host,activeForm.action,activeForm.context);explorer?.updateJobs?.(jobs.jobs);if(isCollapsed()){jobsPending=false;}else if(jobsPending){jobsPending=false;loadJobs();}else jobsTimer=setTimeout(loadJobs,2500);}}
+        catch(error){if(scope!==JSON.stringify(jobRequestFields()))jobsPending=true;else{jobsError='Job status unavailable. Retained results may be stale: '+error.message;if(verifying)resumeStep='';}}
+        finally{jobsBusy=false;if(!stopped){if(!jobsError)renderOperation(jobs.operation);const running=Number(jobs.counts?.active)||0;sectionButtons.get('jobs').querySelector('.zfsm-nav-label').textContent='Jobs'+(running>0?' · '+running:'');const restore=keepServiceFocus();renderJobs();if(section==='overview')renderSection();restore();if(activeForm&&['cancelconversion','resumeconversion','cancelrestore'].includes(activeForm.action))forms.render(activeForm.host,activeForm.action,activeForm.context);explorer?.updateJobs?.(jobs.jobs);if(isCollapsed()){jobsPending=false;}else if(jobsPending){jobsPending=false;loadJobs();}else jobsTimer=setTimeout(loadJobs,2500);}}
     }
     // JOBS-003: a card says what the process was, where it went and how it ended, in words.
     const protectionStages={queued:'Waiting',inspecting:'Checking',transferring:'Sending data',finished:'Finished',cancelled:'Cancelled'};
@@ -946,7 +999,7 @@ function zfsmCreateWorkspace(options) {
         if(focusedNode?.isConnected&&jobsHost.contains(focusedNode))focusedNode.focus({preventScroll:true});
         else if(focusedSummary)[...jobsHost.querySelectorAll('[data-job-id]')].find(row=>row.dataset.jobId===focusedSummary)?.querySelector(focusedDiagnostics?'[data-job-diagnostics] > summary':'summary')?.focus({preventScroll:true});
         else if(focused)[...jobsHost.querySelectorAll('[aria-label]')].find(item=>item.getAttribute('aria-label')===focused)?.focus({preventScroll:true});
-        jobsHost.prepend(node('p',backgroundTaskStatus()+(jobs.worker_running?'.':'. Queued tasks wait for the background worker.'),'zfsm-notice'));
+        jobsHost.prepend(serviceState()?serviceNotice():node('p',backgroundTaskStatus()+(jobs.worker_running?'.':'. Queued tasks wait for the background worker.'),'zfsm-notice'));
     }
     // Copy of a job's redacted record for a bug report (secure clipboard or a manual fallback).
     function redactedActivity(value) {

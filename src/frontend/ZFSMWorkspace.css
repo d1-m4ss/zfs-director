@@ -811,6 +811,13 @@ html:has(#zfsm-workspace dialog[open]), html:has(#zfsm-workspace dialog[open]) b
 #zfsm-workspace .zfsm-summary-item {display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-3) var(--space-5);color:var(--zfsm-text)}
 #zfsm-workspace .zfsm-summary-item .zfsm-health-icon {flex:0 0 18px;width:18px;justify-content:center;text-align:center}
 #zfsm-workspace .zfsm-summary-item button {margin-left:auto;min-height:28px;padding:var(--space-1) var(--space-5)}
+/* Paused services: the text stays beside the icon, the button goes below it. */
+#zfsm-workspace .zfsm-service-item>div {flex:1 1 calc(100% - 48px);min-width:0;overflow-wrap:anywhere}
+#zfsm-workspace .zfsm-service-item small,#zfsm-workspace .zfsm-service-notice>strong,#zfsm-workspace .zfsm-service-notice>span {display:block}
+#zfsm-workspace .zfsm-service-notice>button {margin-top:var(--space-5)}
+#zfsm-workspace .zfsm-error-text {color:var(--danger-text)}
+#zfsm-workspace button[data-service-action][aria-disabled="true"] {opacity:.5;cursor:default}
+#zfsm-workspace .zfsm-sr-only {position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 #zfsm-workspace .zfsm-summary-item[data-severity=ok] .zfsm-health-icon {color:var(--zfsm-good)}
 #zfsm-workspace .zfsm-summary-item[data-severity=warning] .zfsm-health-icon {color:var(--zfsm-warning)}
 #zfsm-workspace .zfsm-summary-item[data-severity=error] .zfsm-health-icon {color:var(--zfsm-error)}
