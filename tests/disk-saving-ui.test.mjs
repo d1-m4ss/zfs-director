@@ -11,7 +11,7 @@ const tree=(pool,guid)=>({name:pool,type:'filesystem',guid,mountpoint:'/mnt/'+po
 const stored={cmd:'inventory',stored:'1'};
 const RETAINED='/mnt/vault/.zfsm-restore-20261226-120000-abcdefabcdef';
 
-async function setup({hdd=0,ssd=30,ages={tank:5000,vault:7200},query='?pool=vault',jobs=[],media={tank:'ssd',vault:'hdd'},hidden=false,answers={},protection=false,collapsible=false,failStored=false,retained=false}={}){
+async function setup({hdd=0,ssd=30,ages={tank:5000,vault:7200},query='?pool=vault',jobs=[],media={tank:'ssd',vault:'hdd'},hidden=false,answers={},protection=false,collapsible=false,failStored=false,failLive=false,retained=false}={}){
  const dom=new JSDOM('<main id="root"></main>',{url:'http://fixture.local/'+query,runScripts:'outside-only',pretendToBeVisual:true}),w=dom.window,root=w.document.querySelector('main');
  if(hidden)Object.defineProperty(w.document,'hidden',{configurable:true,get:()=>true});
  const timers=new Map(),calls=[];let sequence=0;
@@ -34,7 +34,7 @@ async function setup({hdd=0,ssd=30,ages={tank:5000,vault:7200},query='?pool=vaul
  const request=async fields=>{
   calls.push(structuredClone(fields));
   if(fields.cmd==='inventory'){
-   if(state.fail||state.failStored&&fields.stored)throw Error('simulated timeout');
+   if(state.fail||state.failStored&&fields.stored||failLive&&!fields.stored)throw Error('simulated timeout');
    if(state.hold&&!fields.stored)await state.hold;
    const all=Object.keys(state.ages),names=fields.pools?fields.pools.filter(name=>all.includes(name)):all;
    if(fields.stored)return {op:'getAll',stored:true,now:NOW,data:answer(all,true)};
@@ -157,6 +157,21 @@ test('a pool that was never checked explains itself and reads only on Check now'
 test('an SSD pool that was never checked is not described as sleeping',async()=>{
  const x=await setup({ssd:0,ages:{tank:null,vault:10},query:'?pool=tank'});try{
   assert.equal(x.root.querySelector('.zfsm-unchecked small').textContent,'Pool health and capacity above are current. Datasets and snapshots are read only when you ask.');
+ }finally{x.close();}
+});
+
+test('an unchecked pool with automatic refresh is not described as read only on request',async()=>{
+ const x=await setup({hdd:300,ages:{tank:10,vault:null},failLive:true});try{
+  assert.equal(x.root.querySelector('.zfsm-unchecked small')?.textContent,'Pool health and capacity above are current.');
+ }finally{x.close();}
+});
+
+test('a live read of a hard disk pool stops counting when the browser clock went back',async()=>{
+ const x=await setup();try{
+  x.byText('Refresh pool').click();await settle();
+  assert.match(x.status(),/^Updated/);const reads=x.reads('vault').length;
+  await x.later(-3600000);await x.fire();
+  assert.doesNotMatch(x.status(),/^Updated/);assert.equal(x.reads('vault').length,reads,'expiry reads no disk');
  }finally{x.close();}
 });
 

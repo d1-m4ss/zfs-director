@@ -97,7 +97,8 @@ function zfsmCreateWorkspace(options) {
     const liveAt=new Map(),restores=new Map(),outrun=new Set(),LIVE_LIMIT=600000;let expiryTimer=null,propertyEdited=false;
     const expirable=name=>livePools.has(name)&&!refreshing.has(name)&&Boolean(data?.pools?.[name])&&data.pools[name].Media!=='ssd'&&!autoRefreshed(name);
     // outrun: a job ended after this read began; it counts as expired as soon as nothing holds the pool.
-    const lapsed=name=>outrun.has(name)&&livePools.has(name)&&!refreshing.has(name)||expirable(name)&&Date.now()-liveAt.get(name)>=LIVE_LIMIT;
+    // A read dated in the future means the browser clock went back: its age is unknown, so it does not count.
+    const lapsed=name=>{if(outrun.has(name)&&livePools.has(name)&&!refreshing.has(name))return true;if(!expirable(name))return false;const age=Date.now()-liveAt.get(name);return age>=LIVE_LIMIT||age<-999;};
     // Nothing changes under the user's hands: a dialog, a form, an unsaved property or ticked snapshots hold it.
     function held(){return Boolean(root.querySelector('dialog[open]')||activeForm&&!['saveconfig','editdatasetproperty'].includes(activeForm.action)||propertyEdited||snapshotHost?.querySelector('[data-selected]:not([data-selected="0"])'));}
     function live(name){
@@ -116,7 +117,7 @@ function zfsmCreateWorkspace(options) {
         clearTimeout(expiryTimer);if(stopped)return;
         for(const name of [...livePools])live(name);
         const waits=[...livePools].filter(expirable).map(name=>liveAt.get(name)+LIVE_LIMIT-Date.now()).filter(ms=>ms>0);
-        if(waits.length)expiryTimer=setTimeout(sweep,Math.max(1000,Math.min(...waits)));
+        if(waits.length)expiryTimer=setTimeout(sweep,Math.max(1000,Math.min(LIVE_LIMIT,...waits)));
     }
     // An action on an expired read only redraws the page.
     function justExpired(){if(!lapsed(pool)||held())return false;live(pool);return true;}
@@ -486,7 +487,7 @@ function zfsmCreateWorkspace(options) {
     function renderUnchecked(host){
         const box=node('div',undefined,'zfsm-unchecked'),text=node('span'),target=pool;box.append(zfsmCreateIcon('moon'),text);
         if(refreshing.has(target)){box.tabIndex=-1;text.append(node('strong','Reading ZFS datasets and snapshots…'));}
-        else{text.append(node('strong','This pool has not been checked since the server started'),node('small','Pool health and capacity above are current. Datasets and snapshots are read only when you ask'+(data?.pools?.[target]?.Media==='ssd'?'.':', because that can wake sleeping disks.')));box.append(button('Check now',()=>inventory.refresh([target]),{class:'zfsm-primary'}));}
+        else{text.append(node('strong','This pool has not been checked since the server started'),node('small','Pool health and capacity above are current.'+(autoRefreshed(target)?'':' Datasets and snapshots are read only when you ask'+(data?.pools?.[target]?.Media==='ssd'?'.':', because that can wake sleeping disks.'))));box.append(button('Check now',()=>inventory.refresh([target]),{class:'zfsm-primary'}));}
         host.append(box);
     }
     function renderOverview(host,item){
