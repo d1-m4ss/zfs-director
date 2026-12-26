@@ -34,7 +34,8 @@ function zfsmStoreInventory(string $pool, string $guid, int $checked_at, array $
         if ($file === null) return false;
         // A slow read that started earlier must not replace a newer result (the file time is the read time).
         clearstatcache(true, $file);
-        if (is_file($file) && !is_link($file) && filemtime($file) > $checked_at) return false;
+        // A record dated in the future comes from a clock that was ahead; it must not block the new read.
+        if (is_file($file) && !is_link($file) && filemtime($file) > $checked_at && filemtime($file) <= time()) return false;
         $json = json_encode(['schema'=>1, 'pool'=>$pool, 'guid'=>$guid, 'boot_id'=>zfsmBootId(), 'checked_at'=>$checked_at] + $data, JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
         // 100000 snapshots are about 25 MB of JSON and 2 MB compressed.
         $limit = $GLOBALS['zfsm_inventory_store_limit'] ?? 134217728;
@@ -68,7 +69,7 @@ function zfsmStoredPoolRecord(string $pool, string $guid): ?array {
         $json = is_string($compressed) ? @gzdecode($compressed, 134217728) : false;
         $record = is_string($json) ? json_decode($json, true) : null;
         if (!is_array($record) || ($record['schema'] ?? null) !== 1 || ($record['guid'] ?? null) !== $guid || ($record['pool'] ?? null) !== $pool
-            || ($record['boot_id'] ?? null) !== zfsmBootId() || !is_int($record['checked_at'] ?? null) || ($record['datasets']['name'] ?? null) !== $pool) return null;
+            || ($record['boot_id'] ?? null) !== zfsmBootId() || !is_int($record['checked_at'] ?? null) || $record['checked_at'] > time() + 60 || ($record['datasets']['name'] ?? null) !== $pool) return null;
         return $record;
     } catch (Throwable $error) {
         return null;

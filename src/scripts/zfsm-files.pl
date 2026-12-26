@@ -210,14 +210,22 @@ sub safe_zip_link_target {
     }
     return $target;
 }
+# $complete: the caller copies the whole folder, so an entry that cannot be read refuses it. A listing
+# shows such an entry as unavailable instead.
 sub directory_entries {
-    my ($root,$path)=@_; my $dir=open_beneath($root,$path,O_RDONLY|O_DIRECTORY,0);
+    my ($root,$path,$complete)=@_; my $dir=open_beneath($root,$path,O_RDONLY|O_DIRECTORY,0);
     opendir(my $dh,anchor($dir)) or file_error('Unable to read directory'); my @rows;
-    while(defined(my $raw=readdir($dh))) {
+    my $raw;
+    while($!=0, defined($raw=readdir($dh))) {
         next if $raw eq '.' || $raw eq '..' || $raw eq '.zfs' || $raw=~/^\.zfsm-(restore|archive)-/;
         file_error('Directory exceeds 100000 entries; select a smaller folder') if @rows>=100000;
         my $name=eval { decode('UTF-8',$raw,FB_CROAK) }; file_error('Directory contains a filename that is not valid UTF-8') if $@;
-        my $s=child_stat($dir,$name); next unless $s;
+        my $s=child_stat($dir,$name);
+        if (!$s) {
+            next if $!{ENOENT};
+            file_error('Unable to read '.join_path($path,$name).': '.$!) if $complete;
+            push @rows,{name=>$name,path=>join_path($path,$name),type=>'special',size=>0,mtime=>0,available=>JSON::PP::false}; next;
+        }
         my $type=$s->{type}; my $available=($type eq 'directory'||$type eq 'file')?1:0;
         if ($available) { eval { my $h=open_beneath($dir,$name,O_RDONLY|($type eq 'directory'?O_DIRECTORY:O_NONBLOCK),0); }; $available=0 if $@; }
         elsif ($type eq 'symlink') {
@@ -226,6 +234,7 @@ sub directory_entries {
         }
         push @rows,{name=>$name,path=>($path eq ''?$name:$path.'/'.$name),type=>$type,size=>$s->{size},mtime=>(lstat(anchor($dir).'/'.utfpath($name)))[9]+0,available=>$available?JSON::PP::true:JSON::PP::false};
     }
+    file_error('Unable to read '.($path eq ''?'the snapshot root':$path).': '.$!) if $!;
     closedir($dh); return \@rows;
 }
 sub make_plan {
@@ -254,7 +263,7 @@ sub make_plan {
         my $row={path=>$path,type=>$src->{type},size=>$src->{size},source=>$src,destination=>$current}; $row->{link_target}=$link_target if $src->{type} eq 'symlink'; push @entries,$row;
         if ($src->{type} eq 'file') { $bytes+=$src->{size}; push @conflicts,$to if $current; }
         if ($src->{type} eq 'symlink' && $current) { push @conflicts,$to; }
-        if ($src->{type} eq 'directory' && $recurse) { for my $e (@{directory_entries($source,$path)}) { $add->($e->{path},1); } }
+        if ($src->{type} eq 'directory' && $recurse) { for my $e (@{directory_entries($source,$path,1)}) { $add->($e->{path},1); } }
     };
     for my $path (@$selection) {
         my @parts=split m{/},$path; pop @parts; my $parent='';
@@ -432,7 +441,7 @@ sub archive_entries {
             my $fh=open_beneath($source,$path,O_RDONLY|O_NONBLOCK,0);my @s=stat($fh);
             file_error('Snapshot entry changed') unless $json->encode($sig) eq $json->encode(signature(@s));
             push @rows,{path=>$path,stat=>$sig,mtime=>$s[9]};
-            if($recursive&&$sig->{type} eq 'directory'){for my $row (@{directory_entries($source,$path)}){$walk->($row->{path},1);}}
+            if($recursive&&$sig->{type} eq 'directory'){for my $row (@{directory_entries($source,$path,1)}){$walk->($row->{path},1);}}
             return;
         }
         file_error('Special files cannot be archived: '.$path);

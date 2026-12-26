@@ -185,6 +185,17 @@ check('an older result never replaces a newer one and abandoned temporary files 
     zfsmPruneStoredInventory(['111']);
     same([RECORDS.'/111.json.gz.bbbbbbbbbbbb.tmp'], glob(RECORDS.'/*.tmp'));
 });
+check('a result dated in the future blocks nothing and is not shown as checked', function () {
+    reset_records();
+    $data = fn($label) => ['datasets'=>['name'=>'vault', 'child'=>[], 'snapshots'=>[['name'=>"vault@$label"]]], 'mountpoint'=>'', 'snapshots'=>1];
+    $now = time();
+    same(true, zfsmStoreInventory('vault', '111', $now + 30, $data('skew')));
+    same('vault@skew', zfsmStoredPoolRecord('vault', '111')['datasets']['snapshots'][0]['name']);
+    same(true, zfsmStoreInventory('vault', '111', $now + 7200, $data('ahead')));
+    same(null, zfsmStoredPoolRecord('vault', '111'));
+    same(true, zfsmStoreInventory('vault', '111', $now, $data('corrected')));
+    same('vault@corrected', zfsmStoredPoolRecord('vault', '111')['datasets']['snapshots'][0]['name']);
+});
 check('a hundred thousand snapshots are stored without harm', function () {
     reset_records();
     $snapshots = [];

@@ -209,7 +209,7 @@ function zfsmStreamDownload($request,$filename,$type) {
         if(in_array($request['op']??'',['download','archive-stream'],true))zfsmExplorerSameSnapshot($request['snapshot'],$request['snapshot_guid']);
         zfsmRequestJobStage('transferring');zfsmRequestJobProgress(0,$ready['size']);
         // Headers wait for the first file bytes, so a helper that stops here still gets a normal error.
-        if($buffer===''&&$ready['size']>0)$buffer=zfsmStreamRead($pipes,$errors,min(1048576,$ready['size']));
+        if($buffer===''&&$ready['size']>0){$buffer=zfsmStreamRead($pipes,$errors,min(1048576,$ready['size']));if($buffer==='')throw new RuntimeException(zfsmExplorerError($errors,'Invalid download response'));}
         while(ob_get_level())ob_end_clean();
         header('Content-Type: '.$type);header('X-Content-Type-Options: nosniff');header('Cache-Control: no-store');header('Content-Length: '.$ready['size']);
         header('X-Accel-Buffering: no'); // Otherwise nginx spools gigabytes into a temporary file.

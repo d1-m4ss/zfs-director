@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {startIntegration} from './integration/server.mjs';
+import {runtime} from './php-runtime.mjs';
 
 const LIMIT=536870912,DATASET='cache/__mock__/project',BOOT="<?php require '/acceptance/system.php';require '/app/src/backend/ZFSMOperations.php';";
 async function fixture(t){
@@ -92,4 +93,23 @@ test('the archive file name is made of the dataset and snapshot names without un
  const {s}=await fixture(t);
  const r=await s.run({code:BOOT+`echo json_encode([zfsmArchiveFileName('tank/media','auto-2026-12-25_00:00'),zfsmArchiveFileName('tank','s'),zfsmArchiveFileName('tank/Мои фильмы','a"b\\\\c'."\\n"),zfsmArchiveFileName('tank/.hidden','x')],JSON_UNESCAPED_UNICODE);`});
  assert.deepEqual(JSON.parse(r.text),['media-auto-2026-12-25_00_00.zip','tank-s.zip','Мои фильмы-a_b_c_.zip','hidden-x.zip'],r.errors);
+});
+
+test('a helper that stops right after ready gets an ordinary error before any header',async()=>{
+ const php=await runtime();
+ try{
+  const source=php.readFileAsText('/app/src/include/ZFSMExplorer.php'),start=source.indexOf('function zfsmStreamDownload('),end=source.indexOf('function zfsmRestoreSignature(',start);
+  php.writeFile('/stream.php','<?php namespace TransferProbe;use RuntimeException;use Throwable;\n'+source.slice(start,end));
+  const run=await php.run({code:`<?php namespace TransferProbe;
+   const ZFSM_STREAM_IDLE=120;$GLOBALS['headers']=[];
+   function zfsmExplorerOpen($q){return [null,[],[1=>json_encode(['ready'=>true,'size'=>5000])."\\n",2=>'']];}
+   function zfsmStreamRead($pipes,&$errors,$length,$deadline=null){$errors='{"error":"Snapshot file identity changed"}';return '';}
+   function zfsmExplorerError($text,$fallback){return json_decode($text,true)['error']??$fallback;}
+   function zfsmRequestJobStage($s){} function zfsmRequestJobProgress($a,$b){} function zfsmRequestJobFinish(...$a){}
+   function header($line){$GLOBALS['headers'][]=$line;} function set_time_limit($s){return true;} function connection_aborted(){return 0;} function ob_get_level(){return 0;} function flush(){}
+   require '/stream.php';
+   try{zfsmStreamDownload([],'a.zip','application/zip');$message='no error';}catch(\\Throwable $error){$message=$error->getMessage();}
+   echo json_encode([$message,$GLOBALS['headers']]);`});
+  assert.deepEqual(JSON.parse(run.text),['Snapshot file identity changed',[]],run.errors);
+ }finally{php.exit();}
 });
