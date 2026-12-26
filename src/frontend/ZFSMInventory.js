@@ -144,6 +144,15 @@ function createZFSMInventoryController(options) {
         });
     }
 
+    // A read that failed answers an empty tree: the one shown before stays, with the error. Not of a recreated pool.
+    function keep(next, before, pool) {
+        const tree = next.datasets[pool], kept = before?.datasets[pool], old = before?.pools[pool];
+        if (!next.errors?.[pool] || tree?.name && !tree._error) return;
+        if (!kept?.name || kept._error || old?.Guid !== next.pools[pool].Guid) return;
+        next.datasets[pool] = kept; next.devices[pool] = before.devices[pool];
+        next.pools[pool] = Object.assign({}, next.pools[pool], {MountPoint: old.MountPoint, Snapshots: old.Snapshots, CheckedAt: old.CheckedAt});
+    }
+
     // Every answer builds a new inventory object; pools that were not asked for keep what they had.
     function merge(answer, job) {
         const keys = ['pools', 'datasets', 'devices', 'errors'];
@@ -190,11 +199,15 @@ function createZFSMInventoryController(options) {
         const data = job.stored ? {cmd: 'inventory', stored: '1'} : job.pools ? {cmd: 'inventory', pools: job.pools} : {cmd: 'inventory'};
         const asked = job.stored ? [] : job.pools || Object.keys(inventory?.pools || {});
         const requestedGeneration = configGeneration;
+        // Pools whose snapshots did not arrive yet: they are not read completely.
+        const unfinished = new Set();
+        const drop = () => unfinished.forEach(pool => live.delete(pool));
         for (const pool of asked) attempted.set(pool, Date.now());
         if (!job.stored) options.started(asked);
         const failed = function(message) {
             if (stopped) return;
             for (const pool of asked) live.delete(pool);
+            drop();
             if (!inventory) unanswered = true;
             options.failed(asked, message + ' Existing rows may be stale.');
             finish();
@@ -207,11 +220,17 @@ function createZFSMInventoryController(options) {
                 options.configChanged(config);
             }
             const stored = answer.stored === true;
+            const before = inventory;
             inventory = merge(answer, job);
+            if (!stored) for (const pool of Object.keys(answer.data.pools)) if (inventory.pools[pool]) keep(inventory, before, pool);
             for (const pool of live) if (!inventory.pools[pool]) live.delete(pool);
             const read = stored ? [] : Object.keys(answer.data.pools).filter(pool => inventory.pools[pool]);
             const pending = answer.op === 'getDatasets' && !stored ? read.slice() : [];
-            for (const pool of read) live.add(pool);
+            for (const pool of pending) unfinished.add(pool);
+            for (const pool of read) {
+                if (!unfinished.has(pool) && inventory.errors[pool]) live.delete(pool);
+                else live.add(pool);
+            }
             if (stored) {
                 for (const pool of Object.keys(inventory.pools)) {
                     const at = inventory.pools[pool].CheckedAt;
@@ -225,14 +244,15 @@ function createZFSMInventoryController(options) {
             options.render(inventory, false, {stored: stored, pools: settled});
 
             function complete() {
-                for (const pool of read) checked.set(pool, Date.now());
+                // A read with an error is no check; it still counts as an attempt for the timer.
+                for (const pool of read) (inventory.errors[pool] ? attempted : checked).set(pool, Date.now());
                 options.render(inventory, true, {stored: stored, pools: settled, checked: checked});
                 finish();
                 if (stored) opening();
             }
 
             function nextPool() {
-                if (isPaused()) { finish(); return; }
+                if (isPaused()) { drop(); finish(); return; }
                 if (!pending.length) { complete(); return; }
                 const pool = pending.shift();
                 options.progress('Reading snapshots for ' + pool + '…');
@@ -241,6 +261,9 @@ function createZFSMInventoryController(options) {
                     ['pools', 'datasets', 'devices'].forEach(key => { inventory[key][pool] = part.data[key][pool]; });
                     delete inventory.errors[pool];
                     Object.assign(inventory.errors, part.data.errors || {});
+                    keep(inventory, before, pool);
+                    unfinished.delete(pool);
+                    if (inventory.errors[pool]) live.delete(pool);
                     options.render(inventory, false, {stored: false, pools: settled});
                     nextPool();
                 }, failed);

@@ -537,7 +537,8 @@ function zfsmCreateProtection(options) {
             if(!alive()||finished)return;
             tick();
             try{
-                const fresh=await request({cmd:'protectiondata',...options.readScope?.()});if(!alive())return;
+                // Only the job state is used: no pool is named, so watching reads none.
+                const fresh=await request({cmd:'protectiondata',stored:'1'});if(!alive())return;
                 const job=(fresh?.jobs||[]).find(item=>item.id===jobId);
                 if(!job&&++misses>=5)stage.textContent='The job is not listed yet; open Jobs to follow it.';
                 if(job){misses=0;
@@ -559,18 +560,20 @@ function zfsmCreateProtection(options) {
     const removalWarning='Removing the definition does not remove snapshots, datasets or history.';
     function controlRows(type,action,listed,definition,effective){
         // The listing may be outdated: inherited periods come from the fresh preview only.
-        const {snapshot_effective:_,...d}={...listed,...(definition&&typeof definition==='object'?definition:{})},text=value=>typeof value==='string'&&value?value:null,name=text(d.name),rows=name?[['Name',name]]:[];
+        const saved=definition&&typeof definition==='object'?definition:null,{snapshot_effective:_,...d}={...listed,...saved},text=value=>typeof value==='string'&&value?value:null,name=text(d.name),rows=name?[['Name',name]]:[];
         if(type==='replication'){
             const target=text(d.target),destination=target&&d.mode==='remote'&&text(d.user)&&text(d.host)?d.user+'@'+d.host+':'+target:target;
             rows.push(['Source',text(d.source)],['Destination',destination],['Schedule',text(d.schedule)&&zfsmScheduleWords(d.schedule)],['Change',{remove:'The job is removed and will not run again',disable:'Scheduled runs stop until the job is enabled again',enable:'Scheduled runs start again'}[action]]);
         }else{
-            const creation=policyCreation({...d,enabled:true},effective),creating=!creation.startsWith('Off');
+            // Without fresh periods only the saved ones count: templates and defaults of the listing may be old.
+            const own=saved||d,periods=effective||Object.fromEntries(Object.entries(own.effective||own).filter(([,v])=>v!==null&&v!==undefined&&v!==''));
+            const creation=policyCreation({...d,enabled:true},periods),creating=!creation.startsWith('Off');
             // A scheduled check with autosnap on deletes only after it created a snapshot (zfsmSanoidExecute), so with no periods it deletes nothing.
             const deleting=onOff(policyValue(d,'autoprune'))==='On'&&(creating||onOff(policyValue(d,'autosnap'))==='Off');
             const what=creating&&deleting?'Scheduled snapshots and deletion of old snapshots':creating?'Scheduled snapshots':deleting?'Deletion of old snapshots':'Scheduled policy checks',one=deleting&&!creating;
             rows.push(['Dataset',text(d.dataset)],['Scope',policyScope(d)]);
             if(d.exclusions?.length)rows.push(['Excluded datasets',d.exclusions.join(', ')]);
-            rows.push(['Snapshot creation',creation],['Retention',policyWindows(d,effective).join(', ')||'Inherited / off'],['Old snapshot deletion',policyDeletion(action==='enable'?{...d,enabled:true}:d,effective)],['Change',{remove:'The policy is removed and will not run again',disable:what+(one?' stops':' stop')+' until the policy is enabled again',enable:what+(one?' starts':' start')+' again'}[action]]);
+            rows.push(['Snapshot creation',creation],['Retention',policyWindows(d,periods).join(', ')||'Inherited / off'],['Old snapshot deletion',policyDeletion(action==='enable'?{...d,enabled:true}:d,periods)],['Change',{remove:'The policy is removed and will not run again',disable:what+(one?' stops':' stop')+' until the policy is enabled again',enable:what+(one?' starts':' start')+' again'}[action]]);
         }
         return rows;
     }
@@ -586,7 +589,7 @@ function zfsmCreateProtection(options) {
         const preview=btn('Preview ownership transfer',async()=>{e.errors.replaceChildren();const policy=type.value==='policy';if(!fields[policy?'dataset':'source'].value||(!policy&&!fields.target.value)){notice(e.errors,policy?'Choose the dataset to manage.':'Choose source and destination datasets.',true);return;}if(!fields.schedule.value.trim()){notice(e.errors,'Enter an explicit schedule for the Managed definition.',true);return;}if(!policy&&fields.mode.value==='remote'&&(!fields.host.value||!fields.credential.value)){notice(e.errors,'Remote host and trusted credential reference are required.',true);return;}const input={enabled:'0'};for(const [name,control]of Object.entries(fields))input[name]=control.type==='checkbox'?(control.checked?'1':'0'):name==='exclusions'?control.value.split(/\r?\n/).map(v=>v.trim()).filter(Boolean):control.value;if(policy)input.autoprune='0';const version=e.revision;preview.disabled=true;try{const p=await request({cmd:'protectionexternalpreview',id:source.id,type:type.value,data:input});if(dialog!==e.host||version!==e.revision)return;e.review.replaceChildren();reviewedSave(e,p,'protectionexternaltransfer','Create disabled Managed '+(policy?'policy':'replication'));}catch(error){if(dialog===e.host&&version===e.revision)notice(e.errors,error.message,true);}finally{preview.disabled=false;}});e.buttons.append(preview);draw();(type.focus?type:fields.dataset||fields.source).focus();
     }
     async function availability(){detection=await request({cmd:'protectiondetect'});options.onAvailability?.(Boolean(detection.visible&&detection.compatible),detection);return detection;}
-    async function render(next=screen,explicit=false){screen=Object.hasOwn(labels,next)?next:'overview';const revision=++generation;root.replaceChildren(el('p','Loading Data Protection…'));try{if(explicit&&screen!=='settings'){await options.refreshPools?.();if(stopped||revision!==generation)return;}await availability();if(stopped||revision!==generation)return;if(detection.visible&&detection.compatible)data=await request({cmd:'protectiondata',...(explicit&&screen!=='settings'?{}:options.readScope?.())});else{data=null;screen='settings';}if(stopped||revision!==generation)return;root.replaceChildren();
+    async function render(next=screen,explicit=false){screen=Object.hasOwn(labels,next)?next:'overview';const revision=++generation;root.replaceChildren(el('p','Loading Data Protection…'));try{if(explicit&&screen!=='settings'){await options.refreshPools?.();if(stopped||revision!==generation)return;}await availability();if(stopped||revision!==generation)return;if(detection.visible&&detection.compatible)data=await request({cmd:'protectiondata',...(screen==='settings'?{stored:'1'}:explicit?{}:options.readScope?.())});else{data=null;screen='settings';}if(stopped||revision!==generation)return;root.replaceChildren();
             if(!options.embeddedNavigation){const nav=el('nav',undefined,'zfsm-tabs');nav.setAttribute('aria-label','Data Protection sections');for(const [key,label]of Object.entries(labels)){if(key!=='settings'&&!(detection.visible&&detection.compatible))continue;const b=btn(label,()=>render(key));b.dataset.protectionScreen=key;b.setAttribute('aria-current',key===screen?'page':'false');nav.append(b);}root.append(nav);}const host=el('section',undefined,'zfsm-protection-body');root.append(host);({overview,policies,replication:replications,jobs,settings})[screen](host);if(data)for(const message of [...data.issues,...data.scheduler.issues])notice(host,message,true);
         }catch(e){if(!stopped&&revision===generation){root.replaceChildren();notice(root,e.message,true);root.append(btn('Retry detection',()=>render('settings')));options.onAvailability?.(Boolean(detection?.visible&&detection?.compatible),detection);}}}
     return {render,refresh:()=>render(screen,true),availability,select:(type,id)=>{if(Object.hasOwn(selected,type))selected[type]=id;},leave:()=>{generation++;close();},stop:()=>{stopped=true;generation++;close();}};

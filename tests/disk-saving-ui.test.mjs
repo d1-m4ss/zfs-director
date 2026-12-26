@@ -27,6 +27,7 @@ async function setup({hdd=0,ssd=30,ages={tank:5000,vault:7200},query='?pool=vaul
    const age=isStored?state.ages[name]:0,known=age!==null&&age!==undefined;
    data.pools[name]={Health:state.health?.[name]||'ONLINE',Size:1000,Used:100,Media:media[name],MountPoint:known?'/mnt/'+name:'',Snapshots:known?1:null,CheckedAt:known?NOW-age:null};
    data.datasets[name]=known?tree(name,state.guids[name]):{};data.pools[name].Guid=state.guids[name];
+   if(!isStored&&state.broken?.[name]){data.errors[name]=state.broken[name]+' ';data.datasets[name]={name,type:'filesystem',mountpoint:'none',child:{},directories:[],snapshots:[],total_snapshots:0,_error:state.broken[name]};Object.assign(data.pools[name],{MountPoint:'none',Snapshots:0,CheckedAt:null});}
    if(known&&retained&&name==='vault')data.datasets[name].directories=[RETAINED];data.devices[name]=name+'-disk';
   }
   return data;
@@ -39,8 +40,10 @@ async function setup({hdd=0,ssd=30,ages={tank:5000,vault:7200},query='?pool=vaul
    const all=Object.keys(state.ages),names=fields.pools?fields.pools.filter(name=>all.includes(name)):all;
    if(fields.stored)return {op:'getAll',stored:true,now:NOW,data:answer(all,true)};
    for(const name of names)state.ages[name]=0;
-   return {op:'getAll',now:NOW,data:answer(names,false),...(fields.pools?{imported:Object.fromEntries(all.map(name=>[name,{Health:'ONLINE',Size:1000,Used:100,Guid:state.guids[name]}]))}:{})};
+   const data=answer(names,false);if(state.part)for(const name of names){if(data.datasets[name].snapshots)data.datasets[name].snapshots=[];data.pools[name].Snapshots=null;}
+   return {op:state.part?'getDatasets':'getAll',now:NOW,data,...(fields.pools?{imported:Object.fromEntries(all.map(name=>[name,{Health:'ONLINE',Size:1000,Used:100,Guid:state.guids[name]}]))}:{})};
   }
+  if(fields.cmd==='inventorysnapshots'&&state.part){await state.part(fields.pool);return {op:'getAll',now:NOW,data:answer([fields.pool],false)};}
   if(fields.cmd==='pooldiagnostics')throw Error('unavailable');
   if(fields.cmd==='conversionjobs')return {jobs:structuredClone(jobs),worker_running:true,counts:{active:jobs.filter(j=>['queued','running'].includes(j.state)).length}};
   if(fields.cmd==='getdatasetproperties'){const pool=fields.zdataset.split('/')[0];return {...tree(pool,state.guids[pool]),_sources:{}};}
@@ -480,7 +483,7 @@ async function protectionScreen(section,extra={}){
   protectiondetect:()=>({installed:true,enabled:true,compatible:true,visible:true,state:'healthy',issues:[],sanoid:{},syncoid:{},configuration_status:{}}),
   protectiondata:()=>({datasets:[{name:'tank',guid:'2'},...(read()?[{name:'vault',guid:'3'},{name:'vault/data',guid:'31'}]:[])],unchecked:read()?[]:['vault'],stored:[],
    policies:[definitions.policy],replications:[definitions.replication],templates:{},jobs:[],credentials:[],issues:[],scheduler:{external:[],issues:[]},snapshot_defaults:{}}),
-  protectionpolicypreview:()=>({preview_id:'p',token:'t',review:{}})}});
+  protectionpolicypreview:()=>({preview_id:'p',token:'t',review:{}}),...extra.answers}});
  return x;
 }
 const dialog=x=>x.root.querySelector('dialog[open]');
@@ -685,10 +688,102 @@ test('expiry keeps the focused control, or its tab when it is gone, and takes no
  }
 });
 
-test('Refresh on the Settings screen asks only for the pools already read',async()=>{
- const x=await protectionScreen('settings');try{
-  await x.click('[aria-label=Refresh]');
-  assert.deepEqual(x.calls.filter(c=>c.cmd==='protectiondata').at(-1),{cmd:'protectiondata',stored:'1',pools:[]});
-  assert.deepEqual(x.reads('vault'),[]);
+test('Settings shows no datasets: opening, recheck and Refresh there name no pool to read',async()=>{
+ const x=await protectionScreen('datasets');try{
+  await x.click('[data-pool=vault]');
+  const asked=()=>x.calls.filter(c=>c.cmd==='protectiondata'),bare={cmd:'protectiondata',stored:'1'};
+  x.byText('Refresh pool').click();await settle();assert.ok(fresh(x));
+  await x.click('[data-section=settings]');assert.deepEqual(asked().at(-1),bare,'open');
+  x.byText('Recheck Sanoid / Syncoid').click();await settle();assert.equal(asked().length,2);assert.deepEqual(asked().at(-1),bare,'recheck');
+  await x.click('[aria-label=Refresh]');assert.equal(asked().length,3);assert.deepEqual(asked().at(-1),bare,'Refresh');
+  assert.equal(x.reads('vault').filter(c=>c.cmd==='inventory').length,1,'only the Refresh pool above');
+  await x.click('[data-section=protection]');assert.deepEqual(asked().at(-1),{...bare,pools:['vault']},'another section gets its own listing');
+ }finally{x.close();}
+});
+
+test('watching a run asks for job states only, no dataset of a pool read before',async()=>{
+ const x=await protectionScreen('datasets',{answers:{protectionrunpreview:()=>({preview_id:'p',token:'t',review:{}}),protectionrun:()=>({job:{id:'j1'}})}});try{
+  await x.click('[data-pool=vault]');
+  x.byText('Refresh pool').click();await settle();
+  await x.click('[data-section=replication]');x.byText('Run now').click();await settle();inDialog(x,'Run reviewed job').click();await settle();
+  const before=x.calls.length;
+  for(const ms of [1000,2000]){const found=[...x.timers].find(([,t])=>t.ms===ms);assert.ok(found,'poll after '+ms);x.timers.delete(found[0]);found[1].fn();await settle();}
+  assert.deepEqual(x.calls.slice(before).filter(c=>c.cmd==='protectiondata'),[{cmd:'protectiondata',stored:'1'},{cmd:'protectiondata',stored:'1'}]);
+ }finally{x.close();}
+});
+
+// A failed or unfinished live read must not stand in front of the last good result.
+const collapseExpand=async x=>{await x.click('[data-collapse-toggle]');await x.click('[data-collapse-toggle]');};
+const snapshotRows=async x=>{await x.click('[data-tab=snapshots]');return x.root.querySelectorAll('.zfsm-snapshot-table tbody tr').length;};
+
+test('a pool whose live read answered an error takes the stored result again',async()=>{
+ const x=await setup({ssd:0,query:'?pool=vault',collapsible:true});try{
+  x.state.broken={vault:'dataset read failed'};x.byText('Refresh pool').click();await settle();
+  assert.match(x.status(),/^Stale data.*dataset read failed/);
+  x.state.ages.vault=120;await collapseExpand(x);
+  assert.match(x.status(),/^Last checked 2 min ago/);assert.ok(x.notice());
+ }finally{x.close();}
+});
+
+test('a failed live read keeps the datasets shown before, as stale',async()=>{
+ const x=await setup({ssd:0,query:'?pool=vault'});try{
+  x.state.broken={vault:'dataset read failed'};x.byText('Refresh pool').click();await settle();
+  assert.ok(x.root.querySelector('[data-node="vault/data"]'),'previous datasets stay');
+  assert.match(x.status(),/^Stale data.*dataset read failed/);
+  assert.equal(x.root.querySelector('[data-section=create]').disabled,true);
+  assert.equal(await snapshotRows(x),1,'previous snapshots stay');
+  await x.click('[data-node="vault/data"]');await x.click('[data-tab=actions]');
+  for(const label of mutations)assert.equal(disabled(x,label),true,label);
+  assert.deepEqual([...x.root.querySelectorAll('.zfsm-pool-button')].map(b=>b.dataset.pool),['tank','vault']);
+  assert.equal(x.reads('vault').filter(c=>c.cmd==='inventory').length,1);
+ }finally{x.close();}
+});
+
+test('a failed live read of a recreated pool keeps nothing of the old one',async()=>{
+ const x=await setup({ssd:0,query:'?pool=vault'});try{
+  x.state.guids.vault='9';x.state.broken={vault:'dataset read failed'};x.byText('Refresh pool').click();await settle();
+  assert.equal(x.root.querySelector('[data-node="vault/data"]'),null);assert.match(x.status(),/dataset read failed/);
+ }finally{x.close();}
+});
+
+test('a progressive read whose second phase answers an error keeps what was shown before the read',async()=>{
+ const x=await setup({ssd:0,query:'?pool=vault'});try{
+  x.state.part=()=>{x.state.broken={vault:'snapshot phase failed'};};x.byText('Refresh pool').click();await settle();
+  assert.ok(x.root.querySelector('[data-node="vault/data"]'));assert.equal(await snapshotRows(x),1);
+  assert.match(x.status(),/snapshot phase failed/);assert.equal(x.root.querySelector('[data-section=create]').disabled,true);
+ }finally{x.close();}
+});
+
+test('snapshots that never arrived do not keep a pool current after a failed first load',async()=>{
+ const x=await setup({ssd:0,query:'?pool=vault',collapsible:true,failStored:true});try{
+  x.state.part=()=>{throw Error('simulated timeout');};await x.click('[aria-label=Refresh]');
+  x.state.failStored=false;x.state.ages.vault=120;await collapseExpand(x);
+  assert.equal(await snapshotRows(x),1,'the stored result replaced the half read tree');
+ }finally{x.close();}
+});
+
+test('snapshots skipped by collapsing do not keep a pool current after a failed first load',async()=>{
+ const x=await setup({ssd:0,query:'?pool=vault',collapsible:true,failStored:true});try{
+  let release;const held=new Promise(resolve=>release=resolve);x.state.part=()=>held;
+  await x.click('[aria-label=Refresh]');await x.click('[data-collapse-toggle]');release();await settle();
+  assert.deepEqual(x.calls.filter(c=>c.cmd==='inventorysnapshots').map(c=>c.pool),['tank']);
+  x.state.failStored=false;x.state.ages.vault=120;await x.click('[data-collapse-toggle]');
+  assert.equal(await snapshotRows(x),1);
+ }finally{x.close();}
+});
+
+test('a pool that answered an error is not read again at once by its timer',async()=>{
+ const x=await setup({hdd:300,ssd:0,query:'?pool=vault',failStored:true});try{
+  x.state.broken={vault:'dataset read failed'};await x.click('[aria-label=Refresh]');
+  for(const timer of x.timers.values())assert.ok(timer.ms>1000,'waits '+timer.ms);
+ }finally{x.close();}
+});
+
+test('the status does not keep the age of a result the server no longer has',async()=>{
+ const x=await setup({ssd:0,query:'?pool=vault',collapsible:true});try{
+  await x.click('[data-pool=tank]');await x.click('[aria-label=Refresh]');await x.click('[data-pool=vault]');
+  assert.match(x.status(),/^Last checked 2 h ago/,'a refresh of one pool keeps the age of the others');
+  x.state.ages.vault=null;await collapseExpand(x);
+  assert.ok(x.root.querySelector('.zfsm-unchecked'));assert.equal(x.status(),'Not checked yet');
  }finally{x.close();}
 });

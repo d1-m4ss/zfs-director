@@ -26,16 +26,40 @@ function zfsmInventoryFile(string $directory, string $guid): ?string {
     return preg_match('/^[1-9][0-9]{0,19}$/D', $guid) ? $directory.'/'.$guid.'.json.gz' : null;
 }
 
+/** A slow read that started earlier must not replace a newer result (the file time is the read time). */
+function zfsmInventoryOutdated(string $file, int $checked_at): bool {
+    clearstatcache(true, $file);
+    // A record dated in the future comes from a clock that was ahead; it must not block the new read.
+    return is_file($file) && !is_link($file) && filemtime($file) > $checked_at && filemtime($file) <= time();
+}
+
+/** Age check and rename as one step. A lock that is not free within a second leaves the previous record. */
+function zfsmPublishInventory(string $directory, string $temporary, string $file, int $checked_at): bool {
+    $path = $directory.'/publish.lock';
+    clearstatcache(true, $path);
+    if (is_link($path)) return false;
+    $lock = @fopen($path, 'c');
+    if (!$lock) return false;
+    try {
+        chmod($path, 0600);
+        for ($attempt = 0; !@flock($lock, LOCK_EX | LOCK_NB); $attempt++) {
+            if ($attempt >= 50) return false;
+            usleep(20000);
+        }
+        return !zfsmInventoryOutdated($file, $checked_at) && @rename($temporary, $file);
+    } finally {
+        fclose($lock);
+    }
+}
+
 /** Keeps a complete result of one pool. A result that cannot be kept leaves the previous one in place. */
 function zfsmStoreInventory(string $pool, string $guid, int $checked_at, array $data): bool {
     try {
         $directory = zfsmInventoryDirectory();
         $file = $directory === null || !function_exists('gzencode') ? null : zfsmInventoryFile($directory, $guid);
         if ($file === null) return false;
-        // A slow read that started earlier must not replace a newer result (the file time is the read time).
-        clearstatcache(true, $file);
-        // A record dated in the future comes from a clock that was ahead; it must not block the new read.
-        if (is_file($file) && !is_link($file) && filemtime($file) > $checked_at && filemtime($file) <= time()) return false;
+        // Cheap check first; it is repeated under the lock.
+        if (zfsmInventoryOutdated($file, $checked_at)) return false;
         $json = json_encode(['schema'=>1, 'pool'=>$pool, 'guid'=>$guid, 'boot_id'=>zfsmBootId(), 'checked_at'=>$checked_at] + $data, JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
         // 100000 snapshots are about 25 MB of JSON and 2 MB compressed.
         $limit = $GLOBALS['zfsm_inventory_store_limit'] ?? 134217728;
@@ -50,8 +74,8 @@ function zfsmStoreInventory(string $pool, string $guid, int $checked_at, array $
         chmod($temporary, 0600);
         $written = fwrite($handle, $compressed) === strlen($compressed);
         $written = fclose($handle) && $written;
-        if (!$written || !@rename($temporary, $file)) { @unlink($temporary); return false; }
-        @touch($file, $checked_at);
+        // The read time is set before the record is visible.
+        if (!$written || !@touch($temporary, $checked_at) || !zfsmPublishInventory($directory, $temporary, $file, $checked_at)) { @unlink($temporary); return false; }
         return true;
     } catch (Throwable $error) {
         error_log('ZFS Director: the inventory result was not stored');

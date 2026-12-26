@@ -984,7 +984,7 @@ function zfsmCreateWorkspace(options) {
             if(!data.pools[name]||data.errors?.[name])livePools.delete(name);
             else if(complete){livePools.add(name);liveAt.set(name,Date.now());lastSuccess.set(name,date(new Date()));generations.set(name,(generations.get(name)||0)+1);}
         }
-        if(complete){progressMessage='';for(const [name,time] of info.checked)lastChecked.set(name,time);}
+        if(complete){progressMessage='';for(const name of lastChecked.keys())if(!info.checked.has(name))lastChecked.delete(name);for(const [name,time] of info.checked)lastChecked.set(name,time);}
         if(!data.pools[pool]){pool=Object.keys(data.pools)[0]||'';selection=pool;}
         // A link or a saved selection in a pool not read yet waits for its datasets.
         if(pool&&!selected()&&!(unchecked(pool)&&!selectionIdentity&&selection.startsWith(pool+'/')))selection=pool;

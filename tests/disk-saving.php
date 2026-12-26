@@ -185,6 +185,38 @@ check('an older result never replaces a newer one and abandoned temporary files 
     zfsmPruneStoredInventory(['111']);
     same([RECORDS.'/111.json.gz.bbbbbbbbbbbb.tmp'], glob(RECORDS.'/*.tmp'));
 });
+// Stands for a newer read that finishes while an older one is still encoding, after its early check.
+final class NewerRead implements JsonSerializable {
+    public function __construct(private int $at) {}
+    public function jsonSerialize(): mixed { same(true, zfsmStoreInventory('vault', '111', $this->at, ['datasets'=>['name'=>'vault', 'child'=>[], 'snapshots'=>[['name'=>'vault@newer']]]])); return 1; }
+}
+check('a newer result stored during encoding is not replaced, and nothing is left behind', function () {
+    reset_records();
+    $now = time();
+    same(false, zfsmStoreInventory('vault', '111', $now - 20, ['datasets'=>['name'=>'vault', 'snapshots'=>[['name'=>'vault@older']]], 'hook'=>new NewerRead($now - 10)]));
+    same('vault@newer', zfsmStoredPoolRecord('vault', '111')['datasets']['snapshots'][0]['name']);
+    clearstatcache(); same($now - 10, filemtime(RECORDS.'/111.json.gz'));
+    same([], glob(RECORDS.'/*.tmp'));
+});
+check('a result is published only under a private lock, which pruning keeps', function () {
+    reset_records();
+    $data = fn($label) => ['datasets'=>['name'=>'vault', 'child'=>[], 'snapshots'=>[['name'=>"vault@$label"]]]];
+    $now = time(); $lock = RECORDS.'/publish.lock';
+    same(true, zfsmStoreInventory('vault', '111', $now - 30, $data('first')));
+    clearstatcache(); same(0600, fileperms($lock) & 0777);
+    zfsmPruneStoredInventory(['111']); zfsmPruneStoredInventory([]); same(true, is_file($lock));
+    same(true, zfsmStoreInventory('vault', '111', $now - 30, $data('first')));
+    // php-wasm does not enforce flock between handles: only a lock that cannot be opened is checked here.
+    unlink($lock); mkdir($lock);
+    same(false, zfsmStoreInventory('vault', '111', $now - 20, $data('blocked')));
+    rmdir($lock);
+    file_put_contents('/lock-target', 'x'); symlink('/lock-target', $lock);
+    same(false, zfsmStoreInventory('vault', '111', $now - 10, $data('linked')));
+    same('x', file_get_contents('/lock-target'));
+    same('vault@first', zfsmStoredPoolRecord('vault', '111')['datasets']['snapshots'][0]['name']);
+    same([], glob(RECORDS.'/*.tmp'));
+    unlink($lock);
+});
 check('a result dated in the future blocks nothing and is not shown as checked', function () {
     reset_records();
     $data = fn($label) => ['datasets'=>['name'=>'vault', 'child'=>[], 'snapshots'=>[['name'=>"vault@$label"]]], 'mountpoint'=>'', 'snapshots'=>1];

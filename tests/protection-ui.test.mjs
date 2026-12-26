@@ -692,8 +692,19 @@ test('control review states the retention of the fresh preview, not the one of t
  for(const [effective,retention]of [[fresh,'30 days (daily)'],[null,'Inherited / off'],[undefined,'Inherited / off']]){
   const warning='Effective snapshot periods could not be calculated.',definition={id:'abc',name:'Data',dataset:'cache/a',enabled:true,autosnap:true,autoprune:true,schedule:'* * * * *',use_template:'gone'};
   const t=await mount(true,fx=>fx.cmd==='protectioncontrolpreview'?{preview_id:'d'.repeat(32),token:'t',review:{type:'definition_control',definition,...(effective===undefined?{}:{snapshot_effective:effective}),warnings:effective?[removal]:[removal,warning]}}:undefined);
-  try{Object.assign(t.data.policies[0],{snapshot_effective:stale,hourly:undefined,daily:undefined,use_template:'gone'});await t.app.render('policies');click(t.root.querySelector('[data-policy-id=abc]'),'Disable');await wait();const dlg=t.root.querySelector('dialog');
-   assert.equal(detailValue(dlg,'Retention'),retention);assert.doesNotMatch(detailValue(dlg,'Old snapshot deletion'),/24 hours|7 days/);assert.doesNotMatch(detailValue(dlg,'Snapshot creation'),/Hourly/i);assert.equal(readable(dlg).includes(warning),!effective);
+  try{Object.assign(t.data.policies[0],{snapshot_effective:stale,hourly:undefined,daily:undefined,use_template:'gone'});Object.assign(t.data,{snapshot_defaults:{hourly:48,daily:90,hourly_min:0,daily_hour:1,daily_min:0},templates:{default:{monthly:6},gone:{...stale,weekly:4}}});await t.app.render('policies');click(t.root.querySelector('[data-policy-id=abc]'),'Disable');await wait();const dlg=t.root.querySelector('dialog');
+   assert.equal(detailValue(dlg,'Retention'),retention);assert.doesNotMatch(detailValue(dlg,'Old snapshot deletion'),/24 hours|7 days|48 hours|90 days|weeks|31 days/);assert.doesNotMatch(detailValue(dlg,'Snapshot creation'),/Hourly|Daily at 01|Weekly|Monthly/i);
+   if(!effective){assert.equal(detailValue(dlg,'Snapshot creation'),'Uses inherited periods — check defaults');assert.match(detailValue(dlg,'Old snapshot deletion'),/^On — use inherited retention periods/);}assert.equal(readable(dlg).includes(warning),!effective);
+  }finally{t.app.stop();t.w.close();}
+ }
+});
+test('control review without fresh periods says inherited for every action, also with some periods saved',async()=>{
+ for(const action of ['enable','disable','remove'])for(const [saved,retention,deletion]of [[{},'Inherited / off',/^On — use inherited retention periods/],[{hourly:'0',daily:'14'},'14 days (daily)',/^On — delete expired snapshots after 14 days/]]){
+  const definition={id:'abc',name:'Data',dataset:'cache/a',enabled:action!=='enable',autosnap:true,autoprune:true,schedule:'* * * * *',use_template:'gone',...saved};
+  const t=await mount(true,fx=>fx.cmd==='protectioncontrolpreview'?{preview_id:'d'.repeat(32),token:'t',review:{type:'definition_control',definition,snapshot_effective:null,warnings:[removal]}}:undefined);
+  try{Object.assign(t.data,{snapshot_defaults:{hourly:48,monthly:6},templates:{gone:{weekly:4}}});Object.assign(t.data.policies[0],{enabled:action!=='enable',hourly:undefined,daily:undefined,use_template:'gone'});await t.app.render('policies');click(t.root.querySelector('[data-policy-id=abc]'),{enable:'Enable',disable:'Disable',remove:'Remove policy'}[action]);await wait();const dlg=t.root.querySelector('dialog');
+   assert.equal(detailValue(dlg,'Retention'),retention);assert.match(detailValue(dlg,'Old snapshot deletion'),deletion);assert.doesNotMatch(detailValue(dlg,'Snapshot creation'),/^Off|Hourly|Weekly|Monthly/);assert.doesNotMatch(readable(dlg),/48 hours|4 weeks|delete nothing/);
+   assert.match(detailValue(dlg,'Change'),action==='remove'?/removed/:/Scheduled snapshots and deletion of old snapshots/);
   }finally{t.app.stop();t.w.close();}
  }
 });
