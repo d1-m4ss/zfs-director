@@ -156,6 +156,7 @@ def slow_start_answers_in_time():
     assert 9 <= took < 12, took
     assert not a['failed'] and 'still starting' in a['succeeded']['services'] and a['services']['state'] == 'starting' and a['services']['code'] is None, a
     wait(lambda: not pending.exists(), 'detached completion'); activated(); assert not (runtime / 'activation-starting.json').exists()
+    assert not list(runtime.glob('.resume-*')), list(runtime.glob('.resume-*'))
 def array_start_retry_shows_starting():
     reset(THIRD + '\n'); assert hook().returncode == 1; cron.write_text('')
     write('/usr/local/sbin/update_cron', '#!/bin/bash\nsleep 3; exit 9\n', 0o755)
@@ -209,10 +210,10 @@ def late_failure_is_the_same_pause():
     pause = f'{stop.stat().st_ino}:{int(stop.stat().st_mtime)}'; since = int(stop.stat().st_mtime)
     write(runtime / 'pause-notified.json', json.dumps({'pause': pause})); write(runtime / 'pause-logged.json', json.dumps({'pause': pause, 'time': since}))
     (runtime / 'monitor.lock').mkdir(); time.sleep(1.1)
-    r = subprocess.run(['php', str(script), 'retry'], capture_output=True, text=True, timeout=60)
+    r = subprocess.run(['php', str(script), 'retry'], capture_output=True, text=True, timeout=60, umask=0o002)
     assert r.returncode == 1 and 'did not become ready' in r.stdout and not noticed(), (r.stdout, noticed())
     now = f'{stop.stat().st_ino}:{int(stop.stat().st_mtime)}'
-    assert int(stop.stat().st_mtime) == since
+    assert int(stop.stat().st_mtime) == since and (stop.stat().st_mode & 0o777) == 0o600, oct(stop.stat().st_mode)
     for name in ['pause-notified.json', 'pause-logged.json', 'activation-status.json']: assert json.loads((runtime / name).read_text())['pause'] == now, name
 def damaged_file_is_named():
     reset(''); (live / 'scripts/zfsm-worker.php').write_text('damaged'); r = hook()

@@ -330,7 +330,7 @@ function zfsmCreateWorkspace(options) {
     let resumeStep='',resumeError='';
     function serviceState(){const state=jobs.services?.state;return ['failed','recovery','maintenance','starting'].includes(state)?state:'';}
     function servicesPaused(){return ['failed','recovery','maintenance'].includes(serviceState());}
-    const STARTING='ZFS Director is starting after a reboot. Scheduled jobs run again in a few minutes.';
+    const STARTING='ZFS Director is starting. Scheduled jobs run again in a few minutes.';
     function pausedText(){const count=jobs.services.schedules;return 'ZFS Director is paused. '+(count>0?count+(count===1?' scheduled snapshot policy or replication is':' scheduled snapshot policies and replications are')+' not running.':'Background tasks are not running.');}
     // Lower case after "Reason: " only for an article; a name such as ZFS stays as delivered.
     function pausedReason(){const reason=jobs.services.reason;return typeof reason==='string'&&reason?'Reason: '+reason.replace(/^(The|A|An|This|Another) /,word=>word.toLowerCase()):'';}

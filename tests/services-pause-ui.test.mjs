@@ -10,7 +10,7 @@ const CRON='The system cron table has an entry that no plugin has saved. Directo
 const service=(state,extra={})=>({paused:!['running','starting'].includes(state),state,code:null,reason:null,since:null,schedules:5,...extra});
 const failed=(extra={})=>service('failed',{code:'external_cron',reason:CRON,...extra});
 const PAUSED='ZFS Director is paused. 5 scheduled snapshot policies and replications are not running.';
-const STARTING='ZFS Director is starting after a reboot. Scheduled jobs run again in a few minutes.';
+const STARTING='ZFS Director is starting. Scheduled jobs run again in a few minutes.';
 const HEALTHY='All 1 pool is healthy';
 
 async function setup({services,worker=false,query='?section=overview',collapsible=false}={}){

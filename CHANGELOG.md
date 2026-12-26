@@ -1,3 +1,9 @@
+### Unreleased
+
+- Snapshot File Manager ZIP jobs whose snapshot hold release transiently failed now recover their original terminal state (`completed`, `cancelled`, or `failed`) once the hold is released, rather than always ending as `failed`.
+- When activation fails after removing the pause marker, the recreated `stop` marker is now written atomically with `0600` permissions regardless of process `umask`.
+- Clicking **Start now** when activation takes longer than 10 seconds now reaps the launcher immediately (no zombie child process in PHP-FPM), and the starting notice no longer says "after a reboot" for manual or update starts.
+
 ### 2026.12.26.1
 
 Fixed: after a server reboot ZFS Director could stay paused, so scheduled snapshots and replications did not run and nothing said so. It happened when another installed plugin has its own schedule. Director now starts during boot, tries again when the array starts, and still never removes a cron entry that no plugin has saved. A ZIP that was still kept, or a job that the reboot interrupted, no longer keeps it paused; an interrupted job is shown in Jobs and is never repeated without your approval. If you are affected, installing this update starts the services at once.

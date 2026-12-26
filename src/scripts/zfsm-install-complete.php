@@ -2,11 +2,13 @@
 // Unraid calls post-hooks after saving the PLG and its registration symlink; event/started
 // retries here after array start, and the page on request, with the registration in the receipt.
 if(PHP_SAPI!=='cli')exit(2);
-$retry=in_array($argv[1]??'',['retry','resume'],true)&&!isset($argv[2]);
+$resumeToken=($argv[1]??'')==='resume'&&is_string($argv[2]??null)&&preg_match('/^[a-f0-9]{16}$/D',$argv[2])&&!isset($argv[3])?$argv[2]:null;
+$retry=($argv[1]??'')==='retry'&&!isset($argv[2])||($argv[1]??'')==='resume'&&(!isset($argv[2])||$resumeToken!==null);
 // The user watching the page needs no notification; the array start does.
 $unattended=$retry&&$argv[1]==='retry';
 if(!$retry&&(($argv[1]??'')!=='plugin'||!in_array($argv[2]??'',['install','update'],true)||!in_array($argv[3]??'',['zfs-director.plg','zfs.master.ui.plg','zfs.master.ui.local.plg'],true)||($argv[4]??'')!==''))exit(0);
 $live=dirname(__DIR__);$state='/boot/config/plugins/zfs.master.ui';$runtime='/var/tmp/zfs.master.ui/jobs';$pending=$runtime.'/install-pending.json';
+if($resumeToken!==null)register_shutdown_function(static function()use($runtime,$resumeToken){@unlink($runtime.'/.resume-'.$resumeToken);});
 if(!file_exists($pending)&&!is_link($pending))exit(0);
 $locks=[];$activationStarted=false;$code='other';$shown=null;$before=null;
 require_once $live.'/include/ZFSMServices.php';
@@ -139,6 +141,7 @@ try{
     if($now['dev']!==$pendingIdentity['dev']||$now['ino']!==$pendingIdentity['ino']||hash_file('sha256',$pending)!==$pendingHash)throw new RuntimeException('Installation receipt changed during activation');
     if(!unlink($pending))throw new RuntimeException('Unable to finalize installation receipt');
     foreach(['activation-status.json','pause-notified.json','pause-logged.json']as$file)@unlink($runtime.'/'.$file);
+    foreach(glob($runtime.'/.resume-*')?:[]as$stale)if(is_file($stale)&&!is_link($stale)&&($mt=@filemtime($stale))!==false&&time()-$mt>300)@unlink($stale);
     if($unattended||!empty($plan['boot']))zfsdLog('ZFS Director ready: background services started after boot',LOG_NOTICE);
     foreach($locks as$h){flock($h,LOCK_UN);fclose($h);}$locks=[];
     echo "ZFS Director ready: registration verified, schedules restored without duplicates, worker and monitor running.\n";
@@ -147,7 +150,7 @@ try{
     // Publish the pause before releasing config/execution locks so cron cannot
     // enqueue work in the gap after a failed activation.
     $stopped=false;$pauseRequested=false;$before??=zfsdPause();
-    if($activationStarted)try{zfsdInstallFile($pending);if(file_exists($runtime.'/stop')||is_link($runtime.'/stop'))zfsdInstallFile($runtime.'/stop');if(file_put_contents($runtime.'/stop','Installation activation requires inspection',LOCK_EX)===false)throw new RuntimeException('Cannot request pause');$pauseRequested=true;}catch(Throwable$ignored){}
+    if($activationStarted)try{zfsdInstallFile($pending);if(file_exists($runtime.'/stop')||is_link($runtime.'/stop'))zfsdInstallFile($runtime.'/stop');if(!zfsdWrite('stop','Installation activation requires inspection'))throw new RuntimeException('Cannot request pause');$pauseRequested=true;}catch(Throwable$ignored){}
     foreach($locks as$h){flock($h,LOCK_UN);fclose($h);}
     if($pauseRequested)try{zfsdInstallRun([PHP_BINARY,$live.'/scripts/zfsm-worker.php','--stop']);$stopped=true;}catch(Throwable$ignored){}
     // Rewriting the marker must not make a failed retry look like a new pause.

@@ -99,12 +99,16 @@ function zfsdResumeServices(int $seconds=10): array {
     $answer=static fn(bool $ok,string $text)=>['succeeded'=>$ok?['services'=>$text]:[],'failed'=>$ok?[]:['services'=>$text]];
     if(!zfsdServices()['paused'])return $answer(true,'Background services are running');
     if(!is_file(zfsdRuntime().'/install-pending.json'))return $answer(false,'Services were stopped for maintenance, for example an update or removal. There is no unfinished start to resume.');
+    $token=bin2hex(random_bytes(8));$marker=zfsdRuntime().'/.resume-'.$token;
+    if(!zfsdWrite('.resume-'.$token,''))return $answer(false,'Unable to start the background services');
     $pipes=[];
-    $process=@proc_open(['/usr/bin/setsid','--fork','--wait','--','/usr/bin/php',dirname(__DIR__).'/scripts/zfsm-install-complete.php','resume'],[0=>['file','/dev/null','r'],1=>['file','/dev/null','w'],2=>['file','/dev/null','w']],$pipes,null,null,['bypass_shell'=>true]);
-    if(!is_resource($process))return $answer(false,'Unable to start the background services');
+    // Detached via setsid --fork and reaped at once so a slow start (>10s) never leaves a zombie in PHP-FPM.
+    $process=@proc_open(['/usr/bin/setsid','--fork','--','/usr/bin/php',dirname(__DIR__).'/scripts/zfsm-install-complete.php','resume',$token],[0=>['file','/dev/null','r'],1=>['file','/dev/null','w'],2=>['file','/dev/null','w']],$pipes,null,null,['bypass_shell'=>true]);
+    if(!is_resource($process)||proc_close($process)!==0){@unlink($marker);return $answer(false,'Unable to start the background services');}
     $deadline=microtime(true)+$seconds;
-    while(($running=proc_get_status($process)['running'])&&microtime(true)<$deadline)usleep(200000);
-    if($running)return $answer(true,'Background services are still starting');
-    proc_close($process);$services=zfsdServices();
+    do{clearstatcache(true,$marker);if(!is_file($marker))break;usleep(200000);}while(microtime(true)<$deadline);
+    clearstatcache(true,$marker);
+    if(is_file($marker))return $answer(true,'Background services are still starting');
+    $services=zfsdServices();
     return $services['paused']?$answer(false,$services['reason']??'The services did not start. The system log has the details.'):$answer(true,'Background services are running');
 }
