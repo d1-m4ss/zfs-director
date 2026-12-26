@@ -21,8 +21,10 @@ try{
     $thisBoot=$activating?zfsmBootId():trim((string)@file_get_contents('/proc/sys/kernel/random/boot_id'));
     $workerHandles=static function($job,$name)use($activating,$neverStarted,$thisBoot): bool {
         if(!$activating&&!$neverStarted||$thisBoot===''||($job['id']??null).'.json'!==$name||($activating&&zfsmJobProblem($job)!==null))return false;
-        $boot=$job[($job['schema']??null)===7?'owner_boot':'ack_boot']??null;
-        return is_string($boot)&&$boot!==''&&($boot!==$thisBoot||$job['state']!=='running');
+        $request=($job['schema']??null)===7;$boot=$job[$request?'owner_boot':'ack_boot']??null;
+        // A scrub runs in the kernel and is only watched; a request whose web process is gone is only marked.
+        $idle=$job['state']!=='running'||($request&&($activating?!zfsmRequestJobActive($job):($job['command']??null)==='scrubpool'));
+        return is_string($boot)&&$boot!==''&&($boot!==$thisBoot||$idle);
     };
     if(!is_string($root)||!str_starts_with($root,'/')||str_contains($root,"\0")||str_contains($root,'..')||is_link($root))throw new RuntimeException('Unsafe persistent state path');
     $config=$root.'/zfs.master.ui.cfg';

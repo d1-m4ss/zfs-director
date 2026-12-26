@@ -166,6 +166,15 @@ def current_boot_queued_passes():
     for hold in [True, False]:
         rebooted([('replication', 'queued', 'now'), ('deletion', 'queued', 'now'), ('request', 'queued', 'now'), ('restore', 'queued', 'now'), ('archive', 'completed', 'now'), ('archive', 'cancelled', 'now')], hold=hold)
         activated(hook())
+SCRUB = ('request', 'running', 'now', {'command': 'scrubpool', 'type': 'maintenance', 'label': 'Pool scrub', 'source': 'tank', 'stage': 'scrubbing'})
+def scrub_and_dead_request_do_not_hold():
+    rebooted([SCRUB, ('request', 'running', 'now')]); activated(hook())
+    rebooted([SCRUB]); r = subprocess.run(['php', str(live / 'scripts/zfsm-upgrade-preflight.php'), str(state), 'install'], capture_output=True, text=True); assert r.returncode == 0, r.stderr
+def live_request_holds():
+    import fcntl
+    rebooted([('request', 'running', 'now')]); lease = runtime / 'requests/20261226-010101-000000000001.lock'
+    lease.parent.mkdir(mode=0o700, exist_ok=True); held = open(lease, 'a'); os.chmod(lease, 0o600); fcntl.flock(held, fcntl.LOCK_EX)
+    still_held('running'); held.close()
 # A collector that behaves like update_cron, then lets another plugin save its file.
 def collector(after, table=None):
     body = COLLECTOR if table is None else '#!/bin/bash\n' + table + '\n'
@@ -303,7 +312,7 @@ cases = [empty_table, partial_table, complete_table_normal_update, unknown_line_
          retry_by_event, event_without_receipt, failed_retry_notifies_once, failed_retry_without_schedules_is_silent,
          hold_unresolved, hold_resolved, hold_queued_job_keeps_preflight_reason, page_resumes, page_refuses_maintenance, hook_waits_for_a_running_completion, busy_lock_refused, status_symlink_is_not_followed,
          reboot_replication, reboot_conversion_and_deletion, reboot_restore, reboot_zip_in_retention, boot_without_hold_is_the_same,
-         current_boot_job_holds, unsound_old_journals_hold, update_uses_the_same_rule, update_gate, slow_start_answers_in_time, array_start_retry_shows_starting,
+         current_boot_job_holds, unsound_old_journals_hold, update_uses_the_same_rule, update_gate, scrub_and_dead_request_do_not_hold, live_request_holds, slow_start_answers_in_time, array_start_retry_shows_starting,
          current_boot_queued_passes, cron_saved_during_rebuild, cron_never_settles, cron_collector_fails_after_new_save,
          busy_retry_leaves_no_marker_of_its_own, late_failure_is_the_same_pause, damaged_file_is_named, failed_update_uses_activation_wording]
 failed = 0

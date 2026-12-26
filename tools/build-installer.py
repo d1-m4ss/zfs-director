@@ -250,10 +250,13 @@ old_receipt=
 if [[ -f "$installed" ]]; then old_receipt=$(cat "$installed"); fi
 if [[ ! -e "$live" && -f "$installed" && "$(cat "$installed")" == '{digest}' ]]; then restore_accepted=1; fi
 preflight() {{
-  local status=0 mode=install
+  local status=0 mode=install reason
   if [[ "$restore_accepted" == 1 ]]; then mode=accepted-boot; fi
-  ZFSM_PREFLIGHT_PASS="${{1:-strict}}" /usr/bin/php -r {upgrade_probe} -- /boot/config/plugins/zfs.master.ui "$mode" || status=$?
-  if [[ "$status" == 10 && "$restore_accepted" == 1 ]]; then hold_recovery=1; elif [[ "$status" != 0 ]]; then return "$status"; fi
+  reason=$(ZFSM_PREFLIGHT_PASS="${{1:-strict}}" /usr/bin/php -r {upgrade_probe} -- /boot/config/plugins/zfs.master.ui "$mode" 2>&1) || status=$?
+  # At boot the activation checks the jobs again, in full, and reports what really holds it.
+  if [[ "$status" == 10 && "$restore_accepted" == 1 ]]; then hold_recovery=1; return 0; fi
+  if [[ -n "$reason" ]]; then printf '%s\n' "$reason"; fi
+  return "$status"
 }}
 # Scheduled snapshot checks start every minute; the first pass lets them through and the
 # installer waits for the running one after pausing new ones (strict pass under the lock below).
