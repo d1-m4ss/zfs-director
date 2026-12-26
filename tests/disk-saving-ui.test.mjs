@@ -16,6 +16,7 @@ async function setup({hdd=0,ssd=30,ages={tank:5000,vault:7200},query='?pool=vaul
  if(hidden)Object.defineProperty(w.document,'hidden',{configurable:true,get:()=>true});
  const timers=new Map(),calls=[];let sequence=0;
  w.setTimeout=(fn,ms)=>{timers.set(++sequence,{fn,ms});return sequence;};w.clearTimeout=id=>timers.delete(id);
+ const intervals=new Map();w.setInterval=(fn,ms)=>{intervals.set(++sequence,{fn,ms});return sequence;};w.clearInterval=id=>intervals.delete(id);
  w.matchMedia=()=>({matches:false,addEventListener(){},removeEventListener(){}});w.scrollTo=()=>{};w.ResizeObserver=class{observe(){}disconnect(){}};
  w.zfsmFormatDateTime=()=>'26-12-2026 20:06';w.zfsmFormatTime=()=>'20:06';installDialogs(w);
  for(const name of ['ZFSMInventory','ZFSMForms','ZFSMSnapshots','ZFSMExplorer','ZFSMPoolView','ZFSMOverview',...(protection?['ZFSMProtection']:[]),'ZFSMWorkspace'])w.eval(readFileSync('src/frontend/'+name+'.js','utf8'));
@@ -24,7 +25,7 @@ async function setup({hdd=0,ssd=30,ages={tank:5000,vault:7200},query='?pool=vaul
   const data={pools:{},datasets:{},devices:{},errors:{}};
   for(const name of names){
    const age=isStored?state.ages[name]:0,known=age!==null&&age!==undefined;
-   data.pools[name]={Health:'ONLINE',Size:1000,Used:100,Media:media[name],MountPoint:known?'/mnt/'+name:'',Snapshots:known?1:null,CheckedAt:known?NOW-age:null};
+   data.pools[name]={Health:state.health?.[name]||'ONLINE',Size:1000,Used:100,Media:media[name],MountPoint:known?'/mnt/'+name:'',Snapshots:known?1:null,CheckedAt:known?NOW-age:null};
    data.datasets[name]=known?tree(name,state.guids[name]):{};data.pools[name].Guid=state.guids[name];
    if(known&&retained&&name==='vault')data.datasets[name].directories=[RETAINED];data.devices[name]=name+'-disk';
   }
@@ -53,7 +54,7 @@ async function setup({hdd=0,ssd=30,ages={tank:5000,vault:7200},query='?pool=vaul
  const inventory=()=>calls.filter(c=>c.cmd==='inventory');
  // Requests that would read the disks of the named pool.
  const reads=pool=>calls.filter(c=>(c.cmd==='inventory'&&!c.stored&&(!c.pools||c.pools.includes(pool)))||(c.cmd==='inventorysnapshots'&&c.pool===pool)||(c.zdataset||c.snapshot||c.directory||'').includes(pool));
- return {w,root,app,calls,state,timers,click,byText,inventory,reads,jobs,
+ return {w,root,app,calls,state,timers,intervals,click,byText,inventory,reads,jobs,
   status:()=>root.querySelector('.zfsm-refresh-status').textContent,
   notice:()=>root.querySelector('.zfsm-stored-notice'),
   async later(ms){const now=w.Date.now;w.Date.now=()=>now()+ms;},
@@ -519,5 +520,130 @@ test('a queued read dropped by collapsing leaves its pool to the stored result',
   x.state.hold=null;release();await settle();
   x.state.ages.vault=120;await x.click('[data-collapse-toggle]');
   assert.match(x.status(),/^Last checked 2 min ago/);assert.ok(x.notice());
+ }finally{x.close();}
+});
+
+// Final review before the release.
+const poll=async x=>{const found=[...x.timers].find(([,t])=>t.ms===2500);x.timers.delete(found[0]);found[1].fn();await settle();};
+const scheduled=()=>({id:'20261226-120000-000000000001',type:'replication',trigger:'schedule',source:'vault/data',target:'vault/backup',state:'running',actions:{}});
+const openSettings=async x=>{const general=x.root.querySelector('.zfsm-general-settings');general.open=true;general.dispatchEvent(new x.w.Event('toggle'));await settle();};
+
+test('saving a changed exclusion marks a solid state pool without refresh stale too',async()=>{
+ const x=await setup({ssd:0,query:'?pool=tank',answers:{saveconfig:()=>({succeeded:{config:'Saved'},failed:{}}),validatesettings:()=>({valid:true,errors:{}})}});try{
+  await x.click('[aria-label=Refresh]');assert.ok(fresh(x));
+  await x.click('[data-section=settings]');await openSettings(x);
+  const control=x.root.querySelector('[name=exclusion]');control.value='data';
+  for(const type of ['input','change'])control.dispatchEvent(new x.w.Event(type,{bubbles:true}));await settle();
+  control.closest('form').dispatchEvent(new x.w.Event('submit',{bubbles:true,cancelable:true}));await settle();
+  x.root.querySelector('[data-confirm-operation]')?.click();await settle();
+  assert.ok(x.calls.some(c=>c.cmd==='saveconfig'),'saved');
+  await x.click('[data-section=datasets]');assert.equal(fresh(x),false);assert.ok(x.notice());
+ }finally{x.close();}
+});
+
+for(const [dataset,expected] of [['vault/data',['vault/data','snapshots']],['vault/gone',['vault','snapshots']]])test('a link to '+dataset+' on a pool not checked yet is applied after Check now',async()=>{
+ const x=await setup({ssd:0,ages:{tank:10,vault:null},query:'?section=datasets&pool=vault&dataset='+dataset+'&tab=snapshots'});try{
+  x.byText('Check now').click();await settle();
+  assert.deepEqual([x.app.getState().selection,x.app.getState().tab],expected);
+ }finally{x.close();}
+});
+
+test('a scheduled job that ends under an open dialog takes the freshness away only when it is closed',async()=>{
+ const x=await readVault({jobs:[scheduled()]});try{
+  await x.click('[data-tab=actions]');await x.click('[aria-label="Take snapshot"]');
+  x.jobs[0].state='completed';await poll(x);
+  assert.ok(fresh(x),'nothing changes under the dialog');
+  await x.click('[aria-label="Close action"]');
+  assert.equal(fresh(x),false);assert.ok(x.notice());assert.deepEqual(x.reads('vault').filter(c=>c.cmd==='inventory'),[{cmd:'inventory',pools:['vault']}]);
+ }finally{x.close();}
+});
+
+test('a scheduled job that ends while its pool is read leaves the result stale, the next read is current',async()=>{
+ const x=await setup({ssd:0,jobs:[scheduled()]});try{
+  let release;x.state.hold=new Promise(resolve=>release=resolve);
+  x.byText('Refresh pool').click();await settle();
+  x.jobs[0].state='completed';await poll(x);
+  x.state.hold=null;release();await settle();
+  assert.equal(fresh(x),false);assert.ok(x.notice());
+  x.byText('Refresh pool').click();await settle();assert.ok(fresh(x));
+ }finally{x.close();}
+});
+
+test('expanding again shows the newer health of a pool this page has read',async()=>{
+ const x=await readVault({collapsible:true,query:''});try{
+  await x.click('[data-pool=vault]');x.byText('Refresh pool')?.click();await settle();
+  x.state.health={vault:'FAULTED'};await x.click('[data-collapse-toggle]');await x.click('[data-collapse-toggle]');
+  assert.ok(fresh(x),'the live tree is still the one read here');
+  await x.click('[data-section=overview]');
+  assert.deepEqual([...x.root.querySelectorAll('.zfsm-pool-state')].map(n=>n.textContent),['ONLINE','FAULTED']);
+ }finally{x.close();}
+});
+
+test('the age of the last check is updated on an idle page without requests or announcements',async()=>{
+ const x=await setup({ssd:0,collapsible:true,query:''});
+ const line=()=>x.root.querySelector('.zfsm-refresh-status');
+ const tick=()=>{for(const t of x.intervals.values())t.fn();};
+ try{
+  await x.click('[data-pool=vault]');assert.match(x.status(),/^Last checked 2 h ago/);
+  assert.deepEqual([...x.intervals.values()].map(t=>t.ms),[60000]);
+  const calls=x.calls.length;await x.later(3600000);tick();
+  assert.match(x.status(),/^Last checked 3 h ago/);assert.equal(line().getAttribute('aria-live'),'off');assert.equal(x.calls.length,calls);
+  await x.visibility(true);await x.later(3600000);tick();assert.match(x.status(),/^Last checked 3 h ago/,'hidden');
+  await x.visibility(false);assert.match(x.status(),/^Last checked 4 h ago/,'shown again');
+  await x.click('[data-collapse-toggle]');await x.later(3600000);tick();assert.match(x.status(),/^Last checked 4 h ago/,'collapsed');
+  await x.click('[data-collapse-toggle]');x.byText('Refresh pool').click();await settle();
+  assert.equal(line().getAttribute('aria-live'),null,'a new state is announced');assert.equal(x.status(),'Updated 20:06');
+  await x.later(3600000*9);x.app.stop();assert.equal(x.intervals.size,0);
+ }finally{x.close();}
+});
+
+test('Check now in the policy form says why the pool is still not read',async()=>{
+ const x=await protectionScreen('protection');try{
+  x.byText('New policy').click();await settle();
+  x.state.fail=true;inDialog(x,'Check now').click();await settle();
+  assert.match([...dialog(x).querySelectorAll('[role=alert]')].map(n=>n.textContent).join(),/^vault: .*simulated timeout/);
+  inDialog(x,'Check now').click();await settle();assert.equal(dialog(x).querySelectorAll('[role=alert]').length,1,'one message');
+  x.state.fail=false;inDialog(x,'Check now').click();await settle();assert.equal(dialog(x).querySelectorAll('[role=alert]').length,0);
+ }finally{x.close();}
+});
+
+test('automatic refresh goes on after the browser clock went back',async()=>{
+ const x=await setup();try{
+  const count=x.inventory().length;await x.later(-3600000);await x.fire();
+  assert.equal(x.inventory().length,count+1);assert.deepEqual(x.inventory().at(-1),{cmd:'inventory',pools:['tank']});
+  for(const timer of x.timers.values())assert.ok(timer.ms<=30000,'wait '+timer.ms);
+ }finally{x.close();}
+});
+
+const focused=x=>{const a=x.w.document.activeElement;return a.dataset.tab||a.getAttribute('aria-label')||a.textContent||a.tagName;};
+
+test('focus stays in the panel after Refresh pool and Check now',async()=>{
+ const x=await setup({ssd:0});try{
+  const button=x.byText('Refresh pool');button.focus();button.click();await settle();
+  assert.equal(focused(x),'overview');
+ }finally{x.close();}
+ const y=await setup({ssd:0,ages:{tank:10,vault:null}});try{
+  let release;y.state.hold=new Promise(resolve=>release=resolve);
+  const button=y.byText('Check now');button.focus();button.click();await settle();
+  assert.ok(y.w.document.activeElement.closest('.zfsm-unchecked'),'while reading: '+focused(y));
+  y.state.hold=null;release();await settle();assert.equal(focused(y),'overview');
+ }finally{y.close();}
+});
+
+test('expiry keeps the focused control, or its tab when it is gone, and takes no focus from elsewhere',async()=>{
+ for(const [tab,pick,expected] of [['actions',x=>x.root.querySelector('[aria-label="Take snapshot"]'),'actions'],['overview',x=>x.root.querySelector('[data-pool=tank]'),null],['overview',x=>x.root.querySelector('[aria-label=Theme]'),'Theme']]){
+  const x=await readVault();try{
+   await x.click('[data-tab='+tab+']');const control=pick(x);control.focus();const before=focused(x);
+   await x.later(601000);await x.fire();assert.equal(fresh(x),false);
+   assert.equal(focused(x),expected||before);
+  }finally{x.close();}
+ }
+});
+
+test('Refresh on the Settings screen asks only for the pools already read',async()=>{
+ const x=await protectionScreen('settings');try{
+  await x.click('[aria-label=Refresh]');
+  assert.deepEqual(x.calls.filter(c=>c.cmd==='protectiondata').at(-1),{cmd:'protectiondata',stored:'1',pools:[]});
+  assert.deepEqual(x.reads('vault'),[]);
  }finally{x.close();}
 });

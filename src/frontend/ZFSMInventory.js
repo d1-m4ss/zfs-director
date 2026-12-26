@@ -20,7 +20,11 @@ function createZFSMInventoryController(options) {
     const group = name => inventory.pools[name]?.Media === 'ssd' ? 'ssd' : 'hdd';
     const interval = name => Math.max(0, Number(config['refresh_' + name]) || 0) * 1000;
     const members = name => Object.keys(inventory?.pools || {}).filter(pool => group(pool) === name);
-    const dueAt = pool => Math.max(checked.get(pool) ?? 0, attempted.get(pool) ?? 0) + interval(group(pool));
+    // A time from the future means the browser clock went back: the pool is due now.
+    const dueAt = pool => {
+        const last = Math.max(checked.get(pool) ?? 0, attempted.get(pool) ?? 0);
+        return last > Date.now() + 999 ? Date.now() : last + interval(group(pool));
+    };
     // Timers are rounded to whole seconds, so a pool may fire a moment early.
     const due = name => interval(name) ? members(name).filter(pool => dueAt(pool) <= Date.now() + 999) : [];
 
@@ -154,7 +158,9 @@ function createZFSMInventoryController(options) {
             for (const pool of Object.keys(merged.pools)) {
                 if (recreated(inventory?.pools[pool], merged.pools[pool])) live.delete(pool);
                 if (!live.has(pool) || !inventory?.pools[pool]) continue;
-                merged.pools[pool] = Object.assign({}, merged.pools[pool], inventory.pools[pool]);
+                // Health and capacity come from this answer, the tree from the read of this page.
+                const {Health, Size, Used, Free} = merged.pools[pool];
+                merged.pools[pool] = Object.assign({}, merged.pools[pool], inventory.pools[pool], {Health, Size, Used, Free});
                 for (const key of ['datasets', 'devices']) merged[key][pool] = inventory[key][pool];
                 if (inventory.errors?.[pool]) merged.errors[pool] = inventory.errors[pool];
             }

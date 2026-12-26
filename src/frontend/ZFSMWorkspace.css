@@ -726,7 +726,6 @@ html:has(#zfsm-workspace dialog[open]), html:has(#zfsm-workspace dialog[open]) b
 /* Compact top area: pools, refresh time and the two buttons share one row, so the work panes get the height. */
 #zfsm-workspace .zfsm-topbar {display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-3) var(--space-7);margin:0 0 var(--space-4)}
 /* Pools, the refresh time and the two buttons share one row while there is room for them. */
-@container(min-width:901px){#zfsm-workspace .zfsm-topbar{flex-wrap:nowrap}}
 #zfsm-workspace .zfsm-topbar:has(>.zfsm-attention:not([hidden])){flex-wrap:wrap}
 #zfsm-workspace .zfsm-topbar>.zfsm-pools {flex:1 1 auto;margin:0;gap:var(--space-4);min-width:0}
 #zfsm-workspace .zfsm-topbar>.zfsm-pools:empty {display:none}
