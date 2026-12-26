@@ -45,6 +45,8 @@ for my $name ('zfs.master.ui', 'jobs') {
 }
 my @stop = lstat('stop');
 die "Stop marker requires inspection\n" if @stop && (!S_ISREG($stop[2]) || $stop[4] != $owner || ($stop[2] & 0022) || $stop[3] != 1);
+# Already paused: a new marker would look like a new pause without the recorded reason.
+exit 0 if @stop;
 my $temporary = '.stop-' . $$ . '-' . int(rand(1000000000));
 sysopen(my $marker, $temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600) or die "Unable to create stop marker\n";
 eval {
@@ -308,6 +310,14 @@ mkdir -p /boot/config/plugins/zfs.master.ui/protection
 exec 7>>/boot/config/plugins/zfs.master.ui/protection/config.lock
 exec 6>>/boot/config/plugins/zfs.master.ui/protection/execution.lock
 flock -n 7 && flock -n 6 || {{ echo 'ZFS Director: protection configuration or execution is busy; retry after it finishes.'; exit 1; }}
+# An activation holds these locks while it removes the pause and starts the services. One that was
+# running before we got them may have started the installed version again: do not replace it then.
+services_started() {{ echo 'ZFS Director: its background services started during this update. Run the update again.'; exit 1; }}
+[[ -f "$runtime_stop" && ! -L "$runtime_stop" ]] || services_started
+for service_lock in /var/lock/zfs.master.ui.service.lock /var/lock/zfs.master.ui.worker.lock /var/lock/zfs.master.ui.worker.policy.lock /var/lock/zfs.master.ui.worker.replication.lock /var/tmp/zfs.master.ui/jobs/monitor.lock; do
+  if [[ -L "$service_lock" || ( -e "$service_lock" && ! -f "$service_lock" ) ]]; then echo "ZFS Director: untrusted service lock: $service_lock"; exit 1; fi
+  if [[ -f "$service_lock" ]]; then exec 8>>"$service_lock"; flock -n 8 || services_started; exec 8>&-; fi
+done
 # Recheck under the mutation lock: settings may have changed during preflight.
 preflight
 mkdir -m 0700 "$stage"

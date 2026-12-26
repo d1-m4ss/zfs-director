@@ -55,11 +55,21 @@ assert not stop_marker.exists(),'a refused update must not leave the worker stop
 assert stop_log.read_text().endswith('--launch') and 'restarted' in busy.stdout,busy.stdout+busy.stderr
 assert (live/'old-code').is_file() and all(hashlib.sha256(p.read_bytes()).hexdigest()==sha for p,sha in expected.items())
 stop_log.unlink()
-stop_marker.parent.mkdir(parents=True,exist_ok=True,mode=0o700);stop_marker.write_text('maintenance\n');stop_marker.chmod(0o600)
+stop_marker.parent.mkdir(parents=True,exist_ok=True,mode=0o700);stop_marker.write_text('maintenance\n');stop_marker.chmod(0o600);os.utime(stop_marker,(1000,1000));marker=stop_marker.stat()
 holder=open(lock_path,'a');fcntl.flock(holder,fcntl.LOCK_EX|fcntl.LOCK_NB)
 kept=run();fcntl.flock(holder,fcntl.LOCK_UN);holder.close();lock_path.unlink()
 assert kept.returncode!=0 and stop_marker.is_file() and '--launch' not in stop_log.read_text(),kept.stdout+kept.stderr
-stop_marker.unlink();stop_log.unlink()
+assert (stop_marker.stat().st_ino,stop_marker.stat().st_mtime)==(marker.st_ino,marker.st_mtime),'a refused update must not make an existing pause look new'
+# An activation can finish between our stop request and our locks: the services of the
+# installed version run again, so its code must stay in place.
+worker_stub=(live/'scripts/zfsm-worker.php').read_text()
+(live/'scripts/zfsm-worker.php').write_text(worker_stub+' @unlink('+json.dumps(str(stop_marker))+');')
+raced=run();assert raced.returncode!=0 and 'started during this update' in raced.stdout and (live/'old-code').is_file() and not stop_marker.exists(),raced.stdout+raced.stderr
+(live/'scripts/zfsm-worker.php').write_text(worker_stub);stop_marker.write_text('maintenance\n');stop_marker.chmod(0o600)
+service_path=base/'var/lock/zfs.master.ui.service.lock';holder=open(service_path,'a');fcntl.flock(holder,fcntl.LOCK_EX|fcntl.LOCK_NB)
+raced=run();fcntl.flock(holder,fcntl.LOCK_UN);holder.close();service_path.unlink()
+assert raced.returncode!=0 and 'started during this update' in raced.stdout and (live/'old-code').is_file(),raced.stdout+raced.stderr
+stop_marker.unlink();stop_log.unlink();lock_path.unlink()
 
 # A kernel without required fanotify must reject the real installer before
 # stopping the old worker, taking its mutation lock, or replacing any code.

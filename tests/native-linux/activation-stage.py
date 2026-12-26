@@ -169,12 +169,14 @@ def current_boot_queued_passes():
 SCRUB = ('request', 'running', 'now', {'command': 'scrubpool', 'type': 'maintenance', 'label': 'Pool scrub', 'source': 'tank', 'stage': 'scrubbing'})
 def scrub_and_dead_request_do_not_hold():
     rebooted([SCRUB, ('request', 'running', 'now')]); activated(hook())
-    rebooted([SCRUB]); r = subprocess.run(['php', str(live / 'scripts/zfsm-upgrade-preflight.php'), str(state), 'install'], capture_output=True, text=True); assert r.returncode == 0, r.stderr
+    rebooted([SCRUB, ('request', 'running', 'now')]); r = subprocess.run(['php', str(live / 'scripts/zfsm-upgrade-preflight.php'), str(state), 'install'], capture_output=True, text=True); assert r.returncode == 0, r.stderr
 def live_request_holds():
     import fcntl
     rebooted([('request', 'running', 'now')]); lease = runtime / 'requests/20261226-010101-000000000001.lock'
     lease.parent.mkdir(mode=0o700, exist_ok=True); held = open(lease, 'a'); os.chmod(lease, 0o600); fcntl.flock(held, fcntl.LOCK_EX)
-    still_held('running'); held.close()
+    still_held('running')
+    r = subprocess.run(['php', str(live / 'scripts/zfsm-upgrade-preflight.php'), str(state), 'install'], capture_output=True, text=True); held.close()
+    assert r.returncode == 1 and 'Update paused' in r.stderr, r.stderr
 # A collector that behaves like update_cron, then lets another plugin save its file.
 def collector(after, table=None):
     body = COLLECTOR if table is None else '#!/bin/bash\n' + table + '\n'

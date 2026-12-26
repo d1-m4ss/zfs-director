@@ -8,7 +8,7 @@ $activating=($argv[2]??'')==='activate';
 $managedInstall=$activating||($argv[2]??'')==='install';
 // An update of a version whose services never started since the boot: no worker could resolve its jobs,
 // so waiting for them would lock the user out of the update. Activation then checks them in full.
-$neverStarted=($argv[2]??'')==='install'&&is_file('/var/tmp/'.basename((string)$root).'/jobs/install-pending.json');
+$neverStarted=($argv[2]??'')==='install'&&is_string($root)&&is_file('/var/tmp/'.basename((string)$root).'/jobs/install-pending.json');
 // The installer's first pass lets scheduled snapshot checks through: it pauses new ones and waits for the running one.
 $deferScheduled=getenv('ZFSM_PREFLIGHT_PASS')==='defer-scheduled';
 $requireRecovery=static function($message)use($acceptedBoot){fwrite(STDERR,'ZFS Director preflight: '.$message."\n");exit($acceptedBoot?10:1);};
@@ -19,11 +19,18 @@ try{
     // decide what is sound; anything it would skip keeps holding.
     if($activating)require_once dirname(__DIR__).'/backend/ZFSMOperations.php';
     $thisBoot=$activating?zfsmBootId():trim((string)@file_get_contents('/proc/sys/kernel/random/boot_id'));
-    $workerHandles=static function($job,$name)use($activating,$neverStarted,$thisBoot): bool {
+    // The web process of a request holds this lock until it ends.
+    $leased=static function($name)use($root): bool {
+        $file='/var/tmp/'.basename($root).'/jobs/requests/'.substr($name,0,-5).'.lock';clearstatcache(true,$file);
+        if(!file_exists($file)&&!is_link($file))return false;
+        $lock=is_link($file)?false:@fopen($file,'r');if(!$lock)return true;
+        $free=flock($lock,LOCK_EX|LOCK_NB);fclose($lock);return !$free;
+    };
+    $workerHandles=static function($job,$name)use($activating,$neverStarted,$thisBoot,$leased): bool {
         if(!$activating&&!$neverStarted||$thisBoot===''||($job['id']??null).'.json'!==$name||($activating&&zfsmJobProblem($job)!==null))return false;
         $request=($job['schema']??null)===7;$boot=$job[$request?'owner_boot':'ack_boot']??null;
         // A scrub runs in the kernel and is only watched; a request whose web process is gone is only marked.
-        $idle=$job['state']!=='running'||($request&&($activating?!zfsmRequestJobActive($job):($job['command']??null)==='scrubpool'));
+        $idle=$job['state']!=='running'||($request&&!$leased($name));
         return is_string($boot)&&$boot!==''&&($boot!==$thisBoot||$idle);
     };
     if(!is_string($root)||!str_starts_with($root,'/')||str_contains($root,"\0")||str_contains($root,'..')||is_link($root))throw new RuntimeException('Unsafe persistent state path');

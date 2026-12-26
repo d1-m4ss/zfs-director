@@ -154,7 +154,7 @@ try{
     if($before&&is_file($runtime.'/stop')&&!is_link($runtime.'/stop')){
         touch($runtime.'/stop',$before['since']);
         // A new marker file for the same pause keeps what was already notified and logged.
-        $id=zfsdPause()['id'];
+        $id=zfsdPause()['id']??$before['id'];
         foreach(['pause-notified.json','pause-logged.json']as$file)if(($mark=zfsdRead($file))&&($mark['pause']??null)===$before['id']&&$id!==$before['id'])zfsdWrite($file,json_encode(['pause'=>$id]+$mark));
     }
     $exact=zfsdText($error->getMessage());

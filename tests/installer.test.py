@@ -402,7 +402,7 @@ class InstallerTests(unittest.TestCase):
                         if unsafe == 'stop-writable':
                             self.assertEqual((jobs / 'stop').read_text(), 'existing unsafe stop')
 
-    def test_stop_marker_is_private_and_replaces_existing_marker_atomically(self):
+    def test_stop_marker_is_private_and_an_existing_pause_keeps_its_marker(self):
         with tempfile.TemporaryDirectory(dir=STAND_TMP) as tmp:
             anchor = pathlib.Path(tmp)
             output = anchor / 'build'
@@ -423,7 +423,7 @@ class InstallerTests(unittest.TestCase):
                 result = subprocess.run(command, capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(previous.read(), b'previous marker bytes', 'Existing inode must never be truncated')
-            self.assertEqual(stop.read_text(), 'package installation in progress\n')
+                self.assertEqual(stop.stat().st_ino, os.fstat(previous.fileno()).st_ino, 'The same pause keeps its recorded reason')
             self.assertEqual(list(jobs.glob('.stop-*')), [], 'Atomic marker staging must leave no residue')
 
     def test_release_package_has_pinned_urls_checksums_and_reproducible_bytes(self):
