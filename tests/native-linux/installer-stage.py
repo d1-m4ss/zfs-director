@@ -22,7 +22,9 @@ def translated_installer(root):
 base=Path(tempfile.mkdtemp(prefix='director-install-'))
 boot=base/'boot/config/plugins/zfs.master.ui';boot.mkdir(parents=True)
 plugins=base/'usr/local/emhttp/plugins';live=plugins/'zfs.master.ui';(live/'scripts').mkdir(parents=True)
-stop_log=base/'stopped';(live/'scripts/zfsm-worker.php').write_text('<?php file_put_contents('+json.dumps(str(stop_log))+',implode(" ",$argv));')
+runtime_jobs=base/'var/tmp/zfs.master.ui/jobs'
+# Like the real worker, --stop rewrites the marker in place.
+stop_log=base/'stopped';(live/'scripts/zfsm-worker.php').write_text('<?php file_put_contents('+json.dumps(str(stop_log))+',implode(" ",$argv));if(($argv[1]??"")==="--stop")file_put_contents('+json.dumps(str(runtime_jobs/'stop'))+',"stop",LOCK_EX);')
 (live/'old-code').write_text('old code retained until all gates pass')
 settings=boot/'zfs.master.ui.cfg';settings.write_bytes(b'[general]\nsanoid_integration=0\nlegacy=settings\n')
 (boot/'jobs').mkdir();journal=boot/'jobs/job.json';journal.write_bytes(b'{"state":"completed","source":"retained"}')
@@ -65,7 +67,20 @@ assert (stop_marker.stat().st_ino,stop_marker.stat().st_mtime)==(marker.st_ino,m
 worker_stub=(live/'scripts/zfsm-worker.php').read_text()
 (live/'scripts/zfsm-worker.php').write_text(worker_stub+' @unlink('+json.dumps(str(stop_marker))+');')
 raced=run();assert raced.returncode!=0 and 'started during this update' in raced.stdout and (live/'old-code').is_file() and not stop_marker.exists(),raced.stdout+raced.stderr
-(live/'scripts/zfsm-worker.php').write_text(worker_stub);stop_marker.write_text('maintenance\n');stop_marker.chmod(0o600)
+# The same activation finishes while the installer still waits: the stop request then pauses
+# services that were running, so a refusal must start them again.
+pending=runtime_jobs/'install-pending.json';pending.write_text('{}');stop_marker.write_text('maintenance\n');stop_marker.chmod(0o600)
+(live/'scripts/zfsm-worker.php').write_text(worker_stub+'if(($argv[1]??"")==="--stop")@unlink('+json.dumps(str(pending))+');')
+config_lock=boot/'protection/config.lock';holder=open(config_lock,'a');fcntl.flock(holder,fcntl.LOCK_EX|fcntl.LOCK_NB)
+finished=run();fcntl.flock(holder,fcntl.LOCK_UN);holder.close()
+assert finished.returncode!=0 and 'execution is busy' in finished.stdout and (live/'old-code').is_file(),finished.stdout+finished.stderr
+assert not stop_marker.exists() and stop_log.read_text().endswith('--launch'),'services started during a refused update must not stay stopped: '+finished.stdout
+# A start that is still unfinished stays paused.
+pending.write_text('{}');stop_marker.write_text('maintenance\n');stop_marker.chmod(0o600);(live/'scripts/zfsm-worker.php').write_text(worker_stub)
+holder=open(config_lock,'a');fcntl.flock(holder,fcntl.LOCK_EX|fcntl.LOCK_NB)
+unfinished=run();fcntl.flock(holder,fcntl.LOCK_UN);holder.close();pending.unlink()
+assert unfinished.returncode!=0 and stop_marker.is_file() and stop_log.read_text().endswith('--stop'),unfinished.stdout+unfinished.stderr
+stop_marker.write_text('maintenance\n');stop_marker.chmod(0o600)
 service_path=base/'var/lock/zfs.master.ui.service.lock';holder=open(service_path,'a');fcntl.flock(holder,fcntl.LOCK_EX|fcntl.LOCK_NB)
 raced=run();fcntl.flock(holder,fcntl.LOCK_UN);holder.close();service_path.unlink()
 assert raced.returncode!=0 and 'started during this update' in raced.stdout and (live/'old-code').is_file(),raced.stdout+raced.stderr

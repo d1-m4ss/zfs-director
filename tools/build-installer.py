@@ -271,10 +271,20 @@ if ! /usr/bin/perl -e {directory_probe} <<< '{{"op":"probe"}}'; then
 fi
 # A refused or failed update keeps the installed version; its services must not stay stopped.
 runtime_stop=/var/tmp/zfs.master.ui/jobs/stop
+runtime_pending=/var/tmp/zfs.master.ui/jobs/install-pending.json
+start_was_pending=0 pause_inode= pause_time=
+if [[ -f "$runtime_pending" ]]; then start_was_pending=1; fi
+if [[ -f "$runtime_stop" && ! -L "$runtime_stop" ]]; then read -r pause_inode pause_time < <(stat -c '%i %Y' -- "$runtime_stop" 2>/dev/null) || true; fi
 stopped_by_installer=0
 if [[ ! -e "$runtime_stop" && ! -L "$runtime_stop" ]]; then stopped_by_installer=1; fi
 resume_runtime() {{
-  [[ "$stopped_by_installer" == 1 ]] || return 0
+  # An unfinished start that was completed meanwhile: the services stopped here were running.
+  if [[ "$start_was_pending" == 1 && ! -e "$runtime_pending" ]]; then stopped_by_installer=1; fi
+  if [[ "$stopped_by_installer" != 1 ]]; then
+    # The stop request rewrote the marker. Its time identifies the pause and its recorded reason.
+    if [[ -n "$pause_time" && -f "$runtime_stop" && ! -L "$runtime_stop" && "$(stat -c %i -- "$runtime_stop" 2>/dev/null)" == "$pause_inode" ]]; then touch -c -m -d "@$pause_time" -- "$runtime_stop" || true; fi
+    return 0
+  fi
   flock -u 6 2>/dev/null || true; flock -u 7 2>/dev/null || true; flock -u 9 2>/dev/null || true
   exec 6>&- 7>&- 9>&- || true
   if [[ -f "$runtime_stop" && ! -L "$runtime_stop" ]]; then rm -f -- "$runtime_stop"; fi
@@ -316,7 +326,7 @@ services_started() {{ echo 'ZFS Director: its background services started during
 [[ -f "$runtime_stop" && ! -L "$runtime_stop" ]] || services_started
 for service_lock in /var/lock/zfs.master.ui.service.lock /var/lock/zfs.master.ui.worker.lock /var/lock/zfs.master.ui.worker.policy.lock /var/lock/zfs.master.ui.worker.replication.lock /var/tmp/zfs.master.ui/jobs/monitor.lock; do
   if [[ -L "$service_lock" || ( -e "$service_lock" && ! -f "$service_lock" ) ]]; then echo "ZFS Director: untrusted service lock: $service_lock"; exit 1; fi
-  if [[ -f "$service_lock" ]]; then exec 8>>"$service_lock"; flock -n 8 || services_started; exec 8>&-; fi
+  if [[ -f "$service_lock" ]]; then exec 8>>"$service_lock"; flock -w 1 8 || services_started; exec 8>&-; fi
 done
 # Recheck under the mutation lock: settings may have changed during preflight.
 preflight
