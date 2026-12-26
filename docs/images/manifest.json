@@ -8,23 +8,23 @@
     "src/frontend/ZFSMDateTime.js": "fc47606ed9ba302e38c68874b9a94d232f3cce91cac1f7065e7ec0f10fdc2ffc",
     "src/frontend/ZFSMExplorer.js": "22d3afed91debd950ea6b7e842f3ff063374b63ba03fb50a90430dd4981d384b",
     "src/frontend/ZFSMForms.js": "1d765a64c75244f80a7f538f64a98acfc17c0faabf3eeeb68e5c0004691aa7ad",
-    "src/frontend/ZFSMInventory.js": "59cf2e16d245281130ee0934c10615f81cdf1fa359f100b29b48abd4331afe77",
+    "src/frontend/ZFSMInventory.js": "0b0d0e9c29bad18fb0ce6d7ba64ac8e199f30d7b824e96a887c6c5eefda4f065",
     "src/frontend/ZFSMOverview.js": "28f7ed9c802d0eb30e5d55395e43931a08fc73d5954ffd1fb43c38eacb394ee0",
     "src/frontend/ZFSMPoolView.js": "e5123843e07ee7c1611d430b4aeaf6056746257148cc64b51820f2e0cfb5b37f",
     "src/frontend/ZFSMProtection.css": "5497bda9ea2f9e4892df8d5f33ba5be96b9545eafbab08402bc931025d759c78",
-    "src/frontend/ZFSMProtection.js": "fa2e50c876be5f73a14eb8fb95111d7f2e36568a3f656993ffea6d8cf7cf5495",
+    "src/frontend/ZFSMProtection.js": "5d0590b55aceef228bb07a15308ff2d47fa4baf5e1e1cd2592191810ad4a0903",
     "src/frontend/ZFSMSnapshots.js": "42d94ef5bfd2e08f2130fcc9dec933dedaa41488e0e097725d88238be086c8f9",
-    "src/frontend/ZFSMWorkspace.css": "1e24b3d4b9ca0727d64645340bc9914bc23407be4267790bfa988fd4a60eb817",
-    "src/frontend/ZFSMWorkspace.js": "226b4421b5467c57071ff7516a06deb24b465962b9bf443d44c5a36396a3fc21",
-    "docs/preview/data.mjs": "a10fc193c8bc68fb6094ab840b3da6e98d1e975b04fb7f9b935000f39df88a94",
-    "docs/preview/server.mjs": "4a4dab2371af374c2bf5ff83990b145be6077b2d6842d3ed9a2c59e85f7ab73e",
-    "docs/preview/capture.mjs": "b54ca22800513804dbdc9ed4af029803cba6070e8fc05c0ed476344cc0e6154b"
+    "src/frontend/ZFSMWorkspace.css": "658a2e699fa68eda72938d140fa4db09cfea3fef80f1ea917400ea94153397b0",
+    "src/frontend/ZFSMWorkspace.js": "e5b305150acb51715325cf907ea722993c29483a468206e63b1e7e48d507d434",
+    "docs/preview/data.mjs": "862f956c5d9eb156a32d5c206379964cd3ae05f45fb58c86e9a22a34d713e833",
+    "docs/preview/server.mjs": "f00bccb3fcae2e4d6a99a80159fb3f006ac90cb0b8ed6bc5cee4c68bb11cdfde",
+    "docs/preview/capture.mjs": "0dad0d95e39c26e310abca7d2a951d02cb92e75f7dbd8f2d9bce542ec93a4381"
   },
   "capture": {
     "platform": "darwin",
     "architecture": "arm64",
     "virtualization": "none",
-    "browser": "161.0.8219.4",
+    "browser": "159.0.8154.113",
     "timezone": "UTC",
     "display_clock": "2026-01-03T12:00:00Z",
     "inside_vm": false
@@ -217,6 +217,15 @@
       "viewport": {
         "width": 390,
         "height": 844
+      }
+    },
+    {
+      "file": "paused.png",
+      "sha256": "db19c1e1ca7adfcab3971b3c9c4a49f3b29c5bb864043e9a1c71b53f9f3be273",
+      "bytes": 76348,
+      "viewport": {
+        "width": 1440,
+        "height": 980
       }
     }
   ],
