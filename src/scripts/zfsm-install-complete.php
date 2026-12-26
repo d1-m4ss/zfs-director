@@ -8,13 +8,14 @@ $unattended=$retry&&$argv[1]==='retry';
 if(!$retry&&(($argv[1]??'')!=='plugin'||!in_array($argv[2]??'',['install','update'],true)||!in_array($argv[3]??'',['zfs-director.plg','zfs.master.ui.plg','zfs.master.ui.local.plg'],true)||($argv[4]??'')!==''))exit(0);
 $live=dirname(__DIR__);$state='/boot/config/plugins/zfs.master.ui';$runtime='/var/tmp/zfs.master.ui/jobs';$pending=$runtime.'/install-pending.json';
 if(!file_exists($pending)&&!is_link($pending))exit(0);
-$locks=[];$activationStarted=false;$code='other';$shown=null;
+$locks=[];$activationStarted=false;$code='other';$shown=null;$before=null;
 require_once $live.'/include/ZFSMServices.php';
 $GLOBALS['plugin_runtime']=$runtime;
-// The page shows "starting" while a retry runs. A loser of the lock race leaves the winner's marker.
-if($retry){
-    zfsdWrite('activation-starting.json',json_encode(['time'=>time()]));
-    register_shutdown_function(static function()use(&$code,$runtime){if($code!=='busy')@unlink($runtime.'/activation-starting.json');});
+// The page shows "starting" while a retry runs. Only the process that wrote the marker removes it.
+if($retry&&($pause=zfsdPause())&&!zfsdStarting($pause['id'])){
+    $token=bin2hex(random_bytes(8));
+    zfsdWrite('activation-starting.json',json_encode(['time'=>time(),'pause'=>$pause['id'],'token'=>$token]));
+    register_shutdown_function(static function()use($token,$runtime){if((zfsdRead('activation-starting.json')['token']??null)===$token)@unlink($runtime.'/activation-starting.json');});
 }
 function zfsdInstallFile($path): void {
     clearstatcache(true,$path);$s=@lstat($path);
@@ -35,6 +36,19 @@ function zfsdPlainReason(string $text): string { return preg_replace('/^ZFS Dire
 function zfsdInstallCronLines(string $text): array {
     $lines=array_values(array_filter(explode("\n",$text),static fn($s)=>trim($s)!==''&&!str_starts_with(ltrim($s),'#')));sort($lines,SORT_STRING);return $lines;
 }
+// Every saved plugin cron line, as update_cron would collect them now.
+function zfsdInstallCronSources(): array {
+    $sources=[];$namespaces=['dynamix'];foreach(glob('/var/log/plugins/*.plg')?:[]as$p)$namespaces[]=basename($p,'.plg');
+    foreach(array_unique($namespaces)as$name)foreach(glob('/boot/config/plugins/'.$name.'/*.cron')?:[]as$p){zfsdInstallFile($p);$sources=array_merge($sources,zfsdInstallCronLines(file_get_contents($p)));}
+    sort($sources,SORT_STRING);return $sources;
+}
+// The lines of $wanted that $have lacks, counting copies.
+function zfsdInstallMissing(array $wanted,array $have): array {
+    $spare=array_count_values($have);$missing=[];
+    foreach($wanted as$line){if(empty($spare[$line]))$missing[]=$line;else$spare[$line]--;}
+    return $missing;
+}
+function zfsdInstallCronTable(): string { return is_file('/etc/cron.d/root')?zfsdInstallRun(['/usr/bin/crontab','-c','/etc/cron.d','-l']):''; }
 try{
     // The hook and the array-start retry can meet: the second one waits, then finds no receipt.
     $patience=microtime(true)+20;
@@ -60,11 +74,11 @@ try{
     $archive=null;
     foreach($xml->FILE as$file){$name=(string)$file['Name'];if(preg_match('~^'.preg_quote($state,'~').'/zfs-director-[0-9.]+\.tgz$~D',$name)){$archive=$name;zfsdInstallFile($name);if((string)$file->MD5!==md5_file($name)||hash_file('sha256',$name)!==$sha)throw new RuntimeException('Registered package checksum mismatch');}}
     if($archive===null)throw new RuntimeException('Registered package is missing');
-    zfsdInstallRun(['/bin/bash','-c','cd "$1" && sha256sum -c SHA256SUMS','bash',$live]);
+    zfsdInstallRun(['/bin/bash','-c','cd "$1" && sha256sum -c --quiet SHA256SUMS','bash',$live]);
     if(zfsdInstallRun(['/bin/tar','-xOf',$archive,'zfs.master.ui/SHA256SUMS'])!==file_get_contents($live.'/SHA256SUMS'))throw new RuntimeException('Runtime differs from the registered package');
     zfsdInstallFile($runtime.'/stop');
-    // A recovery hold ends only when the same strict preflight passes, e.g. after the jobs were resolved.
-    try{zfsdInstallRun([PHP_BINARY,$live.'/scripts/zfsm-upgrade-preflight.php',$state,empty($plan['hold_recovery'])&&empty($plan['boot'])?'install':'activate']);}
+    // A recovery hold ends only when this check passes, e.g. after the jobs were resolved.
+    try{zfsdInstallRun([PHP_BINARY,$live.'/scripts/zfsm-upgrade-preflight.php',$state,'activate']);}
     catch(RuntimeException$error){
         if(empty($plan['hold_recovery']))throw $error;
         $exact=zfsdText($error->getMessage());
@@ -77,33 +91,39 @@ try{
     }
     // Rebuild only when current entries are accounted for by saved plugin
     // sources. Never silently discard manually injected crontab entries.
-    $current=is_file('/etc/cron.d/root')?zfsdInstallRun(['/usr/bin/crontab','-c','/etc/cron.d','-l']):'';$sources=[];
-    $namespaces=['dynamix'];foreach(glob('/var/log/plugins/*.plg')?:[]as$p)$namespaces[]=basename($p,'.plg');
-    foreach(array_unique($namespaces)as$name)foreach(glob('/boot/config/plugins/'.$name.'/*.cron')?:[]as$p){zfsdInstallFile($p);$sources=array_merge($sources,zfsdInstallCronLines(file_get_contents($p)));}
-    sort($sources,SORT_STRING);
+    $current=zfsdInstallCronTable();$sources=zfsdInstallCronSources();
     $own=static fn($line)=>str_contains($line,'/zfs.master.ui/scripts/zfsm-protection.php');
     $external=array_values(array_filter(zfsdInstallCronLines($current),static fn($line)=>!$own($line)));
-    // The rebuild loses only lines no source has. At boot the table is still empty or partial.
-    $spare=array_count_values(array_filter($sources,static fn($line)=>!$own($line)));
-    foreach($external as$line){
-        if(empty($spare[$line])){$code='external_cron';$shown='The system cron table has an entry that no plugin has saved. Director left it unchanged.';throw new RuntimeException('Current external cron differs from registered sources; retained unchanged, activation paused');}
-        $spare[$line]--;
-    }
+    // The rebuild loses only lines no source has. At boot the table holds only the system's own lines.
+    if(zfsdInstallMissing($external,$sources)){$code='external_cron';$shown='The system cron table has an entry that no plugin has saved. Director left it unchanged.';throw new RuntimeException('Current external cron differs from registered sources; retained unchanged, activation paused');}
     $cron='/boot/config/plugins/'.basename($plugin,'.plg').'/protection.cron';
     $expected=is_file($cron)?zfsdInstallCronLines(file_get_contents($cron)):[];
     if(array_diff(array_values(array_filter(zfsdInstallCronLines($current),$own)),$expected))throw new RuntimeException('Current cron contains an unrecognized Director launch; retained unchanged');
     if(array_values(array_filter($sources,$own))!==$expected)throw new RuntimeException('Saved cron contains duplicate or unrecognized Director launches; retained unchanged');
     try{
-        zfsdInstallRun(['/bin/bash','/usr/local/sbin/update_cron']);
-        $after=is_file('/etc/cron.d/root')?zfsdInstallRun(['/usr/bin/crontab','-c','/etc/cron.d','-l']):'';
-        if(zfsdInstallCronLines($after)!==$sources)throw new RuntimeException('Cron readback differs from verified sources');
+        // Another plugin may save its file while the table is being rebuilt: rebuild again from the new files.
+        for($attempt=1;;$attempt++){
+            zfsdInstallRun(['/bin/bash','/usr/local/sbin/update_cron']);
+            $after=zfsdInstallCronTable();$sources=zfsdInstallCronSources();
+            if(zfsdInstallCronLines($after)===$sources)break;
+            if($attempt===3)throw new RuntimeException('Cron readback differs from verified sources');
+            usleep(500000);
+        }
     }catch(Throwable$error){
-        $restore=tempnam($runtime,'.cron-rollback-');
-        try{if($restore===false||file_put_contents($restore,$current)!==strlen($current))throw new RuntimeException('Cannot retain cron rollback');zfsdInstallRun(['/usr/bin/crontab','-c','/etc/cron.d',$restore]);}
-        finally{if(is_string($restore)&&is_file($restore))unlink($restore);}
+        // Never lose a saved line: keep a rebuilt table that has them all; otherwise put the old
+        // table back, with any saved line that only the rebuilt one had.
+        $built=[];$saved=$sources;
+        try{$built=zfsdInstallCronLines(zfsdInstallCronTable());$saved=zfsdInstallCronSources();}catch(Throwable$ignored){}
+        if(zfsdInstallMissing($saved,$built)){
+            $added=zfsdInstallMissing(zfsdInstallMissing($saved,zfsdInstallMissing($saved,$built)),zfsdInstallCronLines($current));
+            $restored=$added?rtrim($current,"\n").($current===''?'':"\n").implode("\n",$added)."\n":$current;
+            $restore=tempnam($runtime,'.cron-rollback-');
+            try{if($restore===false||file_put_contents($restore,$restored)!==strlen($restored))throw new RuntimeException('Cannot retain cron rollback');zfsdInstallRun(['/usr/bin/crontab','-c','/etc/cron.d',$restore]);}
+            finally{if(is_string($restore)&&is_file($restore))unlink($restore);}
+        }
         throw $error;
     }
-    $activationStarted=true;
+    $activationStarted=true;$before=zfsdPause();
     if(!unlink($runtime.'/stop'))throw new RuntimeException('Unable to release installer maintenance pause');
     zfsdInstallRun([PHP_BINARY,$live.'/scripts/zfsm-worker.php','--launch']);
     $deadline=microtime(true)+15;
@@ -126,12 +146,17 @@ try{
     // No code rollback underneath running processes; retain the installed UI.
     // Publish the pause before releasing config/execution locks so cron cannot
     // enqueue work in the gap after a failed activation.
-    $stopped=false;$pauseRequested=false;$since=zfsdPause()['since']??null;
+    $stopped=false;$pauseRequested=false;$before??=zfsdPause();
     if($activationStarted)try{zfsdInstallFile($pending);if(file_exists($runtime.'/stop')||is_link($runtime.'/stop'))zfsdInstallFile($runtime.'/stop');if(file_put_contents($runtime.'/stop','Installation activation requires inspection',LOCK_EX)===false)throw new RuntimeException('Cannot request pause');$pauseRequested=true;}catch(Throwable$ignored){}
     foreach($locks as$h){flock($h,LOCK_UN);fclose($h);}
     if($pauseRequested)try{zfsdInstallRun([PHP_BINARY,$live.'/scripts/zfsm-worker.php','--stop']);$stopped=true;}catch(Throwable$ignored){}
     // Rewriting the marker must not make a failed retry look like a new pause.
-    if($since!==null&&is_file($runtime.'/stop')&&!is_link($runtime.'/stop'))touch($runtime.'/stop',$since);
+    if($before&&is_file($runtime.'/stop')&&!is_link($runtime.'/stop')){
+        touch($runtime.'/stop',$before['since']);
+        // A new marker file for the same pause keeps what was already notified and logged.
+        $id=zfsdPause()['id'];
+        foreach(['pause-notified.json','pause-logged.json']as$file)if(($mark=zfsdRead($file))&&($mark['pause']??null)===$before['id']&&$id!==$before['id'])zfsdWrite($file,json_encode(['pause'=>$id]+$mark));
+    }
     $exact=zfsdText($error->getMessage());
     zfsdLog('ZFS Director activation incomplete: '.$exact);
     $reason=$shown??zfsdPlainReason($exact);

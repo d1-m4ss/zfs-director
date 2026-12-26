@@ -60,6 +60,7 @@ def reset(table='', hold=False, policies=1, jobs=()):
     write(state / 'installed.sha256', digest + '\n')
     write(state / 'protection/config.json', json.dumps({'version': 1, 'policies': {str(i): {'enabled': True} for i in range(policies)}, 'replications': {'off': {'enabled': False}}, 'owned_snapshots': []}))
     for name in ['protection/config.lock', 'protection/execution.lock']: write(state / name, '')
+    write(state / 'zfs.master.ui.cfg', '[general]\nsanoid_integration="1"\n')
     write('/var/lock/zfs.master.ui.lock', '')
     for name, job in jobs: write(state / 'jobs' / (name + '.json'), json.dumps(job))
     manifest = state.parent / 'zfs-director.plg'
@@ -98,7 +99,7 @@ FAKE_ZFS = '#!/bin/bash\necho "$*" >> /tmp/zfs.log\nexit 0\n'
 def rebooted(journals, hold=True, boot=True, table=''):
     reset(table, hold=hold); Path('/tmp/zfs.log').unlink(missing_ok=True)
     for tool in ['zfs', 'zpool']: write('/usr/local/sbin/' + tool, FAKE_ZFS, 0o755)
-    write(state / 'zfs.master.ui.cfg', '[general]\ndestructive_mode="1"\n')
+    write(state / 'zfs.master.ui.cfg', '[general]\nsanoid_integration="1"\ndestructive_mode="1"\n')
     if not boot: write(pending, json.dumps({'registration': 'zfs-director.plg', 'sha256': digest, 'hold_recovery': hold, 'boot': False}))
     (state / 'jobs').mkdir(exist_ok=True)
     for n, spec in enumerate(journals, 1):
@@ -129,7 +130,6 @@ def boot_without_hold_is_the_same():
     rebooted([('archive', 'completed', 'old')], hold=False); activated(hook())
 def current_boot_job_holds():
     rebooted([('replication', 'running', 'now')]); still_held('The server restarted while a job was running.')
-    rebooted([('archive', 'completed', 'now')]); still_held('ZIP cleanup')
 def unsound_old_journals_hold():
     rebooted([('replication', 'running', 'old')]); p = state / 'jobs/20261226-010101-000000000001.json'
     bad = journal(1); bad['definition_hash'] = 'wrong'; p.write_text(json.dumps(bad)); still_held()
@@ -139,9 +139,16 @@ def unsound_old_journals_hold():
         if broken is None: os.replace(p, '/tmp/linked.json'); os.symlink('/tmp/linked.json', p)
         else: p.write_text(broken)
         r = hook(); assert stop.exists() and pending.exists() and status.exists(), r.stdout
-def real_update_stays_strict():
-    rebooted([('archive', 'completed', 'old')], hold=False, boot=False); r = hook()
-    assert r.returncode == 1 and stop.exists() and pending.exists() and 'ZIP cleanup' in r.stdout, r.stdout
+def update_uses_the_same_rule():
+    rebooted([('archive', 'completed', 'old'), ('replication', 'running', 'old')], hold=False, boot=False); activated(hook())
+    settled(['completed', 'recovery_required'])
+def update_gate():
+    # The installer runs this check on its own, before it replaces any code.
+    gate = lambda: subprocess.run(['php', str(live / 'scripts/zfsm-upgrade-preflight.php'), str(state), 'install'], capture_output=True, text=True)
+    old = [('replication', 'running', 'old'), ('archive', 'completed', 'old'), ('deletion', 'queued', 'now')]
+    rebooted(old); r = gate(); assert r.returncode == 0, 'a version that never started must accept its update: ' + r.stderr
+    pending.unlink(); r = gate(); assert r.returncode == 1, 'a version that has started stays strict'
+    rebooted([('replication', 'running', 'now')]); r = gate(); assert r.returncode == 1 and 'Update paused' in r.stderr, r.stderr
 def slow_start_answers_in_time():
     reset(THIRD + '\n'); assert hook().returncode == 1; cron.write_text('')
     write('/usr/local/sbin/update_cron', COLLECTOR.replace('{ cat', 'sleep 14; { cat', 1), 0o755)
@@ -154,6 +161,55 @@ def array_start_retry_shows_starting():
     write('/usr/local/sbin/update_cron', '#!/bin/bash\nsleep 3; exit 9\n', 0o755)
     event(); wait(lambda: (runtime / 'activation-starting.json').exists(), 'marker', 5)
     wait(lambda: not (runtime / 'activation-starting.json').exists(), 'marker removed after a failure'); assert json.loads(status.read_text())['state'] == 'failed'
+
+def current_boot_queued_passes():
+    for hold in [True, False]:
+        rebooted([('replication', 'queued', 'now'), ('deletion', 'queued', 'now'), ('request', 'queued', 'now'), ('restore', 'queued', 'now'), ('archive', 'completed', 'now'), ('archive', 'cancelled', 'now')], hold=hold)
+        activated(hook())
+# A collector that behaves like update_cron, then lets another plugin save its file.
+def collector(after, table=None):
+    body = COLLECTOR if table is None else '#!/bin/bash\n' + table + '\n'
+    write('/usr/local/sbin/update_cron', body + after + '\n', 0o755)
+SAVE = '/boot/config/plugins/dynamix/late.cron'
+def cron_saved_during_rebuild():
+    reset(SYSTEM + '\n')
+    collector(f'[[ -f {SAVE} ]] || echo "{THIRD}" > {SAVE}')
+    activated(hook()); assert lines() == sorted([SYSTEM, THIRD, OWN]), lines()
+def cron_never_settles():
+    reset(SYSTEM + '\n')
+    collector(f'n=$(wc -l < {SAVE} 2>/dev/null || echo 0); echo "1 $n * * * /usr/local/bin/churn" >> {SAVE}')
+    r = hook(); assert r.returncode == 1 and stop.exists() and pending.exists(), r.stdout
+    # Everything that was live or has been built is still live.
+    got = lines(); assert SYSTEM in got and OWN in got and '1 0 * * * /usr/local/bin/churn' in got and '1 1 * * * /usr/local/bin/churn' in got, got
+def cron_collector_fails_after_new_save():
+    reset(SYSTEM + '\n')
+    write(SAVE, THIRD + '\n'); collector('exit 9')
+    r = hook(); assert r.returncode == 1 and lines() == sorted([SYSTEM, THIRD, OWN]), (r.stdout, lines())
+def marker_of(token): write(runtime / 'activation-starting.json', json.dumps({'time': int(time.time()), 'pause': f'{stop.stat().st_ino}:{int(stop.stat().st_mtime)}', 'token': token}))
+def busy_retry_leaves_no_marker_of_its_own():
+    import fcntl
+    for other in [False, True]:
+        reset(''); held = open(state / 'protection/config.lock', 'a'); fcntl.flock(held, fcntl.LOCK_EX)
+        if other: marker_of('somebody-else')
+        r = subprocess.run(['php', str(script), 'resume'], capture_output=True, text=True, timeout=60); held.close()
+        assert r.returncode == 1 and (runtime / 'activation-starting.json').exists() == other, (other, r.stdout)
+def late_failure_is_the_same_pause():
+    reset('')
+    pause = f'{stop.stat().st_ino}:{int(stop.stat().st_mtime)}'; since = int(stop.stat().st_mtime)
+    write(runtime / 'pause-notified.json', json.dumps({'pause': pause})); write(runtime / 'pause-logged.json', json.dumps({'pause': pause, 'time': since}))
+    (runtime / 'monitor.lock').mkdir(); time.sleep(1.1)
+    r = subprocess.run(['php', str(script), 'retry'], capture_output=True, text=True, timeout=60)
+    assert r.returncode == 1 and 'did not become ready' in r.stdout and not noticed(), (r.stdout, noticed())
+    now = f'{stop.stat().st_ino}:{int(stop.stat().st_mtime)}'
+    assert int(stop.stat().st_mtime) == since
+    for name in ['pause-notified.json', 'pause-logged.json', 'activation-status.json']: assert json.loads((runtime / name).read_text())['pause'] == now, name
+def damaged_file_is_named():
+    reset(''); (live / 'scripts/zfsm-worker.php').write_text('damaged'); r = hook()
+    assert r.returncode == 1 and 'scripts/zfsm-worker.php: FAILED' in json.loads(status.read_text())['reason'], status.read_text()
+def failed_update_uses_activation_wording():
+    rebooted([('replication', 'running', 'now')], hold=False, boot=False); r = hook()
+    reason = json.loads(status.read_text())['reason']
+    assert r.returncode == 1 and 'resume the services' in reason and 'Check for Updates' not in reason and 'Update paused' not in reason, reason
 
 def click(command='resumeservices'):
     # The real endpoint; only Unraid's request globals are synthetic.
@@ -247,7 +303,9 @@ cases = [empty_table, partial_table, complete_table_normal_update, unknown_line_
          retry_by_event, event_without_receipt, failed_retry_notifies_once, failed_retry_without_schedules_is_silent,
          hold_unresolved, hold_resolved, hold_queued_job_keeps_preflight_reason, page_resumes, page_refuses_maintenance, hook_waits_for_a_running_completion, busy_lock_refused, status_symlink_is_not_followed,
          reboot_replication, reboot_conversion_and_deletion, reboot_restore, reboot_zip_in_retention, boot_without_hold_is_the_same,
-         current_boot_job_holds, unsound_old_journals_hold, real_update_stays_strict, slow_start_answers_in_time, array_start_retry_shows_starting]
+         current_boot_job_holds, unsound_old_journals_hold, update_uses_the_same_rule, update_gate, slow_start_answers_in_time, array_start_retry_shows_starting,
+         current_boot_queued_passes, cron_saved_during_rebuild, cron_never_settles, cron_collector_fails_after_new_save,
+         busy_retry_leaves_no_marker_of_its_own, late_failure_is_the_same_pause, damaged_file_is_named, failed_update_uses_activation_wording]
 failed = 0
 for case in [c for c in cases if not sys.argv[1:] or c.__name__ in sys.argv[1:]]:
     try: case(); print('PASS', case.__name__, flush=True)

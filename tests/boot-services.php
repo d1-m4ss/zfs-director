@@ -4,6 +4,8 @@ require '/app/harness.php';
 $GLOBALS['plugin_config']='/config/director.cfg';$GLOBALS['plugin_state']='/jobs';$GLOBALS['plugin_runtime']='/runtime';$GLOBALS['zfsm_boot_id']='test-boot';$GLOBALS['zfsm_var_ini']='/config/var.ini';
 function parse_plugin_cfg($p,$s){return [];}
 mkdir('/runtime',0700,true);mkdir('/config',0700,true);
+function integration($value){file_put_contents('/config/director.cfg',$value===null?"[general]\n":"[general]\nsanoid_integration=\"$value\"\n");}
+integration('1');
 $notify='/usr/local/emhttp/webGui/scripts/notify';
 function notifyArgs($reason){return ['-e','ZFS Director','-s','ZFS Director is paused','-d','Scheduled snapshots and replications are not running.','-m','Reason: '.$reason,'-i','warning','-l','/Main/ZFSDirector?section=jobs'];}
 function pause($age){file_put_contents('/runtime/stop','paused');touch('/runtime/stop',time()-$age);}
@@ -17,20 +19,24 @@ check('services object follows the pause, the receipt and the recorded status',f
  clean();definitions(true,true);same(['paused'=>false,'state'=>'running','code'=>null,'reason'=>null,'since'=>null,'schedules'=>2],zfsdServices());
  pause(10);same('maintenance',zfsdServices()['state']);
  file_put_contents('/runtime/install-pending.json','{}');$a=zfsdServices();same('starting',$a['state']);same(true,$a['paused']);same(filemtime('/runtime/stop'),$a['since']);
- pause(301);same('maintenance',zfsdServices()['state']);
+ pause(301);$a=zfsdServices();same(['failed','other','The services did not finish starting.'],[$a['state'],$a['code'],$a['reason']]);
+ pause(-100);same('failed',zfsdServices()['state']);unlink('/runtime/install-pending.json');pause(301);same('maintenance',zfsdServices()['state']);file_put_contents('/runtime/install-pending.json','{}');
  foreach(['failed'=>'external_cron','recovery'=>'recovery']as$state=>$code){zfsdRecordPause($state,$code,'why');$a=zfsdServices();same([$state,$code,'why'],[$a['state'],$a['code'],$a['reason']]);}
  zfsdRecordPause('failed','nonsense','why');same('other',zfsdServices()['code']);
- // A status left by an earlier pause says nothing about this one.
- zfsdWrite('activation-status.json',json_encode(['state'=>'failed','reason'=>'old','time'=>time()-100]));pause(10);$a=zfsdServices();same(['starting',null],[$a['state'],$a['code']]);
+ // The pause, not the clock, ties the status: a clock that moved back keeps the reason; another pause's status is ignored.
+ zfsdWrite('activation-status.json',json_encode(['state'=>'failed','reason'=>'kept','time'=>time()-9999,'pause'=>zfsdPause()['id']]));same('kept',zfsdServices()['reason']);
+ zfsdWrite('activation-status.json',json_encode(['state'=>'failed','reason'=>'old','time'=>time()+9999,'pause'=>'1:1']));pause(10);$a=zfsdServices();same(['starting',null],[$a['state'],$a['code']]);
  same([],$GLOBALS['test_calls']);
  file_put_contents('/config/protection/config.json','broken');same(null,zfsdServices()['schedules']);unlink('/config/protection/config.json');same(0,zfsdServices()['schedules']);
 });
+function marker($time,$pause=null){zfsdWrite('activation-starting.json',json_encode(['time'=>$time,'pause'=>$pause??zfsdPause()['id'],'token'=>'t']));}
 check('a running completion shows as starting until it ends or a minute passes',function(){
  clean();definitions(true,false);pause(600);zfsdRecordPause('failed','other','old');
- zfsdWrite('activation-starting.json',json_encode(['time'=>time()]));$a=zfsdServices();same(['starting',null,null],[$a['state'],$a['code'],$a['reason']]);
+ marker(time());$a=zfsdServices();same(['starting',null,null],[$a['state'],$a['code'],$a['reason']]);
  zfsdScheduledRefusal('refused');same([],$GLOBALS['test_calls']);
- zfsdWrite('activation-starting.json',json_encode(['time'=>time()-61]));same('failed',zfsdServices()['state']);
- @unlink('/runtime/activation-status.json');pause(0);zfsdWrite('activation-starting.json',json_encode(['time'=>time()-30]));same('maintenance',zfsdServices()['state']);
+ marker(time()-61);same('failed',zfsdServices()['state']);
+ marker(time()+30);same('failed',zfsdServices()['state']);marker(time(),'1:1');same('failed',zfsdServices()['state']);
+ @unlink('/runtime/activation-status.json');pause(0);marker(time()-30,'1:1');same('maintenance',zfsdServices()['state']);
  @unlink('/runtime/activation-starting.json');
 });
 check('a refused run notifies once per pause after ten minutes and logs at most hourly',function()use($notify){
@@ -52,7 +58,10 @@ check('a schedule that fires before the array is started is skipped without a jo
 });
 check('a started array, a missing state file, imported pools and manual runs behave as before',function(){
  clean();definitions(true,true);$d=zfsmProtectionReadStore()['replications']['abc'];
- foreach(['Started',null]as$value){@unlink('/config/var.ini');if($value!==null)fsState($value);same(false,zfsmProtectionAwaitingArray('replication',$d));same([],$GLOBALS['test_calls']);}
+ foreach(['Started','']as$value){file_put_contents('/config/var.ini',$value===''?'odd':'fsState="'.$value.'"');same(false,zfsmProtectionAwaitingArray('replication',$d));same([],$GLOBALS['test_calls']);}
+ // Before emhttpd there is no var.ini: the pools decide.
+ unlink('/config/var.ini');expectProcess('zpool',['list','-H','-o','name'],"cache\n");same(true,zfsmProtectionAwaitingArray('replication',$d));
+ expectProcess('zpool',['list','-H','-o','name'],"cache\nbackup\n");same(false,zfsmProtectionAwaitingArray('replication',$d));
  fsState('Stopped');expectProcess('zpool',['list','-H','-o','name'],"cache\nbackup\n");same(false,zfsmProtectionAwaitingArray('replication',$d));
  expectProcess('zpool',['list','-H','-o','name'],'cannot',1);same(false,zfsmProtectionAwaitingArray('replication',$d));
  // A remote target pool is not local, so only the source counts.
@@ -66,4 +75,16 @@ check('a replication skipped at boot is still reported by the missed-run alert',
 });
 check('after a reboot only a queued replication can be resolved in Jobs; a running one stays running',function(){
  foreach(['running'=>'running','queued'=>'cancelled']as$state=>$after){$j=zfsmNewProtectionJob('replication',zfsmProtectionReadStore()['replications']['abc']);$j['state']=$state;$j['ack_boot']='old-boot';zfsmJobAtomicWrite(zfsmJobFile($j['id']),$j);zfsmProtectionCancel($j['id']);same($after,zfsmReadJob($j['id'])['state']);}
+});
+check('with the integration off no schedule would run, so there is nothing to report',function(){
+ clean();definitions(true,true);pause(700);foreach(['0',null]as$value){integration($value);same(0,zfsdServices()['schedules']);zfsdNotifyPaused('x');}
+ same([],$GLOBALS['test_calls']);integration('1');same(2,zfsdServices()['schedules']);
+});
+check('an interrupted ZIP whose pool came late ends as failed once its hold is released',function(){
+ $id='20261226-010101-000000000009';
+ $j=['schema'=>2,'type'=>'archive','id'=>$id,'state'=>'running','stage'=>'compressing','snapshot'=>'cache/a@s','snapshot_guid'=>'101','dataset'=>'cache/a','owner_guid'=>'100','owner_mountpoint'=>'/mnt/cache/a','source'=>'cache/a@s','target'=>'ZIP download','staging'=>'/mnt/cache/a/.zfsm-archive-'.$id,'hold_tag'=>'zfsm_archive_'.$id,'hold_owned'=>true,'cancel_requested'=>false,'archive_removed'=>false,'destination_identity'=>['dev'=>'1','ino'=>'2'],'ack_boot'=>'old-boot','created'=>gmdate('c'),'updated'=>gmdate('c')];
+ same(null,zfsmJobProblem($j));zfsmJobAtomicWrite(zfsmJobFile($id),$j);
+ $list=['list','-H','-p','-d','1','-t','snapshot','-o','name,guid','cache/a'];
+ expectProcess('zfs',$list,'pool is not imported',1);zfsmRunRestoreJob($id);$a=zfsmReadJob($id);same('recovery_required',$a['state']);same(true,str_contains($a['error'],'hold is retained'));
+ expectProcess('zfs',$list,'');try{zfsmRunRestoreJob($id);}catch(Throwable$e){}$a=zfsmReadJob($id);same(['failed',false,'ZIP preparation was interrupted. Prepare a new archive'],[$a['state'],$a['hold_owned'],$a['error']]);
 });

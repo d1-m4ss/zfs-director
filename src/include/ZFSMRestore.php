@@ -188,7 +188,10 @@ function zfsmRunRestoreJob($id) {
     $archive=$job['type']==='archive';
     if(!in_array($job['state'],['queued','running'],true)){
         $pending=!empty($job['hold_owned'])||zfsmArchiveNeedsCleanup($job);$cleanup_error=null;
-        if(!empty($job['hold_owned']))try{zfsmReleaseRestoreHold($job);$job=zfsmReadJob($id);}catch(Throwable$e){$cleanup_error=$e->getMessage();}
+        if(!empty($job['hold_owned']))try{zfsmReleaseRestoreHold($job);$job=zfsmReadJob($id);
+            // The release that failed when the job ended (pool not imported yet) has now worked.
+            if(!empty($job['release_error']))$job=zfsmJobUpdate($id,['release_error'=>null,'error'=>trim(str_replace($job['release_error'],'',(string)($job['error']??'')))?:null]+($archive?['state'=>'failed']:[]));
+        }catch(Throwable$e){$cleanup_error=$e->getMessage();}
         if(zfsmArchiveNeedsCleanup($job))try{$resolution=zfsmCleanupArchive($job);$changes=['archive_removed'=>true,'cleanup_resolution'=>$resolution];if($resolution==='owner_absent'){$changes['hold_owned']=false;$cleanup_error=null;}zfsmJobUpdate($id,$changes);}catch(Throwable$e){$cleanup_error=$e->getMessage();}
         if($pending)zfsmJobUpdate($id,['cleanup_retry_after'=>$cleanup_error===null?null:time()+60,'cleanup_error'=>$cleanup_error===null?null:zfsmExplorerShortText($cleanup_error,1900)]);
         return;
@@ -226,7 +229,7 @@ function zfsmRunRestoreJob($id) {
         zfsmWriteJobProgress($id,$progress);$state='completed';
     } catch(Throwable $e){$error=$e->getMessage();$state=$archive?(!empty(zfsmReadJob($id)['cancel_requested'])?'cancelled':'failed'):(($job['state']==='running'||is_dir($job['staging']))?'recovery_required':'failed');}
     finally {
-        try{zfsmReleaseRestoreHold(zfsmReadJob($id));}catch(Throwable$e){$error=($error?$error.' ':'').$e->getMessage();$state='recovery_required';zfsmJobUpdate($id,['cleanup_retry_after'=>time()+60]);}
+        try{zfsmReleaseRestoreHold(zfsmReadJob($id));}catch(Throwable$e){$error=($error?$error.' ':'').$e->getMessage();$state='recovery_required';zfsmJobUpdate($id,['cleanup_retry_after'=>time()+60,'release_error'=>$e->getMessage()]);}
         zfsmJobUpdate($id,['state'=>$state,'stage'=>$state==='completed'?'completed':$phase,'finished_at'=>$attempt_started?gmdate('c'):null,'error'=>$error]);
         if($audit)try{zfsmAuditFinish($audit,['status'=>$state==='completed'?'succeeded':($state==='recovery_required'?'recovery_required':'failed'),'succeeded'=>$state==='completed'?[$job['target']]:[],'details'=>['stage'=>$phase]]);}catch(Throwable$e){zfsmJobUpdate($id,['state'=>'recovery_required','error'=>'Files may be restored, but the final history record failed. Inspect actual state']);}
     }

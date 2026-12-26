@@ -242,8 +242,12 @@ function zfsmProtectionForgetBlocked(string $type,string $id): void {
 // the array is stopped or waits for a passphrase. `zpool list` reads memory and wakes no disk.
 function zfsmProtectionAwaitingArray(string $type,array $d): bool {
     $file=$GLOBALS['zfsm_var_ini']??'/var/local/emhttp/var.ini';
-    $var=is_readable($file)?@parse_ini_file($file):false;
-    if(!is_array($var)||!is_string($var['fsState']??null)||$var['fsState']==='Started')return false;
+    // No file yet: emhttpd has not started, so the pools decide. An unreadable or odd one changes nothing.
+    clearstatcache(true,$file);
+    if(file_exists($file)){
+        $var=is_readable($file)?@parse_ini_file($file):false;
+        if(!is_array($var)||!is_string($var['fsState']??null)||$var['fsState']==='Started')return false;
+    }
     $names=[$type==='policy'?$d['dataset']:$d['source']];
     if($type==='replication'&&($d['mode']??'local')!=='remote')$names[]=$d['target'];
     $listed=runProcess('zpool',['list','-H','-o','name']);if(($listed['code']??1)!==0)return false;

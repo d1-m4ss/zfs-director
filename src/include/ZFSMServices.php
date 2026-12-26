@@ -25,9 +25,16 @@ function zfsdRead(string $name): ?array {
     if(is_link($file)||!is_file($file)||filesize($file)>4096)return null;
     $data=json_decode((string)@file_get_contents($file),true);return is_array($data)?$data:null;
 }
-// Enabled policies and replications, or null when the saved definitions cannot be read.
+// Enabled policies and replications that would run, or null when this cannot be read.
 function zfsdScheduleCount(?string $state=null): ?int {
-    $file=($state??dirname($GLOBALS['plugin_config']??'/boot/config/plugins/zfs.master.ui/zfs.master.ui.cfg')).'/protection/config.json';
+    $config=$state!==null?$state.'/zfs.master.ui.cfg':($GLOBALS['plugin_config']??'/boot/config/plugins/zfs.master.ui/zfs.master.ui.cfg');
+    clearstatcache(true,$config);
+    // Sanoid / Syncoid integration is off unless the settings say 1; then nothing is scheduled to run.
+    if(!file_exists($config)&&!is_link($config))return 0;
+    if(is_link($config)||!is_file($config)||filesize($config)>1048576)return null;
+    $settings=@parse_ini_file($config,true,INI_SCANNER_RAW);if(!is_array($settings))return null;
+    if((string)($settings['general']['sanoid_integration']??'0')!=='1')return 0;
+    $file=dirname($config).'/protection/config.json';
     clearstatcache(true,$file);
     if(!file_exists($file)&&!is_link($file))return 0;
     if(is_link($file)||!is_file($file)||filesize($file)>4*1024*1024)return null;
@@ -37,19 +44,26 @@ function zfsdScheduleCount(?string $state=null): ?int {
 }
 // What the page shows. The exact technical message is in the system log.
 function zfsdRecordPause(string $state,string $code,string $reason): void {
-    zfsdWrite('activation-status.json',json_encode(['state'=>$state,'code'=>$code,'reason'=>$reason,'time'=>time()],JSON_INVALID_UTF8_SUBSTITUTE));
+    zfsdWrite('activation-status.json',json_encode(['state'=>$state,'code'=>$code,'reason'=>$reason,'time'=>time(),'pause'=>zfsdPause()['id']??null],JSON_INVALID_UTF8_SUBSTITUTE));
 }
 function zfsdServices(): array {
     $pause=zfsdPause();$answer=['paused'=>$pause!==null,'state'=>'running','code'=>null,'reason'=>null,'since'=>$pause['since']??null,'schedules'=>zfsdScheduleCount()];
     if($pause===null)return $answer;
     // A completion is running: that outranks what the previous attempt recorded. Expires by itself.
-    $began=zfsdRead('activation-starting.json')['time']??0;
-    if($began>=$pause['since']&&time()-$began<60)return ['state'=>'starting']+$answer;
+    if(zfsdStarting($pause['id']))return ['state'=>'starting']+$answer;
     $status=zfsdRead('activation-status.json');
-    // A status older than the pause belongs to an earlier one.
-    if($status&&in_array($status['state']??null,['failed','recovery'],true)&&($status['time']??0)>=$pause['since'])return ['state'=>$status['state'],'code'=>in_array($status['code']??null,['external_cron','recovery','busy'],true)?$status['code']:'other','reason'=>(string)($status['reason']??'')]+$answer;
-    $answer['state']=is_file(zfsdRuntime().'/install-pending.json')&&time()-$pause['since']<300?'starting':'maintenance';
-    return $answer;
+    // Tied to the pause by its id: the clock can move during boot.
+    if($status&&in_array($status['state']??null,['failed','recovery'],true)&&($status['pause']??null)===$pause['id'])return ['state'=>$status['state'],'code'=>in_array($status['code']??null,['external_cron','recovery','busy'],true)?$status['code']:'other','reason'=>(string)($status['reason']??'')]+$answer;
+    if(!is_file(zfsdRuntime().'/install-pending.json'))return ['state'=>'maintenance']+$answer;
+    $age=time()-$pause['since'];
+    if($age>=0&&$age<300)return ['state'=>'starting']+$answer;
+    // The completion was cut off before it could record anything: offer to start again.
+    return ['state'=>'failed','code'=>'other','reason'=>'The services did not finish starting.']+$answer;
+}
+function zfsdStarting(string $pause): ?array {
+    $marker=zfsdRead('activation-starting.json');
+    if(($marker['pause']??null)!==$pause)return null;
+    $age=time()-($marker['time']??0);return $age>=0&&$age<60?$marker:null;
 }
 // Once per pause, and only when there is a schedule that is not running. Never breaks the caller.
 function zfsdNotifyPaused(string $reason,?string $state=null): void {

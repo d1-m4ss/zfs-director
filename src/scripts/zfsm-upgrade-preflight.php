@@ -3,21 +3,26 @@
 if(PHP_SAPI!=='cli')exit(2);
 $root=$argv[1]??'/boot/config/plugins/zfs.master.ui';
 $acceptedBoot=($argv[2]??'')==='accepted-boot';
-// Activation of an already installed version: same checks, advice that fits it.
+// Activation of the installed code: a check of the jobs, with advice that fits it.
 $activating=($argv[2]??'')==='activate';
 $managedInstall=$activating||($argv[2]??'')==='install';
+// An update of a version whose services never started since the boot: no worker could resolve its jobs,
+// so waiting for them would lock the user out of the update. Activation then checks them in full.
+$neverStarted=($argv[2]??'')==='install'&&is_file('/var/tmp/'.basename((string)$root).'/jobs/install-pending.json');
 // The installer's first pass lets scheduled snapshot checks through: it pauses new ones and waits for the running one.
 $deferScheduled=getenv('ZFSM_PREFLIGHT_PASS')==='defer-scheduled';
 $requireRecovery=static function($message)use($acceptedBoot){fwrite(STDERR,'ZFS Director preflight: '.$message."\n");exit($acceptedBoot?10:1);};
 try{
-    // Jobs left by an earlier boot do not hold the activation: the starting worker only marks them
-    // for review or clears its own holds and ZIPs, and never repeats a step without a new approval
-    // (ack_boot). Its validators decide what is sound; anything it would skip keeps holding.
+    // Only a job that may really be running holds the activation. The starting worker marks jobs of an
+    // earlier boot for review and never repeats their steps without a new approval (ack_boot), runs
+    // those queued and approved in this boot, and clears its own holds and ZIPs. Its validators
+    // decide what is sound; anything it would skip keeps holding.
     if($activating)require_once dirname(__DIR__).'/backend/ZFSMOperations.php';
-    $workerHandles=static function($job,$name)use($activating): bool {
-        if(!$activating||($job['id']??null).'.json'!==$name||zfsmJobProblem($job)!==null)return false;
-        $boot=$job[$job['schema']===7?'owner_boot':'ack_boot']??null;
-        return is_string($boot)&&$boot!==''&&$boot!==zfsmBootId();
+    $thisBoot=$activating?zfsmBootId():trim((string)@file_get_contents('/proc/sys/kernel/random/boot_id'));
+    $workerHandles=static function($job,$name)use($activating,$neverStarted,$thisBoot): bool {
+        if(!$activating&&!$neverStarted||$thisBoot===''||($job['id']??null).'.json'!==$name||($activating&&zfsmJobProblem($job)!==null))return false;
+        $boot=$job[($job['schema']??null)===7?'owner_boot':'ack_boot']??null;
+        return is_string($boot)&&$boot!==''&&($boot!==$thisBoot||$job['state']!=='running');
     };
     if(!is_string($root)||!str_starts_with($root,'/')||str_contains($root,"\0")||str_contains($root,'..')||is_link($root))throw new RuntimeException('Unsafe persistent state path');
     $config=$root.'/zfs.master.ui.cfg';
