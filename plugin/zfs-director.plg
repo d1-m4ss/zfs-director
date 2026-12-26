@@ -1,10 +1,20 @@
 <?xml version='1.0' encoding='utf-8'?>
-<PLUGIN name="zfs.master.ui" author="d1-m4ss" version="2026.12.25.3" min="7.3.3" icon="database" launch="Main/ZFSDirector" pluginURL="https://raw.githubusercontent.com/d1-m4ss/zfs-director/main/plugin/zfs-director.plg" support="https://forums.unraid.net/topic/200986-plugin-zfs-director/">
-  <CHANGES>### 2026.12.25.3
+<PLUGIN name="zfs.master.ui" author="d1-m4ss" version="2026.12.26.1" min="7.3.3" icon="database" launch="Main/ZFSDirector" pluginURL="https://raw.githubusercontent.com/d1-m4ss/zfs-director/main/plugin/zfs-director.plg" support="https://forums.unraid.net/topic/200986-plugin-zfs-director/">
+  <CHANGES>### 2026.12.26.1
 
-Added the ZFS Director icon under `images/zfs.master.ui.png` (and updated the matching plugin icon PNGs and page `Tag`) using the blue ZFS Director emblem so Unraid Settings tiles display the plugin icon instead of the default fallback icon.
+Fixed: after a server reboot ZFS Director could stay paused, so scheduled snapshots and replications did not run and nothing said so. It happened when another installed plugin has its own schedule. Director now starts during boot, tries again when the array starts, and still never removes a cron entry that no plugin has saved. A ZIP that was still kept, or a job that the reboot interrupted, no longer keeps it paused; an interrupted job is shown in Jobs and is never repeated without your approval. If you are affected, installing this update starts the services at once.
 
-Simplified the Unraid menu location selector to two choices — `Main tab (default)` and `Settings only (hide Main tab)` — and restricted the `Settings → User Utilities` shortcut (`ZFSMasterSettings.page`) to `Main:2` mode so ZFS Director never appears in two menu sections at once.
+If Director is paused, Overview and Jobs now say so, give the reason and offer **Start now**. When snapshot policies or replications are enabled, Unraid also sends one notification. The reason is written to the system log.
+
+Hard disks can sleep while ZFS Director is open. Settings now has two refresh intervals: HDD (default: No refresh) and SSD / NVMe (default: 30 seconds). The page opens from the last result, which is kept in the server's RAM, and shows its age; pools on hard disks are read only when you press Refresh or Check now. Pool health and capacity stay current, because reading them does not wake disks. A pool counts as SSD only when all of its devices are known to be solid-state. Scheduled policies, replications and scrubs still read the disks when they run. If you have saved Settings before, your interval is kept for both kinds of disks: set HDD to No refresh to let them sleep. If you have never saved Settings, the new defaults apply at once.
+
+Large selections in Snapshot File Manager download without temporary space. Up to 512 MiB the ZIP is prepared in the background as before; larger selections, and any selection from a read-only dataset, are sent straight to the browser with real download progress. Such a download cannot be resumed, and until it ends ZFS refuses to delete that snapshot or its dataset or to export the pool ("dataset is busy").
+
+Snapshot File Manager shows that a folder is being read and explains when hard disks may be waking up. When the pool is on hard disks and automatic refresh is off, it asks before it reads the snapshot.
+
+A ZIP or a file restore now stops with an error when something inside a selected folder cannot be read. Before, such a file was left out without a message and the ZIP or restore was reported as successful.
+
+Reviews of deletion, rollback and other control actions are easier to read, sizes no longer wrap in the middle of a value, and the confirmation of a snapshot policy lists what will be created, kept and deleted, also when all periods are set to zero.
 
 ZFS Director: based on ZFS Master by Carlos Rodriguez (IkerSaint). GPL-2.0-or-later. Settings and recovery state retain their namespace. Background services start automatically after successful validation. Uninstall stops Director services and preserves settings, Jobs and recovery data.</CHANGES>
   <FILE Run="/bin/bash">
@@ -13,13 +23,13 @@ ZFS Director: based on ZFS Master by Carlos Rodriguez (IkerSaint). GPL-2.0-or-la
 exec 2&gt;&amp;1
 trap 'status=$?; echo "ZFS Director was NOT updated (exit $status). Nothing was changed: your settings, schedules and data are intact. The reason is shown above."; exit "$status"' ERR
 umask 077
-archive=/boot/config/plugins/zfs.master.ui/zfs-director-2026.12.25.3.tgz
+archive=/boot/config/plugins/zfs.master.ui/zfs-director-2026.12.26.1.tgz
 live=/usr/local/emhttp/plugins/zfs.master.ui
-stage=/usr/local/emhttp/plugins/.zfs-director-stage-2026.12.25.3-$$
-previous=/usr/local/emhttp/plugins/.zfs-director-previous-2026.12.25.3-$$
+stage=/usr/local/emhttp/plugins/.zfs-director-stage-2026.12.26.1-$$
+previous=/usr/local/emhttp/plugins/.zfs-director-previous-2026.12.26.1-$$
 # Legacy migration guard. Inspect now; cleanup runs after package validation.
 registration=zfs-director.plg
-legacy_backup=/boot/config/plugins-removed/zfs-director-2026.12.25.3-$(date -u +%Y%m%dT%H%M%SZ)-$$
+legacy_backup=/boot/config/plugins-removed/zfs-director-2026.12.26.1-$(date -u +%Y%m%dT%H%M%SZ)-$$
 legacy_cleanup() {
   /usr/bin/php -r '
 // Embedded in the PLG: only known plugin code/registrations are replaced.
@@ -214,6 +224,8 @@ for my $name ('"'"'zfs.master.ui'"'"', '"'"'jobs'"'"') {
 }
 my @stop = lstat('"'"'stop'"'"');
 die "Stop marker requires inspection\n" if @stop &amp;&amp; (!S_ISREG($stop[2]) || $stop[4] != $owner || ($stop[2] &amp; 0022) || $stop[3] != 1);
+# Already paused: a new marker would look like a new pause without the recorded reason.
+exit 0 if @stop;
 my $temporary = '"'"'.stop-'"'"' . $$ . '"'"'-'"'"' . int(rand(1000000000));
 sysopen(my $marker, $temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600) or die "Unable to create stop marker\n";
 eval {
@@ -237,20 +249,45 @@ restore_accepted=0
 hold_recovery=0
 old_receipt=
 if [[ -f "$installed" ]]; then old_receipt=$(cat "$installed"); fi
-if [[ ! -e "$live" &amp;&amp; -f "$installed" &amp;&amp; "$(cat "$installed")" == '50ad5a748f170ff0d7236fa42272111f2ec25c194351f1da5e57a5a04f59af48' ]]; then restore_accepted=1; fi
+if [[ ! -e "$live" &amp;&amp; -f "$installed" &amp;&amp; "$(cat "$installed")" == 'fbcf0d0797d4890f8424dc73fe549a9afec7bc29832ac8306f25cd58021514cb' ]]; then restore_accepted=1; fi
 preflight() {
-  local status=0 mode=install
+  local status=0 mode=install reason
   if [[ "$restore_accepted" == 1 ]]; then mode=accepted-boot; fi
-  ZFSM_PREFLIGHT_PASS="${1:-strict}" /usr/bin/php -r '
+  reason=$(ZFSM_PREFLIGHT_PASS="${1:-strict}" /usr/bin/php -r '
 // Read-only installer prerequisite. No plugin includes, worker or scheduler calls.
 if(PHP_SAPI!=='"'"'cli'"'"')exit(2);
 $root=$argv[1]??'"'"'/boot/config/plugins/zfs.master.ui'"'"';
 $acceptedBoot=($argv[2]??'"'"''"'"')==='"'"'accepted-boot'"'"';
-$managedInstall=($argv[2]??'"'"''"'"')==='"'"'install'"'"';
+// Activation of the installed code: a check of the jobs, with advice that fits it.
+$activating=($argv[2]??'"'"''"'"')==='"'"'activate'"'"';
+$managedInstall=$activating||($argv[2]??'"'"''"'"')==='"'"'install'"'"';
+// An update of a version whose services never started since the boot: no worker could resolve its jobs,
+// so waiting for them would lock the user out of the update. Activation then checks them in full.
+$neverStarted=($argv[2]??'"'"''"'"')==='"'"'install'"'"'&amp;&amp;is_string($root)&amp;&amp;is_file('"'"'/var/tmp/'"'"'.basename((string)$root).'"'"'/jobs/install-pending.json'"'"');
 // The installer'"'"'s first pass lets scheduled snapshot checks through: it pauses new ones and waits for the running one.
 $deferScheduled=getenv('"'"'ZFSM_PREFLIGHT_PASS'"'"')==='"'"'defer-scheduled'"'"';
 $requireRecovery=static function($message)use($acceptedBoot){fwrite(STDERR,'"'"'ZFS Director preflight: '"'"'.$message."\n");exit($acceptedBoot?10:1);};
 try{
+    // Only a job that may really be running holds the activation. The starting worker marks jobs of an
+    // earlier boot for review and never repeats their steps without a new approval (ack_boot), runs
+    // those queued and approved in this boot, and clears its own holds and ZIPs. Its validators
+    // decide what is sound; anything it would skip keeps holding.
+    if($activating)require_once dirname(__DIR__).'"'"'/backend/ZFSMOperations.php'"'"';
+    $thisBoot=$activating?zfsmBootId():trim((string)@file_get_contents('"'"'/proc/sys/kernel/random/boot_id'"'"'));
+    // The web process of a request holds this lock until it ends.
+    $leased=static function($name)use($root): bool {
+        $file='"'"'/var/tmp/'"'"'.basename($root).'"'"'/jobs/requests/'"'"'.substr($name,0,-5).'"'"'.lock'"'"';clearstatcache(true,$file);
+        if(!file_exists($file)&amp;&amp;!is_link($file))return false;
+        $lock=is_link($file)?false:@fopen($file,'"'"'r'"'"');if(!$lock)return true;
+        $free=flock($lock,LOCK_EX|LOCK_NB);fclose($lock);return !$free;
+    };
+    $workerHandles=static function($job,$name)use($activating,$neverStarted,$thisBoot,$leased): bool {
+        if(!$activating&amp;&amp;!$neverStarted||$thisBoot==='"'"''"'"'||($job['"'"'id'"'"']??null).'"'"'.json'"'"'!==$name||($activating&amp;&amp;zfsmJobProblem($job)!==null))return false;
+        $request=($job['"'"'schema'"'"']??null)===7;$boot=$job[$request?'"'"'owner_boot'"'"':'"'"'ack_boot'"'"']??null;
+        // A scrub runs in the kernel and is only watched; a request whose web process is gone is only marked.
+        $idle=$job['"'"'state'"'"']!=='"'"'running'"'"'||($request&amp;&amp;!$leased($name));
+        return is_string($boot)&amp;&amp;$boot!=='"'"''"'"'&amp;&amp;($boot!==$thisBoot||$idle);
+    };
     if(!is_string($root)||!str_starts_with($root,'"'"'/'"'"')||str_contains($root,"\0")||str_contains($root,'"'"'..'"'"')||is_link($root))throw new RuntimeException('"'"'Unsafe persistent state path'"'"');
     $config=$root.'"'"'/zfs.master.ui.cfg'"'"';
     if(file_exists($config)||is_link($config)){
@@ -260,7 +297,7 @@ try{
     }
     $jobs=$root.'"'"'/jobs'"'"';if(is_link($jobs))throw new RuntimeException('"'"'Jobs path requires inspection'"'"');
     $pendingJobs=[];
-    $scanJobs=function($directory,$skipIfDurable=null,$deferScheduled=false)use(&amp;$pendingJobs,$requireRecovery){
+    $scanJobs=function($directory,$skipIfDurable=null,$deferScheduled=false)use(&amp;$pendingJobs,$requireRecovery,$workerHandles){
         if(!is_dir($directory))return;
         $scan=opendir($directory);$count=0;
         // Only job journals count toward the bound: every journal also keeps a .lock file and may
@@ -272,6 +309,7 @@ try{
             $file=$directory.'"'"'/'"'"'.$name;
             if(is_link($file)||!is_file($file)||filesize($file)&gt;131072)throw new RuntimeException('"'"'Job requires inspection before upgrade'"'"');$j=json_decode(file_get_contents($file),true,32);if(!is_array($j))$requireRecovery('"'"'Malformed job requires inspection'"'"');
             if(!is_array($j)||!is_string($j['"'"'state'"'"']??null))$requireRecovery('"'"'A job with an unreadable state requires inspection; background services stay paused.'"'"');
+            if($workerHandles($j,$name))continue;
             if(in_array($j['"'"'state'"'"'],['"'"'queued'"'"','"'"'running'"'"'],true)){if($deferScheduled&amp;&amp;($j['"'"'type'"'"']??null)==='"'"'policy'"'"'&amp;&amp;($j['"'"'trigger'"'"']??null)==='"'"'schedule'"'"')continue;$label=trim(preg_replace('"'"'/[^\x20-\x7e]+/'"'"','"'"''"'"',(string)($j['"'"'type'"'"']??'"'"'job'"'"').'"'"' '"'"'.(string)($j['"'"'source'"'"']??$j['"'"'label'"'"']??'"'"''"'"')));$pendingJobs[]=substr($label==='"'"''"'"'?'"'"'job'"'"':$label,0,90).'"'"' ('"'"'.$j['"'"'state'"'"'].'"'"')'"'"';continue;}
             // Terminal file jobs can still release holds or delete ZIP staging.
             // Future expiry/retry times only defer that work after activation.
@@ -288,11 +326,16 @@ try{
     $scanJobs($requestJobs,$jobs);
     if($pendingJobs){
         $shown=implode('"'"'; '"'"',array_slice($pendingJobs,0,3)).(count($pendingJobs)&gt;3?'"'"'; and '"'"'.(count($pendingJobs)-3).'"'"' more'"'"':'"'"''"'"');
+        if($activating)$requireRecovery(count($pendingJobs).'"'"' job(s) still queued or running ('"'"'.count(preg_grep('"'"'/ \(running\)$/D'"'"',$pendingJobs)).'"'"' running): '"'"'.$shown.'"'"'. Resolve them in Main &gt; ZFS Director &gt; Jobs, then resume the services.'"'"');
         $requireRecovery('"'"'Update paused: '"'"'.count($pendingJobs).'"'"' job(s) still queued or running: '"'"'.$shown.'"'"'. Nothing was changed and the installed version keeps running. Next: open Main &gt; ZFS Director &gt; Jobs, wait for these jobs to finish or cancel them, then run Plugins &gt; Check for Updates again.'"'"');
     }
 }catch(Throwable$e){fwrite(STDERR,'"'"'ZFS Director upgrade blocked: '"'"'.$e-&gt;getMessage()."\n");exit(1);}
-' -- /boot/config/plugins/zfs.master.ui "$mode" || status=$?
-  if [[ "$status" == 10 &amp;&amp; "$restore_accepted" == 1 ]]; then hold_recovery=1; elif [[ "$status" != 0 ]]; then return "$status"; fi
+' -- /boot/config/plugins/zfs.master.ui "$mode" 2&gt;&amp;1) || status=$?
+  # At boot the activation checks the jobs again, in full, and reports what really holds it.
+  if [[ "$status" == 10 &amp;&amp; "$restore_accepted" == 1 ]]; then hold_recovery=1; return 0; fi
+  if [[ -n "$reason" ]]; then printf '%s
+' "$reason"; fi
+  return "$status"
 }
 # Scheduled snapshot checks start every minute; the first pass lets them through and the
 # installer waits for the running one after pausing new ones (strict pass under the lock below).
@@ -727,10 +770,20 @@ unless (caller) {
 fi
 # A refused or failed update keeps the installed version; its services must not stay stopped.
 runtime_stop=/var/tmp/zfs.master.ui/jobs/stop
+runtime_pending=/var/tmp/zfs.master.ui/jobs/install-pending.json
+start_was_pending=0 pause_inode= pause_time=
+if [[ -f "$runtime_pending" ]]; then start_was_pending=1; fi
+if [[ -f "$runtime_stop" &amp;&amp; ! -L "$runtime_stop" ]]; then read -r pause_inode pause_time &lt; &lt;(stat -c '%i %Y' -- "$runtime_stop" 2&gt;/dev/null) || true; fi
 stopped_by_installer=0
 if [[ ! -e "$runtime_stop" &amp;&amp; ! -L "$runtime_stop" ]]; then stopped_by_installer=1; fi
 resume_runtime() {
-  [[ "$stopped_by_installer" == 1 ]] || return 0
+  # An unfinished start that was completed meanwhile: the services stopped here were running.
+  if [[ "$start_was_pending" == 1 &amp;&amp; ! -e "$runtime_pending" ]]; then stopped_by_installer=1; fi
+  if [[ "$stopped_by_installer" != 1 ]]; then
+    # The stop request rewrote the marker. Its time identifies the pause and its recorded reason.
+    if [[ -n "$pause_time" &amp;&amp; -f "$runtime_stop" &amp;&amp; ! -L "$runtime_stop" &amp;&amp; "$(stat -c %i -- "$runtime_stop" 2&gt;/dev/null)" == "$pause_inode" ]]; then touch -c -m -d "@$pause_time" -- "$runtime_stop" || true; fi
+    return 0
+  fi
   flock -u 6 2&gt;/dev/null || true; flock -u 7 2&gt;/dev/null || true; flock -u 9 2&gt;/dev/null || true
   exec 6&gt;&amp;- 7&gt;&amp;- 9&gt;&amp;- || true
   if [[ -f "$runtime_stop" &amp;&amp; ! -L "$runtime_stop" ]]; then rm -f -- "$runtime_stop"; fi
@@ -741,9 +794,9 @@ early_failure() { local result=$?; if [[ "$result" != 0 ]]; then resume_runtime;
 trap early_failure EXIT
 </INLINE>
   </FILE>
-  <FILE Name="/boot/config/plugins/zfs.master.ui/zfs-director-2026.12.25.3.tgz">
-    <URL>https://github.com/d1-m4ss/zfs-director/releases/download/2026.12.25.3/zfs-director-2026.12.25.3.tgz</URL>
-    <MD5>a6713b7c5c347a57fafda480ac1db4e7</MD5>
+  <FILE Name="/boot/config/plugins/zfs.master.ui/zfs-director-2026.12.26.1.tgz">
+    <URL>https://github.com/d1-m4ss/zfs-director/releases/download/2026.12.26.1/zfs-director-2026.12.26.1.tgz</URL>
+    <MD5>3793a51dd4068993ee284e3d6154d493</MD5>
   </FILE>
   <FILE Run="/bin/bash">
     <INLINE>set -euo pipefail
@@ -751,14 +804,14 @@ trap early_failure EXIT
 exec 2&gt;&amp;1
 trap 'status=$?; echo "ZFS Director was NOT updated (exit $status). Nothing was changed: your settings, schedules and data are intact. The reason is shown above."; exit "$status"' ERR
 umask 077
-archive=/boot/config/plugins/zfs.master.ui/zfs-director-2026.12.25.3.tgz
+archive=/boot/config/plugins/zfs.master.ui/zfs-director-2026.12.26.1.tgz
 live=/usr/local/emhttp/plugins/zfs.master.ui
-stage=/usr/local/emhttp/plugins/.zfs-director-stage-2026.12.25.3-$$
-previous=/usr/local/emhttp/plugins/.zfs-director-previous-2026.12.25.3-$$
-printf '%s  %s\n' '50ad5a748f170ff0d7236fa42272111f2ec25c194351f1da5e57a5a04f59af48' "$archive" | sha256sum -c --quiet -
+stage=/usr/local/emhttp/plugins/.zfs-director-stage-2026.12.26.1-$$
+previous=/usr/local/emhttp/plugins/.zfs-director-previous-2026.12.26.1-$$
+printf '%s  %s\n' 'fbcf0d0797d4890f8424dc73fe549a9afec7bc29832ac8306f25cd58021514cb' "$archive" | sha256sum -c --quiet -
 # Legacy migration guard. Inspect now; cleanup runs after package validation.
 registration=zfs-director.plg
-legacy_backup=/boot/config/plugins-removed/zfs-director-2026.12.25.3-$(date -u +%Y%m%dT%H%M%SZ)-$$
+legacy_backup=/boot/config/plugins-removed/zfs-director-2026.12.26.1-$(date -u +%Y%m%dT%H%M%SZ)-$$
 legacy_cleanup() {
   /usr/bin/php -r '
 // Embedded in the PLG: only known plugin code/registrations are replaced.
@@ -953,6 +1006,8 @@ for my $name ('"'"'zfs.master.ui'"'"', '"'"'jobs'"'"') {
 }
 my @stop = lstat('"'"'stop'"'"');
 die "Stop marker requires inspection\n" if @stop &amp;&amp; (!S_ISREG($stop[2]) || $stop[4] != $owner || ($stop[2] &amp; 0022) || $stop[3] != 1);
+# Already paused: a new marker would look like a new pause without the recorded reason.
+exit 0 if @stop;
 my $temporary = '"'"'.stop-'"'"' . $$ . '"'"'-'"'"' . int(rand(1000000000));
 sysopen(my $marker, $temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600) or die "Unable to create stop marker\n";
 eval {
@@ -976,20 +1031,45 @@ restore_accepted=0
 hold_recovery=0
 old_receipt=
 if [[ -f "$installed" ]]; then old_receipt=$(cat "$installed"); fi
-if [[ ! -e "$live" &amp;&amp; -f "$installed" &amp;&amp; "$(cat "$installed")" == '50ad5a748f170ff0d7236fa42272111f2ec25c194351f1da5e57a5a04f59af48' ]]; then restore_accepted=1; fi
+if [[ ! -e "$live" &amp;&amp; -f "$installed" &amp;&amp; "$(cat "$installed")" == 'fbcf0d0797d4890f8424dc73fe549a9afec7bc29832ac8306f25cd58021514cb' ]]; then restore_accepted=1; fi
 preflight() {
-  local status=0 mode=install
+  local status=0 mode=install reason
   if [[ "$restore_accepted" == 1 ]]; then mode=accepted-boot; fi
-  ZFSM_PREFLIGHT_PASS="${1:-strict}" /usr/bin/php -r '
+  reason=$(ZFSM_PREFLIGHT_PASS="${1:-strict}" /usr/bin/php -r '
 // Read-only installer prerequisite. No plugin includes, worker or scheduler calls.
 if(PHP_SAPI!=='"'"'cli'"'"')exit(2);
 $root=$argv[1]??'"'"'/boot/config/plugins/zfs.master.ui'"'"';
 $acceptedBoot=($argv[2]??'"'"''"'"')==='"'"'accepted-boot'"'"';
-$managedInstall=($argv[2]??'"'"''"'"')==='"'"'install'"'"';
+// Activation of the installed code: a check of the jobs, with advice that fits it.
+$activating=($argv[2]??'"'"''"'"')==='"'"'activate'"'"';
+$managedInstall=$activating||($argv[2]??'"'"''"'"')==='"'"'install'"'"';
+// An update of a version whose services never started since the boot: no worker could resolve its jobs,
+// so waiting for them would lock the user out of the update. Activation then checks them in full.
+$neverStarted=($argv[2]??'"'"''"'"')==='"'"'install'"'"'&amp;&amp;is_string($root)&amp;&amp;is_file('"'"'/var/tmp/'"'"'.basename((string)$root).'"'"'/jobs/install-pending.json'"'"');
 // The installer'"'"'s first pass lets scheduled snapshot checks through: it pauses new ones and waits for the running one.
 $deferScheduled=getenv('"'"'ZFSM_PREFLIGHT_PASS'"'"')==='"'"'defer-scheduled'"'"';
 $requireRecovery=static function($message)use($acceptedBoot){fwrite(STDERR,'"'"'ZFS Director preflight: '"'"'.$message."\n");exit($acceptedBoot?10:1);};
 try{
+    // Only a job that may really be running holds the activation. The starting worker marks jobs of an
+    // earlier boot for review and never repeats their steps without a new approval (ack_boot), runs
+    // those queued and approved in this boot, and clears its own holds and ZIPs. Its validators
+    // decide what is sound; anything it would skip keeps holding.
+    if($activating)require_once dirname(__DIR__).'"'"'/backend/ZFSMOperations.php'"'"';
+    $thisBoot=$activating?zfsmBootId():trim((string)@file_get_contents('"'"'/proc/sys/kernel/random/boot_id'"'"'));
+    // The web process of a request holds this lock until it ends.
+    $leased=static function($name)use($root): bool {
+        $file='"'"'/var/tmp/'"'"'.basename($root).'"'"'/jobs/requests/'"'"'.substr($name,0,-5).'"'"'.lock'"'"';clearstatcache(true,$file);
+        if(!file_exists($file)&amp;&amp;!is_link($file))return false;
+        $lock=is_link($file)?false:@fopen($file,'"'"'r'"'"');if(!$lock)return true;
+        $free=flock($lock,LOCK_EX|LOCK_NB);fclose($lock);return !$free;
+    };
+    $workerHandles=static function($job,$name)use($activating,$neverStarted,$thisBoot,$leased): bool {
+        if(!$activating&amp;&amp;!$neverStarted||$thisBoot==='"'"''"'"'||($job['"'"'id'"'"']??null).'"'"'.json'"'"'!==$name||($activating&amp;&amp;zfsmJobProblem($job)!==null))return false;
+        $request=($job['"'"'schema'"'"']??null)===7;$boot=$job[$request?'"'"'owner_boot'"'"':'"'"'ack_boot'"'"']??null;
+        // A scrub runs in the kernel and is only watched; a request whose web process is gone is only marked.
+        $idle=$job['"'"'state'"'"']!=='"'"'running'"'"'||($request&amp;&amp;!$leased($name));
+        return is_string($boot)&amp;&amp;$boot!=='"'"''"'"'&amp;&amp;($boot!==$thisBoot||$idle);
+    };
     if(!is_string($root)||!str_starts_with($root,'"'"'/'"'"')||str_contains($root,"\0")||str_contains($root,'"'"'..'"'"')||is_link($root))throw new RuntimeException('"'"'Unsafe persistent state path'"'"');
     $config=$root.'"'"'/zfs.master.ui.cfg'"'"';
     if(file_exists($config)||is_link($config)){
@@ -999,7 +1079,7 @@ try{
     }
     $jobs=$root.'"'"'/jobs'"'"';if(is_link($jobs))throw new RuntimeException('"'"'Jobs path requires inspection'"'"');
     $pendingJobs=[];
-    $scanJobs=function($directory,$skipIfDurable=null,$deferScheduled=false)use(&amp;$pendingJobs,$requireRecovery){
+    $scanJobs=function($directory,$skipIfDurable=null,$deferScheduled=false)use(&amp;$pendingJobs,$requireRecovery,$workerHandles){
         if(!is_dir($directory))return;
         $scan=opendir($directory);$count=0;
         // Only job journals count toward the bound: every journal also keeps a .lock file and may
@@ -1011,6 +1091,7 @@ try{
             $file=$directory.'"'"'/'"'"'.$name;
             if(is_link($file)||!is_file($file)||filesize($file)&gt;131072)throw new RuntimeException('"'"'Job requires inspection before upgrade'"'"');$j=json_decode(file_get_contents($file),true,32);if(!is_array($j))$requireRecovery('"'"'Malformed job requires inspection'"'"');
             if(!is_array($j)||!is_string($j['"'"'state'"'"']??null))$requireRecovery('"'"'A job with an unreadable state requires inspection; background services stay paused.'"'"');
+            if($workerHandles($j,$name))continue;
             if(in_array($j['"'"'state'"'"'],['"'"'queued'"'"','"'"'running'"'"'],true)){if($deferScheduled&amp;&amp;($j['"'"'type'"'"']??null)==='"'"'policy'"'"'&amp;&amp;($j['"'"'trigger'"'"']??null)==='"'"'schedule'"'"')continue;$label=trim(preg_replace('"'"'/[^\x20-\x7e]+/'"'"','"'"''"'"',(string)($j['"'"'type'"'"']??'"'"'job'"'"').'"'"' '"'"'.(string)($j['"'"'source'"'"']??$j['"'"'label'"'"']??'"'"''"'"')));$pendingJobs[]=substr($label==='"'"''"'"'?'"'"'job'"'"':$label,0,90).'"'"' ('"'"'.$j['"'"'state'"'"'].'"'"')'"'"';continue;}
             // Terminal file jobs can still release holds or delete ZIP staging.
             // Future expiry/retry times only defer that work after activation.
@@ -1027,11 +1108,16 @@ try{
     $scanJobs($requestJobs,$jobs);
     if($pendingJobs){
         $shown=implode('"'"'; '"'"',array_slice($pendingJobs,0,3)).(count($pendingJobs)&gt;3?'"'"'; and '"'"'.(count($pendingJobs)-3).'"'"' more'"'"':'"'"''"'"');
+        if($activating)$requireRecovery(count($pendingJobs).'"'"' job(s) still queued or running ('"'"'.count(preg_grep('"'"'/ \(running\)$/D'"'"',$pendingJobs)).'"'"' running): '"'"'.$shown.'"'"'. Resolve them in Main &gt; ZFS Director &gt; Jobs, then resume the services.'"'"');
         $requireRecovery('"'"'Update paused: '"'"'.count($pendingJobs).'"'"' job(s) still queued or running: '"'"'.$shown.'"'"'. Nothing was changed and the installed version keeps running. Next: open Main &gt; ZFS Director &gt; Jobs, wait for these jobs to finish or cancel them, then run Plugins &gt; Check for Updates again.'"'"');
     }
 }catch(Throwable$e){fwrite(STDERR,'"'"'ZFS Director upgrade blocked: '"'"'.$e-&gt;getMessage()."\n");exit(1);}
-' -- /boot/config/plugins/zfs.master.ui "$mode" || status=$?
-  if [[ "$status" == 10 &amp;&amp; "$restore_accepted" == 1 ]]; then hold_recovery=1; elif [[ "$status" != 0 ]]; then return "$status"; fi
+' -- /boot/config/plugins/zfs.master.ui "$mode" 2&gt;&amp;1) || status=$?
+  # At boot the activation checks the jobs again, in full, and reports what really holds it.
+  if [[ "$status" == 10 &amp;&amp; "$restore_accepted" == 1 ]]; then hold_recovery=1; return 0; fi
+  if [[ -n "$reason" ]]; then printf '%s
+' "$reason"; fi
+  return "$status"
 }
 # Scheduled snapshot checks start every minute; the first pass lets them through and the
 # installer waits for the running one after pausing new ones (strict pass under the lock below).
@@ -1466,10 +1552,20 @@ unless (caller) {
 fi
 # A refused or failed update keeps the installed version; its services must not stay stopped.
 runtime_stop=/var/tmp/zfs.master.ui/jobs/stop
+runtime_pending=/var/tmp/zfs.master.ui/jobs/install-pending.json
+start_was_pending=0 pause_inode= pause_time=
+if [[ -f "$runtime_pending" ]]; then start_was_pending=1; fi
+if [[ -f "$runtime_stop" &amp;&amp; ! -L "$runtime_stop" ]]; then read -r pause_inode pause_time &lt; &lt;(stat -c '%i %Y' -- "$runtime_stop" 2&gt;/dev/null) || true; fi
 stopped_by_installer=0
 if [[ ! -e "$runtime_stop" &amp;&amp; ! -L "$runtime_stop" ]]; then stopped_by_installer=1; fi
 resume_runtime() {
-  [[ "$stopped_by_installer" == 1 ]] || return 0
+  # An unfinished start that was completed meanwhile: the services stopped here were running.
+  if [[ "$start_was_pending" == 1 &amp;&amp; ! -e "$runtime_pending" ]]; then stopped_by_installer=1; fi
+  if [[ "$stopped_by_installer" != 1 ]]; then
+    # The stop request rewrote the marker. Its time identifies the pause and its recorded reason.
+    if [[ -n "$pause_time" &amp;&amp; -f "$runtime_stop" &amp;&amp; ! -L "$runtime_stop" &amp;&amp; "$(stat -c %i -- "$runtime_stop" 2&gt;/dev/null)" == "$pause_inode" ]]; then touch -c -m -d "@$pause_time" -- "$runtime_stop" || true; fi
+    return 0
+  fi
   flock -u 6 2&gt;/dev/null || true; flock -u 7 2&gt;/dev/null || true; flock -u 9 2&gt;/dev/null || true
   exec 6&gt;&amp;- 7&gt;&amp;- 9&gt;&amp;- || true
   if [[ -f "$runtime_stop" &amp;&amp; ! -L "$runtime_stop" ]]; then rm -f -- "$runtime_stop"; fi
@@ -1505,6 +1601,14 @@ mkdir -p /boot/config/plugins/zfs.master.ui/protection
 exec 7&gt;&gt;/boot/config/plugins/zfs.master.ui/protection/config.lock
 exec 6&gt;&gt;/boot/config/plugins/zfs.master.ui/protection/execution.lock
 flock -n 7 &amp;&amp; flock -n 6 || { echo 'ZFS Director: protection configuration or execution is busy; retry after it finishes.'; exit 1; }
+# An activation holds these locks while it removes the pause and starts the services. One that was
+# running before we got them may have started the installed version again: do not replace it then.
+services_started() { echo 'ZFS Director: its background services started during this update. Run the update again.'; exit 1; }
+[[ -f "$runtime_stop" &amp;&amp; ! -L "$runtime_stop" ]] || services_started
+for service_lock in /var/lock/zfs.master.ui.service.lock /var/lock/zfs.master.ui.worker.lock /var/lock/zfs.master.ui.worker.policy.lock /var/lock/zfs.master.ui.worker.replication.lock /var/tmp/zfs.master.ui/jobs/monitor.lock; do
+  if [[ -L "$service_lock" || ( -e "$service_lock" &amp;&amp; ! -f "$service_lock" ) ]]; then echo "ZFS Director: untrusted service lock: $service_lock"; exit 1; fi
+  if [[ -f "$service_lock" ]]; then exec 8&gt;&gt;"$service_lock"; flock -w 1 8 || services_started; exec 8&gt;&amp;-; fi
+done
 # Recheck under the mutation lock: settings may have changed during preflight.
 preflight
 mkdir -m 0700 "$stage"
@@ -1532,7 +1636,7 @@ legacy_cleanup apply
 # Automatic installation receipt distinguishes boot from an unrelated upgrade.
 if [[ "$hold_recovery" == 0 ]]; then
   receipt=$(mktemp "$installed.XXXXXX")
-  printf '%s\n' '50ad5a748f170ff0d7236fa42272111f2ec25c194351f1da5e57a5a04f59af48' &gt; "$receipt"
+  printf '%s\n' 'fbcf0d0797d4890f8424dc73fe549a9afec7bc29832ac8306f25cd58021514cb' &gt; "$receipt"
   mv -T -- "$receipt" "$installed"
 fi
 # Startup must follow Plugin Manager registration, not precede it.
@@ -1544,10 +1648,10 @@ chmod 0755 "$hook"
 /usr/bin/php -r '
   $path="/var/tmp/zfs.master.ui/jobs/install-pending.json";
   if(is_link($path)||(file_exists($path)&amp;&amp;!is_file($path)))exit(1);
-  $json=json_encode(["registration"=&gt;$argv[1],"sha256"=&gt;$argv[2],"hold_recovery"=&gt;$argv[3]==="1"],JSON_THROW_ON_ERROR);
+  $json=json_encode(["registration"=&gt;$argv[1],"sha256"=&gt;$argv[2],"hold_recovery"=&gt;$argv[3]==="1","boot"=&gt;$argv[4]==="1"],JSON_THROW_ON_ERROR);
   $temporary=tempnam(dirname($path),".install-");
   if($temporary===false||file_put_contents($temporary,$json)!==strlen($json)||!rename($temporary,$path))exit(1);
-' -- "$registration" '50ad5a748f170ff0d7236fa42272111f2ec25c194351f1da5e57a5a04f59af48' "$hold_recovery"
+' -- "$registration" 'fbcf0d0797d4890f8424dc73fe549a9afec7bc29832ac8306f25cd58021514cb' "$hold_recovery" "$restore_accepted"
 # No child service inherits the installer's operation/protection locks.
 flock -u 6
 flock -u 7
@@ -1555,7 +1659,7 @@ exec 6&gt;&amp;- 7&gt;&amp;-
 flock -u 9
 exec 9&gt;&amp;-
 trap - EXIT
-echo 'ZFS Director 2026.12.25.3 code installed; Plugin Manager will verify registration and start background services next.'
+echo 'ZFS Director 2026.12.26.1 code installed; Plugin Manager will verify registration and start background services next.'
 
 </INLINE>
   </FILE>
@@ -1599,6 +1703,8 @@ for my $name ('"'"'zfs.master.ui'"'"', '"'"'jobs'"'"') {
 }
 my @stop = lstat('"'"'stop'"'"');
 die "Stop marker requires inspection\n" if @stop &amp;&amp; (!S_ISREG($stop[2]) || $stop[4] != $owner || ($stop[2] &amp; 0022) || $stop[3] != 1);
+# Already paused: a new marker would look like a new pause without the recorded reason.
+exit 0 if @stop;
 my $temporary = '"'"'.stop-'"'"' . $$ . '"'"'-'"'"' . int(rand(1000000000));
 sysopen(my $marker, $temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600) or die "Unable to create stop marker\n";
 eval {
