@@ -401,6 +401,12 @@
   "destructive": true,
   "observed": false
  },
+ "resumeservices": {
+  "kind": "admin",
+  "lock": "none",
+  "destructive": false,
+  "observed": false
+ },
  "rollbacksnapshot": {
   "kind": "admin",
   "lock": "operation",

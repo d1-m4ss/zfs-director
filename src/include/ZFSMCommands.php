@@ -53,6 +53,8 @@ function zfsmCommandRegistry(): array {
         'convertdirectory'=>['kind'=>'admin','lock'=>'none','destructive'=>true,'observed'=>false,'label'=>'Convert directory'],
         'protectioncancel'=>['kind'=>'admin','lock'=>'none','destructive'=>false,'observed'=>false,'label'=>'Cancel protection job'],
         'protectionrun'=>['kind'=>'admin','lock'=>'none','destructive'=>false,'observed'=>false,'label'=>'Run Data Protection'],
+        // Takes the installer's own locks itself, so the endpoint holds none.
+        'resumeservices'=>['kind'=>'admin','lock'=>'none','destructive'=>false,'observed'=>false,'label'=>'Resume background services'],
         'restoresnapshotfiles'=>['kind'=>'admin','lock'=>'none','destructive'=>true,'observed'=>false,'label'=>'Restore files'],
         'resumeconversion'=>['kind'=>'admin','lock'=>'none','destructive'=>true,'observed'=>false,'label'=>'Resume conversion'],
         // Audited; change only settings, the protection store or cron. They take the config lock, so a long ZFS job never blocks them.

@@ -3,11 +3,22 @@
 if(PHP_SAPI!=='cli')exit(2);
 $root=$argv[1]??'/boot/config/plugins/zfs.master.ui';
 $acceptedBoot=($argv[2]??'')==='accepted-boot';
-$managedInstall=($argv[2]??'')==='install';
+// Activation of an already installed version: same checks, advice that fits it.
+$activating=($argv[2]??'')==='activate';
+$managedInstall=$activating||($argv[2]??'')==='install';
 // The installer's first pass lets scheduled snapshot checks through: it pauses new ones and waits for the running one.
 $deferScheduled=getenv('ZFSM_PREFLIGHT_PASS')==='defer-scheduled';
 $requireRecovery=static function($message)use($acceptedBoot){fwrite(STDERR,'ZFS Director preflight: '.$message."\n");exit($acceptedBoot?10:1);};
 try{
+    // Jobs left by an earlier boot do not hold the activation: the starting worker only marks them
+    // for review or clears its own holds and ZIPs, and never repeats a step without a new approval
+    // (ack_boot). Its validators decide what is sound; anything it would skip keeps holding.
+    if($activating)require_once dirname(__DIR__).'/backend/ZFSMOperations.php';
+    $workerHandles=static function($job,$name)use($activating): bool {
+        if(!$activating||($job['id']??null).'.json'!==$name||zfsmJobProblem($job)!==null)return false;
+        $boot=$job[$job['schema']===7?'owner_boot':'ack_boot']??null;
+        return is_string($boot)&&$boot!==''&&$boot!==zfsmBootId();
+    };
     if(!is_string($root)||!str_starts_with($root,'/')||str_contains($root,"\0")||str_contains($root,'..')||is_link($root))throw new RuntimeException('Unsafe persistent state path');
     $config=$root.'/zfs.master.ui.cfg';
     if(file_exists($config)||is_link($config)){
@@ -17,7 +28,7 @@ try{
     }
     $jobs=$root.'/jobs';if(is_link($jobs))throw new RuntimeException('Jobs path requires inspection');
     $pendingJobs=[];
-    $scanJobs=function($directory,$skipIfDurable=null,$deferScheduled=false)use(&$pendingJobs,$requireRecovery){
+    $scanJobs=function($directory,$skipIfDurable=null,$deferScheduled=false)use(&$pendingJobs,$requireRecovery,$workerHandles){
         if(!is_dir($directory))return;
         $scan=opendir($directory);$count=0;
         // Only job journals count toward the bound: every journal also keeps a .lock file and may
@@ -29,6 +40,7 @@ try{
             $file=$directory.'/'.$name;
             if(is_link($file)||!is_file($file)||filesize($file)>131072)throw new RuntimeException('Job requires inspection before upgrade');$j=json_decode(file_get_contents($file),true,32);if(!is_array($j))$requireRecovery('Malformed job requires inspection');
             if(!is_array($j)||!is_string($j['state']??null))$requireRecovery('A job with an unreadable state requires inspection; background services stay paused.');
+            if($workerHandles($j,$name))continue;
             if(in_array($j['state'],['queued','running'],true)){if($deferScheduled&&($j['type']??null)==='policy'&&($j['trigger']??null)==='schedule')continue;$label=trim(preg_replace('/[^\x20-\x7e]+/','',(string)($j['type']??'job').' '.(string)($j['source']??$j['label']??'')));$pendingJobs[]=substr($label===''?'job':$label,0,90).' ('.$j['state'].')';continue;}
             // Terminal file jobs can still release holds or delete ZIP staging.
             // Future expiry/retry times only defer that work after activation.
@@ -45,6 +57,7 @@ try{
     $scanJobs($requestJobs,$jobs);
     if($pendingJobs){
         $shown=implode('; ',array_slice($pendingJobs,0,3)).(count($pendingJobs)>3?'; and '.(count($pendingJobs)-3).' more':'');
+        if($activating)$requireRecovery(count($pendingJobs).' job(s) still queued or running ('.count(preg_grep('/ \(running\)$/D',$pendingJobs)).' running): '.$shown.'. Resolve them in Main > ZFS Director > Jobs, then resume the services.');
         $requireRecovery('Update paused: '.count($pendingJobs).' job(s) still queued or running: '.$shown.'. Nothing was changed and the installed version keeps running. Next: open Main > ZFS Director > Jobs, wait for these jobs to finish or cancel them, then run Plugins > Check for Updates again.');
     }
 }catch(Throwable$e){fwrite(STDERR,'ZFS Director upgrade blocked: '.$e->getMessage()."\n");exit(1);}

@@ -344,10 +344,10 @@ chmod 0755 "$hook"
 /usr/bin/php -r '
   $path="/var/tmp/zfs.master.ui/jobs/install-pending.json";
   if(is_link($path)||(file_exists($path)&&!is_file($path)))exit(1);
-  $json=json_encode(["registration"=>$argv[1],"sha256"=>$argv[2],"hold_recovery"=>$argv[3]==="1"],JSON_THROW_ON_ERROR);
+  $json=json_encode(["registration"=>$argv[1],"sha256"=>$argv[2],"hold_recovery"=>$argv[3]==="1","boot"=>$argv[4]==="1"],JSON_THROW_ON_ERROR);
   $temporary=tempnam(dirname($path),".install-");
   if($temporary===false||file_put_contents($temporary,$json)!==strlen($json)||!rename($temporary,$path))exit(1);
-' -- "$registration" '{digest}' "$hold_recovery"
+' -- "$registration" '{digest}' "$hold_recovery" "$restore_accepted"
 # No child service inherits the installer's operation/protection locks.
 flock -u 6
 flock -u 7

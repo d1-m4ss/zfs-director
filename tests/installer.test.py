@@ -520,6 +520,8 @@ class InstallerTests(unittest.TestCase):
                         self.assertEqual(tar.extractfile(entry).read(), (ROOT / 'src' / rel).read_bytes())
                 release = json.load(tar.extractfile('zfs.master.ui/release.json'))
                 self.assertEqual(release['display_name'], 'ZFS Director')
+                # emhttpd runs only executable event scripts.
+                self.assertEqual(tar.getmember('zfs.master.ui/event/started').mode, 0o755)
             scripts = [f.findtext('INLINE') for f in plugin.findall('FILE') if f.find('INLINE') is not None]
             for script in scripts:
                 p = subprocess.run(['bash', '-n'], input=script, text=True, capture_output=True)

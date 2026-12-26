@@ -238,12 +238,27 @@ function zfsmProtectionRepeatBlocked(string $type,string $id,string $reason): ?a
 function zfsmProtectionForgetBlocked(string $type,string $id): void {
     try{$file=zfsmProtectionBlockedFile($type,$id);if(!is_link($file)&&is_file($file))@unlink($file);}catch(Throwable$e){}
 }
+// Services start during boot: a schedule can fire before emhttpd has imported the pools, or while
+// the array is stopped or waits for a passphrase. `zpool list` reads memory and wakes no disk.
+function zfsmProtectionAwaitingArray(string $type,array $d): bool {
+    $file=$GLOBALS['zfsm_var_ini']??'/var/local/emhttp/var.ini';
+    $var=is_readable($file)?@parse_ini_file($file):false;
+    if(!is_array($var)||!is_string($var['fsState']??null)||$var['fsState']==='Started')return false;
+    $names=[$type==='policy'?$d['dataset']:$d['source']];
+    if($type==='replication'&&($d['mode']??'local')!=='remote')$names[]=$d['target'];
+    $listed=runProcess('zpool',['list','-H','-o','name']);if(($listed['code']??1)!==0)return false;
+    $pools=preg_split('/\s+/',(string)($listed['output']??''),-1,PREG_SPLIT_NO_EMPTY);
+    foreach($names as$name)if(!in_array(explode('/',$name,2)[0],$pools,true))return true;
+    return false;
+}
 function zfsmQueueProtection(array $request,bool $interactive=true): array {
     $type=$request['type']??'';$id=$request['id']??'';
     if(!in_array($type,['policy','replication'],true)||!is_string($id)||!preg_match('/^[a-f0-9]{1,32}$/D',$id))throw new InvalidArgumentException('Valid managed definition required.');
     return zfsmProtectionConfigLock(function()use($type,$id,$interactive){
         if(zfsmWorkerStopRequested())throw new RuntimeException('Director is paused for maintenance; scheduled execution was not queued.');
         $store=zfsmProtectionReadStore();$d=$store[$type==='policy'?'policies':'replications'][$id]??null;if(!$d||!$d['enabled'])throw new RuntimeException('Definition is missing or disabled.');
+        // No job and no notification: the next tick runs it, and the missed-run alert still counts from the last good run.
+        if(!$interactive&&zfsmProtectionAwaitingArray($type,$d))return ['succeeded'=>[],'failed'=>[],'skipped'=>true];
         foreach(zfsmPendingJobs()as$j)if(($j['schema']??null)===4&&$j['type']===$type&&$j['definition_id']===$id)return ['succeeded'=>[$j['id']=>'Already queued/running for this definition'],'failed'=>[],'job'=>$j];
         $job=zfsmNewProtectionJob($type,$d);$job['trigger']=$interactive?'manual':'schedule';
         // Only a scheduled policy check can stay idle; it is queued in the tmpfs runtime

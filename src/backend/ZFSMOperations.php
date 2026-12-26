@@ -5,6 +5,7 @@ define('__ROOT__', dirname(dirname(__FILE__)));
 
 require_once __ROOT__."/include/ZFSMBase.php";
 require_once __ROOT__."/include/ZFSMError.php";
+require_once __ROOT__."/include/ZFSMServices.php";
 require_once __ROOT__."/include/ZFSMHelpers.php";
 require_once __ROOT__."/include/ZFSMDirectory.php";
 require_once __ROOT__."/include/ZFSMDirectoryMutation.php";

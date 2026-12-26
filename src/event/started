@@ -1,0 +1,6 @@
+#!/bin/bash
+# emhttpd runs this after array start and waits for it. Retries an activation that boot left
+# incomplete (/etc/cron.d is still empty while plugins install), detached and without output.
+[[ -f /var/tmp/zfs.master.ui/jobs/install-pending.json ]] || exit 0
+/usr/bin/setsid --fork /usr/bin/php /usr/local/emhttp/plugins/zfs.master.ui/scripts/zfsm-install-complete.php retry </dev/null >/dev/null 2>&1
+exit 0
