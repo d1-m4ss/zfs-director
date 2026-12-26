@@ -53,7 +53,7 @@ The [ZIP and checksums](https://github.com/d1-m4ss/zfs-director/releases/tag/202
 
 Open **Datasets → choose a filesystem dataset → File Manager**, select a snapshot and click **Open File Manager**. You can also open files from the snapshot list.
 
-The Snapshot File Manager browses a selected snapshot, not the current writable directory. It supports directory navigation, filtering, sorting, pagination and multiple selection. Files and folders can be prepared as a ZIP archive; preparation appears in Jobs; the file download itself does not.
+The Snapshot File Manager browses a selected snapshot, not the current writable directory. It supports directory navigation, filtering, sorting, pagination and multiple selection. Files and folders can be downloaded as a ZIP; see [ZIP downloads](#zip-downloads).
 
 ![Snapshot File Manager with generated example files](docs/images/file-manager.png)
 
@@ -61,6 +61,19 @@ For a restore, select the files, choose a destination and mode, then request a f
 Symbolic links inside the snapshot are restored as links without following their targets, and can be included in ZIP downloads as Unix symlink entries. Only safe relative links that stay inside the snapshot root are selectable; absolute, escaping, chained-escaping links and special files (FIFOs, sockets, devices) are refused. The restore review lists every selected link path and target explicitly before confirmation (see [symbolic-link policy](docs/SYMLINK_SECURITY.md)).
 
 ![Reviewing a synthetic file restore](docs/images/restore-review.png)
+
+### ZIP downloads
+
+Select files or folders and press **Prepare ZIP**. Director checks the size first and picks the way itself:
+
+| Selection | What happens |
+| --- | --- |
+| Up to 512 MiB | The ZIP is prepared in the background as a Job, takes space in the dataset and is kept for 1 hour, so it can be downloaded again |
+| Over 512 MiB, or any size when the dataset is read-only | The ZIP is sent straight to the browser. Nothing is written to the pool and no Job is created. The size is known in advance, so the browser shows real progress |
+
+![Sending a large synthetic selection straight to the browser](docs/images/zip-stream.png)
+
+A download sent straight to the browser cannot be resumed: if it is interrupted, start it again. While it runs, ZFS keeps the snapshot busy. Deleting that snapshot or its dataset and exporting the pool are refused with `dataset is busy` until the download ends or is cancelled; a retention run or a replication that has to delete exactly this snapshot fails for the same reason and can be repeated afterwards.
 
 
 ### Create and inspect restore points
@@ -139,7 +152,7 @@ Each replication job has its own **Notify if a scheduled run is missed** option 
 | Datasets | Dataset tree, search/filtering, properties and space accounting |
 | Dataset actions | Create, rename, edit properties, quotas, POSIX ACLs, encryption lock/unlock, clone and reviewed promotion where supported |
 | Snapshots | Create, search, filter, recursive views, rename, hold/release, clone, reviewed deletion and dataset rollback |
-| Snapshot File Manager | Browse snapshot files, prepare ZIP archives and review file restores |
+| Snapshot File Manager | Browse snapshot files, download ZIP archives of any size and review file restores |
 | Directory operations | Directory listings, move/rename, conversion to a dataset, guarded deletion and recovery inspection |
 | Snapshot Policies | Sanoid policy review, explicit creation times, retention settings and External / Managed ownership |
 | Replication | Syncoid wizard for local and SSH destinations, scheduling and verified-result reporting |
@@ -192,6 +205,23 @@ The **Pool & Scrub** status table keeps native vdev groups separate: devices in 
 
 </details>
 
+
+## Letting hard disks sleep
+
+Reading datasets and snapshots wakes sleeping disks; reading pool health and capacity does not. Director therefore treats the two kinds of pools separately in **Settings → General settings**:
+
+- **Refresh interval: HDD** is **No refresh** by default. Pools on hard disks are read only when you press **Refresh** or **Check now**.
+- **Refresh interval: SSD / NVMe** is **30 seconds** by default and works while the page is open.
+
+A pool counts as SSD only when every one of its devices is known to be solid-state. Mixed, virtual and unrecognized devices are treated as hard disks.
+
+![A synthetic hard disk pool shown from the last check](docs/images/hdd-last-check.png)
+
+The page opens from the last result, which Director keeps in the server's RAM, and shows how old it is. Refresh the pool before making changes: operations are not started from an old result. After a server restart there is no stored result yet, so the page shows current health and capacity and offers **Check now**. With **No refresh**, File Manager also asks before it reads a snapshot of a pool on hard disks.
+
+This covers the open page and its background checks. Scheduled snapshot policies, replications and scrubs still read the disks when they run.
+
+> **Updating from a version with a single refresh interval:** if you have ever saved Settings, your refresh interval is kept and applies to both kinds of disks; set **Refresh interval: HDD** to **No refresh** to let hard disks sleep. If you have never saved Settings, the new defaults apply at once.
 
 ## Dataset and directory actions
 

@@ -1,3 +1,17 @@
+### 2026.12.26.1
+
+Hard disks can sleep while ZFS Director is open. Settings now has two refresh intervals: HDD (default: No refresh) and SSD / NVMe (default: 30 seconds). The page opens from the last result, which is kept in the server's RAM, and shows its age; pools on hard disks are read only when you press Refresh or Check now. Pool health and capacity stay current, because reading them does not wake disks. A pool counts as SSD only when all of its devices are known to be solid-state. Scheduled policies, replications and scrubs still read the disks when they run. If you have saved Settings before, your interval is kept for both kinds of disks: set HDD to No refresh to let them sleep. If you have never saved Settings, the new defaults apply at once.
+
+Large selections in Snapshot File Manager download without temporary space. Up to 512 MiB the ZIP is prepared in the background as before; larger selections, and any selection from a read-only dataset, are sent straight to the browser with real download progress. Such a download cannot be resumed, and until it ends ZFS refuses to delete that snapshot or its dataset or to export the pool ("dataset is busy").
+
+Snapshot File Manager shows that a folder is being read and explains when hard disks may be waking up. When the pool is on hard disks and automatic refresh is off, it asks before it reads the snapshot.
+
+A ZIP or a file restore now stops with an error when something inside a selected folder cannot be read. Before, such a file was left out without a message and the ZIP or restore was reported as successful.
+
+Reviews of deletion, rollback and other control actions are easier to read, sizes no longer wrap in the middle of a value, and the confirmation of a snapshot policy lists what will be created, kept and deleted, also when all periods are set to zero.
+
+ZFS Director: based on ZFS Master by Carlos Rodriguez (IkerSaint). GPL-2.0-or-later. Settings and recovery state retain their namespace. Background services start automatically after successful validation. Uninstall stops Director services and preserves settings, Jobs and recovery data.
+
 ### 2026.12.25.3
 
 Added the ZFS Director icon under `images/zfs.master.ui.png` (and updated the matching plugin icon PNGs and page `Tag`) using the blue ZFS Director emblem so Unraid Settings tiles display the plugin icon instead of the default fallback icon.

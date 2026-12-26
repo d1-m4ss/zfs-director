@@ -6,25 +6,25 @@
     "src/frontend/ZFSMAdminDatasetSnaps.php": "e5602619dc038dd48ce64a878189bdba1ce51634e96c7f61900a82357d7f4549",
     "src/frontend/ZFSMCreateDataset.php": "009ea5bea576530f75c7100758720ade773f296b69962a50d5c818c64c7c4947",
     "src/frontend/ZFSMDateTime.js": "fc47606ed9ba302e38c68874b9a94d232f3cce91cac1f7065e7ec0f10fdc2ffc",
-    "src/frontend/ZFSMExplorer.js": "99ac6f61f294ce787b184230b68ed4f0114e00168db7daf44b8d4709b7f2a74a",
-    "src/frontend/ZFSMForms.js": "3b2e1afecc66da465baad19381c439236efaa5ba63164c36f187f130595cf6a6",
-    "src/frontend/ZFSMInventory.js": "1601efb9ace0cdb20daac21a7abeb7b080e4249b95c2c8acff4ec18846ad4e92",
-    "src/frontend/ZFSMOverview.js": "fdefc078916aa3deae7ef9798ae814866c4f6a2969d200f684d2a27bc8457349",
+    "src/frontend/ZFSMExplorer.js": "22d3afed91debd950ea6b7e842f3ff063374b63ba03fb50a90430dd4981d384b",
+    "src/frontend/ZFSMForms.js": "1d765a64c75244f80a7f538f64a98acfc17c0faabf3eeeb68e5c0004691aa7ad",
+    "src/frontend/ZFSMInventory.js": "59cf2e16d245281130ee0934c10615f81cdf1fa359f100b29b48abd4331afe77",
+    "src/frontend/ZFSMOverview.js": "28f7ed9c802d0eb30e5d55395e43931a08fc73d5954ffd1fb43c38eacb394ee0",
     "src/frontend/ZFSMPoolView.js": "e5123843e07ee7c1611d430b4aeaf6056746257148cc64b51820f2e0cfb5b37f",
     "src/frontend/ZFSMProtection.css": "5497bda9ea2f9e4892df8d5f33ba5be96b9545eafbab08402bc931025d759c78",
-    "src/frontend/ZFSMProtection.js": "832faa95ff4c5e96a9d80adb87ccc16b94c23b66f78fc60569e3448f35b5633f",
-    "src/frontend/ZFSMSnapshots.js": "c9f964c700196e31fa6298e6e43c357ca058a8a9dc3fc45c4525e35b04807b85",
-    "src/frontend/ZFSMWorkspace.css": "540d5a0138cfd0268a62ddac97d1af3ae4413978be225ef85726ee94072268ed",
-    "src/frontend/ZFSMWorkspace.js": "8649d0cc4c04d684236f5cf4779cfb4c5179deb4cb92e671bd6a179d7bef5184",
-    "docs/preview/data.mjs": "ba3ddd846f23902685b7a9632142b754754dc8823474d55e057baaaa58c1c65c",
-    "docs/preview/server.mjs": "42b46c6e56e6cfa324b57bcf3050343611387b893c1367b5b1a072db197fab0e",
-    "docs/preview/capture.mjs": "55a57f0101c02c891b862e628b84b828621ad547a764641e8188ab3398e6c506"
+    "src/frontend/ZFSMProtection.js": "fa2e50c876be5f73a14eb8fb95111d7f2e36568a3f656993ffea6d8cf7cf5495",
+    "src/frontend/ZFSMSnapshots.js": "42d94ef5bfd2e08f2130fcc9dec933dedaa41488e0e097725d88238be086c8f9",
+    "src/frontend/ZFSMWorkspace.css": "2bbe41af7a0a72b524ac29913a0563db5a13b8b0d0efe4e506ce1d9cfb9aafb0",
+    "src/frontend/ZFSMWorkspace.js": "810cd2dbef7685b38cea16cff9d52dadc9de14ee8c593f2917d5d48e9dcdc8b5",
+    "docs/preview/data.mjs": "a10fc193c8bc68fb6094ab840b3da6e98d1e975b04fb7f9b935000f39df88a94",
+    "docs/preview/server.mjs": "4a4dab2371af374c2bf5ff83990b145be6077b2d6842d3ed9a2c59e85f7ab73e",
+    "docs/preview/capture.mjs": "b54ca22800513804dbdc9ed4af029803cba6070e8fc05c0ed476344cc0e6154b"
   },
   "capture": {
     "platform": "darwin",
     "architecture": "arm64",
     "virtualization": "none",
-    "browser": "159.0.8154.113",
+    "browser": "161.0.8219.4",
     "timezone": "UTC",
     "display_clock": "2026-01-03T12:00:00Z",
     "inside_vm": false
@@ -40,9 +40,18 @@
       }
     },
     {
+      "file": "hdd-last-check.png",
+      "sha256": "2ebe7ef20ea278b3bec7a343c60f7a2757ed169fd6ff6b0dd380178e00c686c4",
+      "bytes": 168437,
+      "viewport": {
+        "width": 1440,
+        "height": 980
+      }
+    },
+    {
       "file": "datasets.png",
-      "sha256": "96cb02989cf668a7c95198716be07b92b1a57f4bc3a5d1b4e49c0aaf9482eaa1",
-      "bytes": 200764,
+      "sha256": "d1ada5fc8d792d486b9b57ad78e9624f2a91461831d93359a4d1f63647b6433d",
+      "bytes": 200769,
       "viewport": {
         "width": 1440,
         "height": 980
@@ -59,8 +68,17 @@
     },
     {
       "file": "file-manager.png",
-      "sha256": "e59714bf5d44d52b484b832c6d6ba6ac7fbc6004acfa798ac7776b83e2b62092",
-      "bytes": 139839,
+      "sha256": "57765212170ea0770f97be6c9080defc8159bd2f111662b5058757a77ede30a9",
+      "bytes": 139870,
+      "viewport": {
+        "width": 1440,
+        "height": 980
+      }
+    },
+    {
+      "file": "zip-stream.png",
+      "sha256": "2170d6d1b1be81b83d781603b1a15ef7b5892f641ff335b24c2633d7c935f022",
+      "bytes": 136705,
       "viewport": {
         "width": 1440,
         "height": 980
@@ -68,8 +86,8 @@
     },
     {
       "file": "restore-review.png",
-      "sha256": "e31e546c084b89a6bb01f0fe3e53ebd0c69d406d09458ac534674cdd19f307cd",
-      "bytes": 127624,
+      "sha256": "2a37d0fbb07e80f59927e261d71f46a98a797e5627a90026dd16725b805db0f3",
+      "bytes": 127592,
       "viewport": {
         "width": 1440,
         "height": 980
@@ -95,8 +113,8 @@
     },
     {
       "file": "policies.png",
-      "sha256": "5d0a4613fef3c1e968b39dc9698a1decc77c352806655e4204b715ffdd7d48cf",
-      "bytes": 169232,
+      "sha256": "ea84c767d1bb4f5c7348d7d74de35e04b34aa7d622531521be8328de5b7f40cc",
+      "bytes": 169230,
       "viewport": {
         "width": 1440,
         "height": 980
@@ -104,8 +122,8 @@
     },
     {
       "file": "snapshot-policy.png",
-      "sha256": "9ece13b30be3e2d1f677a43c5090fb0c7a7add38a5f173e4106f6ec34a44c13c",
-      "bytes": 145390,
+      "sha256": "1369f34cbbfac0778366bb117ceb24b48d065b303b1dc74028e28e8b83f8afd9",
+      "bytes": 146167,
       "viewport": {
         "width": 1440,
         "height": 980
@@ -122,8 +140,8 @@
     },
     {
       "file": "replication-wizard.png",
-      "sha256": "2f28af2f57f1dafec62a2978965800d5b37c19f15824e49a0738907b400fe300",
-      "bytes": 102492,
+      "sha256": "45ff49a085d2e416a88067a5c89a4a07620606953c92d205f0d93c4c92d15747",
+      "bytes": 102553,
       "viewport": {
         "width": 1440,
         "height": 980
@@ -142,6 +160,15 @@
       "file": "settings.png",
       "sha256": "5d9437b9aa1f72d74beca9e258b583b15564a530257d5667dfa4503035579340",
       "bytes": 125014,
+      "viewport": {
+        "width": 1440,
+        "height": 980
+      }
+    },
+    {
+      "file": "settings-refresh.png",
+      "sha256": "98a8966875665ef35cc7814bef6d27cf151b53e08a7302ff336dd17571e50a6e",
+      "bytes": 119182,
       "viewport": {
         "width": 1440,
         "height": 980
