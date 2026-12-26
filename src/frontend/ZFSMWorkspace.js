@@ -705,7 +705,7 @@ function zfsmCreateWorkspace(options) {
             const acknowledged=metadata.settings,listing=()=>JSON.stringify([config.dataset_exclusion||'',config.directory_listing||[]]),before=listing();
             config=Object.assign({},config,acknowledged,{dataset_exclusion:acknowledged.exclusion||'',...(typeof acknowledged.directory_listing==='string'?{directory_listing:acknowledged.directory_listing.split(/\r\n|\r|\n/).filter(Boolean)}:{})});
             // What is listed changed: a pool that is not read again by itself counts as the last check again.
-            if(listing()!==before){for(const name of [...livePools])if(!autoRefreshed(name)){livePools.delete(name);inventory.forget(name);}updateViews(true);}
+            if(listing()!==before){for(const name of refreshing)if(!autoRefreshed(name))outrun.add(name);for(const name of [...livePools])if(!autoRefreshed(name)){livePools.delete(name);inventory.forget(name);}updateViews(true);}
             inventory.updateConfig(config);updateStatus();renderStoredNotice();
             if(activeForm)forms.render(activeForm.host,activeForm.action,activeForm.context);
             if(snapshotHost)renderSnapshots();

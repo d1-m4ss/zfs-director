@@ -20,11 +20,9 @@ function createZFSMInventoryController(options) {
     const group = name => inventory.pools[name]?.Media === 'ssd' ? 'ssd' : 'hdd';
     const interval = name => Math.max(0, Number(config['refresh_' + name]) || 0) * 1000;
     const members = name => Object.keys(inventory?.pools || {}).filter(pool => group(pool) === name);
-    // A time from the future means the browser clock went back: the pool is due now.
-    const dueAt = pool => {
-        const last = Math.max(checked.get(pool) ?? 0, attempted.get(pool) ?? 0);
-        return last > Date.now() + 999 ? Date.now() : last + interval(group(pool));
-    };
+    // A time from the future means the browser clock went back: it does not count, a later attempt still does.
+    const past = time => time > Date.now() + 999 ? 0 : time ?? 0;
+    const dueAt = pool => Math.max(past(checked.get(pool)), past(attempted.get(pool))) + interval(group(pool));
     // Timers are rounded to whole seconds, so a pool may fire a moment early.
     const due = name => interval(name) ? members(name).filter(pool => dueAt(pool) <= Date.now() + 999) : [];
 

@@ -615,6 +615,30 @@ test('automatic refresh goes on after the browser clock went back',async()=>{
  }finally{x.close();}
 });
 
+test('a server that fails after the browser clock went back is asked once per interval',async()=>{
+ const x=await setup();try{
+  await x.later(-3600000);x.state.fail=true;const count=x.inventory().length;await x.fire();
+  assert.equal(x.inventory().length,count+1);
+  assert.ok([...x.timers.values()].every(t=>t.ms>1000),'waits '+[...x.timers.values()].map(t=>t.ms));
+  assert.ok([...x.timers.values()].some(t=>t.ms>=29000&&t.ms<=30000));
+ }finally{x.close();}
+});
+
+test('saving a changed exclusion while a pool is read leaves that result stale',async()=>{
+ const x=await setup({ssd:0,answers:{saveconfig:()=>({succeeded:{config:'Saved'},failed:{}}),validatesettings:()=>({valid:true,errors:{}})}});try{
+  let release;x.state.hold=new Promise(resolve=>release=resolve);
+  x.byText('Refresh pool').click();await settle();
+  await x.click('[data-section=settings]');await openSettings(x);
+  const control=x.root.querySelector('[name=exclusion]');control.value='data';
+  for(const type of ['input','change'])control.dispatchEvent(new x.w.Event(type,{bubbles:true}));await settle();
+  control.closest('form').dispatchEvent(new x.w.Event('submit',{bubbles:true,cancelable:true}));await settle();
+  x.root.querySelector('[data-confirm-operation]')?.click();await settle();
+  assert.ok(x.calls.some(c=>c.cmd==='saveconfig'),'saved');
+  x.state.hold=null;release();await settle();
+  await x.click('[data-section=datasets]');assert.equal(fresh(x),false);assert.ok(x.notice());
+ }finally{x.close();}
+});
+
 const focused=x=>{const a=x.w.document.activeElement;return a.dataset.tab||a.getAttribute('aria-label')||a.textContent||a.tagName;};
 
 test('focus stays in the panel after Refresh pool and Check now',async()=>{
