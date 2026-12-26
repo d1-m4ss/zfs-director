@@ -90,16 +90,29 @@ check('an interrupted ZIP whose pool came late ends as failed once its hold is r
 });
 check('a completed or cancelled ZIP whose hold release failed later recovers its real state',function(){
  $list=['list','-H','-p','-d','1','-t','snapshot','-o','name,guid','cache/a'];
- // Completed archive whose hold release failed transiently: must return to completed and stay downloadable.
+ $releaseErr='Unable to release the restore protection; the job hold is retained';
+ // Completed archive: fail -> fail -> succeed must NOT clean up the unexpired ZIP on the second failure.
  $id='20261226-010101-000000000010';
- $j=['schema'=>2,'type'=>'archive','id'=>$id,'state'=>'recovery_required','stage'=>'completed','snapshot'=>'cache/a@s','snapshot_guid'=>'101','dataset'=>'cache/a','owner_guid'=>'100','owner_mountpoint'=>'/mnt/cache/a','source'=>'cache/a@s','target'=>'ZIP download','staging'=>'/mnt/cache/a/.zfsm-archive-'.$id,'hold_tag'=>'zfsm_archive_'.$id,'hold_owned'=>true,'cancel_requested'=>false,'archive_removed'=>false,'destination_identity'=>['dev'=>'1','ino'=>'2'],'archive_identity'=>['type'=>'file','dev'=>'1','ino'=>'3'],'archive_size'=>123,'expires'=>time()+3600,'ack_boot'=>'test-boot','release_error'=>'Unable to release the restore protection; the job hold is retained','release_state'=>'completed','error'=>'Unable to release the restore protection; the job hold is retained','created'=>gmdate('c'),'updated'=>gmdate('c')];
- same(null,zfsmJobProblem($j));zfsmJobAtomicWrite(zfsmJobFile($id),$j);
+ $j=['schema'=>2,'type'=>'archive','id'=>$id,'state'=>'recovery_required','stage'=>'completed','snapshot'=>'cache/a@s','snapshot_guid'=>'101','dataset'=>'cache/a','owner_guid'=>'100','owner_mountpoint'=>'/mnt/cache/a','source'=>'cache/a@s','target'=>'ZIP download','staging'=>'/mnt/cache/a/.zfsm-archive-'.$id,'hold_tag'=>'zfsm_archive_'.$id,'hold_owned'=>true,'cancel_requested'=>false,'archive_removed'=>false,'destination_identity'=>['dev'=>'1','ino'=>'2'],'archive_identity'=>['type'=>'file','dev'=>'1','ino'=>'3'],'archive_size'=>123,'expires'=>time()+3600,'ack_boot'=>'test-boot','release_error'=>$releaseErr,'release_state'=>'completed','error'=>$releaseErr,'created'=>gmdate('c'),'updated'=>gmdate('c')];
+ same(null,zfsmJobProblem($j));same(false,zfsmArchiveNeedsCleanup($j));zfsmJobAtomicWrite(zfsmJobFile($id),$j);
+ expectProcess('zfs',$list,'pool is not imported',1);zfsmRunRestoreJob($id);$mid=zfsmReadJob($id);
+ same(['recovery_required',true,false],[$mid['state'],$mid['hold_owned'],$mid['archive_removed']]);
  expectProcess('zfs',$list,'');zfsmRunRestoreJob($id);$a=zfsmReadJob($id);
  same(['completed',false,false,null,null,null],[$a['state'],$a['hold_owned'],$a['archive_removed'],$a['error'],$a['release_error'],$a['release_state']]);
+ // Expired completed archive waiting on hold release still needs cleanup.
+ same(true,zfsmArchiveNeedsCleanup(['expires'=>time()-10]+$j));
  // Cancelled archive whose hold release failed: must return to cancelled, not failed.
  $id2='20261226-010101-000000000011';
- $j2=['schema'=>2,'type'=>'archive','id'=>$id2,'state'=>'recovery_required','stage'=>'compressing','snapshot'=>'cache/a@s','snapshot_guid'=>'101','dataset'=>'cache/a','owner_guid'=>'100','owner_mountpoint'=>'/mnt/cache/a','source'=>'cache/a@s','target'=>'ZIP download','staging'=>'/mnt/cache/a/.zfsm-archive-'.$id2,'hold_tag'=>'zfsm_archive_'.$id2,'hold_owned'=>true,'cancel_requested'=>true,'archive_removed'=>false,'destination_identity'=>['dev'=>'1','ino'=>'2'],'ack_boot'=>'test-boot','release_error'=>'Unable to release the restore protection; the job hold is retained','release_state'=>'cancelled','error'=>'ZIP preparation cancelled Unable to release the restore protection; the job hold is retained','created'=>gmdate('c'),'updated'=>gmdate('c')];
+ $j2=['schema'=>2,'type'=>'archive','id'=>$id2,'state'=>'recovery_required','stage'=>'compressing','snapshot'=>'cache/a@s','snapshot_guid'=>'101','dataset'=>'cache/a','owner_guid'=>'100','owner_mountpoint'=>'/mnt/cache/a','source'=>'cache/a@s','target'=>'ZIP download','staging'=>'/mnt/cache/a/.zfsm-archive-'.$id2,'hold_tag'=>'zfsm_archive_'.$id2,'hold_owned'=>true,'cancel_requested'=>true,'archive_removed'=>false,'destination_identity'=>['dev'=>'1','ino'=>'2'],'ack_boot'=>'test-boot','release_error'=>$releaseErr,'release_state'=>'cancelled','error'=>'ZIP preparation cancelled '.$releaseErr,'created'=>gmdate('c'),'updated'=>gmdate('c')];
  same(null,zfsmJobProblem($j2));zfsmJobAtomicWrite(zfsmJobFile($id2),$j2);
  expectProcess('zfs',$list,'');try{zfsmRunRestoreJob($id2);}catch(Throwable$e){}$a2=zfsmReadJob($id2);
  same(['cancelled',false,'ZIP preparation cancelled',null,null],[$a2['state'],$a2['hold_owned'],$a2['error'],$a2['release_error'],$a2['release_state']]);
+ // Legacy 2026.12.26.1 journals without release_state: only error-free completed archives return to completed.
+ $legacyBase=$j;unset($legacyBase['release_state']);
+ same('completed',zfsmArchiveRestoredState($legacyBase,null));
+ same(false,zfsmArchiveNeedsCleanup($legacyBase));
+ same('cancelled',zfsmArchiveRestoredState(['cancel_requested'=>true,'error'=>'ZIP preparation cancelled '.$releaseErr]+$legacyBase,'ZIP preparation cancelled'));
+ same(true,zfsmArchiveNeedsCleanup(['cancel_requested'=>true,'error'=>'ZIP preparation cancelled '.$releaseErr]+$legacyBase));
+ same('failed',zfsmArchiveRestoredState(['error'=>'ZIP preparation failed; check free space '.$releaseErr]+$legacyBase,'ZIP preparation failed; check free space'));
+ same(true,zfsmArchiveNeedsCleanup(['error'=>'ZIP preparation failed; check free space '.$releaseErr]+$legacyBase));
 });

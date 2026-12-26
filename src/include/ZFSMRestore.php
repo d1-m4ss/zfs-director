@@ -68,8 +68,23 @@ function zfsmArchiveReadRequest($id) {
     if(($job['type']??'')!=='archive'||$job['state']!=='completed'||!empty($job['archive_removed'])||($job['expires']??0)<=time())throw new InvalidArgumentException('ZIP expired or is not ready. Prepare a new archive');
     return zfsmArchiveRequest($job,'archive-download');
 }
+function zfsmArchiveRestoredState(array $job,?string $remainingError): string {
+    $state=$job['release_state']??null;
+    if(!in_array($state,['completed','cancelled','failed'],true)){
+        if($remainingError===null&&($job['stage']??null)==='completed'&&isset($job['archive_identity'],$job['expires']))$state='completed';
+        elseif(!empty($job['cancel_requested']))$state='cancelled';
+        else $state='failed';
+    }
+    return $state==='completed'&&!isset($job['archive_identity'],$job['expires'])?'failed':$state;
+}
 function zfsmArchiveNeedsCleanup($job) {
-    return ($job['type']??'')==='archive'&&empty($job['archive_removed'])&&!in_array($job['state'],['queued','running'],true)&&($job['state']!=='completed'||($job['expires']??0)<=time());
+    if(($job['type']??'')!=='archive'||!empty($job['archive_removed'])||in_array($job['state'],['queued','running'],true))return false;
+    $completed=$job['state']==='completed';
+    if(!$completed&&$job['state']==='recovery_required'&&!empty($job['hold_owned'])&&!empty($job['release_error'])){
+        $remaining=trim(str_replace($job['release_error'],'',(string)($job['error']??'')))?:null;
+        $completed=zfsmArchiveRestoredState($job,$remaining)==='completed';
+    }
+    return !$completed||($job['expires']??0)<=time();
 }
 // A failed name lookup is not proof of destruction: the owner may have been
 // renamed, exported or replaced. This inventory is read-only and bounded.
@@ -191,10 +206,9 @@ function zfsmRunRestoreJob($id) {
         if(!empty($job['hold_owned']))try{zfsmReleaseRestoreHold($job);$job=zfsmReadJob($id);
             // The release that failed when the job ended (pool not imported yet) has now worked.
             if(!empty($job['release_error'])){
-                $restored=$archive?($job['release_state']??(($job['stage']??null)==='completed'&&isset($job['archive_identity'],$job['expires'])?'completed':(!empty($job['cancel_requested'])?'cancelled':'failed'))):null;
-                if($restored==='completed'&&!isset($job['archive_identity'],$job['expires']))$restored='failed';
-                $changes=['release_error'=>null,'release_state'=>null,'error'=>trim(str_replace($job['release_error'],'',(string)($job['error']??'')))?:null];
-                if($archive&&in_array($restored,['completed','cancelled','failed'],true))$changes['state']=$restored;
+                $remaining=trim(str_replace($job['release_error'],'',(string)($job['error']??'')))?:null;
+                $changes=['release_error'=>null,'release_state'=>null,'error'=>$remaining];
+                if($archive)$changes['state']=zfsmArchiveRestoredState($job,$remaining);
                 $job=zfsmJobUpdate($id,$changes);
             }
         }catch(Throwable$e){$cleanup_error=$e->getMessage();}

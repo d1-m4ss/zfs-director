@@ -151,9 +151,18 @@ def update_gate():
     rebooted([('replication', 'running', 'now')]); r = gate(); assert r.returncode == 1 and 'Update paused' in r.stderr, r.stderr
 def slow_start_answers_in_time():
     reset(THIRD + '\n'); assert hook().returncode == 1; cron.write_text('')
+    stale = runtime / '.resume-0000000000000000'; write(stale, ''); os.utime(stale, (time.time() - 600, time.time() - 600))
+    bad = subprocess.run(['php', str(script), 'resume', '../bad'], capture_output=True, text=True, timeout=10)
+    assert bad.returncode == 0 and pending.exists(), bad.stdout + bad.stderr
     write('/usr/local/sbin/update_cron', COLLECTOR.replace('{ cat', 'sleep 14; { cat', 1), 0o755)
-    began = time.monotonic(); a = answer(click()); took = time.monotonic() - began
-    assert 9 <= took < 12, took
+    # Long-lived parent (like PHP-FPM): must have zero children/zombies right after returning "still starting".
+    probe = (f'require "{live}/include/ZFSMServices.php"; $a=zfsdResumeServices(10); '
+             '$kids=trim((string)@file_get_contents("/proc/".getmypid()."/task/".getmypid()."/children")); '
+             'echo json_encode($a+["services"=>zfsdServices(),"children"=>$kids]);')
+    began = time.monotonic(); r = subprocess.run(['php', '-r', probe], capture_output=True, text=True, timeout=60); took = time.monotonic() - began
+    assert r.returncode == 0, r.stdout + r.stderr
+    a = json.loads(r.stdout)
+    assert 9 <= took < 12 and a['children'] == '', (took, a)
     assert not a['failed'] and 'still starting' in a['succeeded']['services'] and a['services']['state'] == 'starting' and a['services']['code'] is None, a
     wait(lambda: not pending.exists(), 'detached completion'); activated(); assert not (runtime / 'activation-starting.json').exists()
     assert not list(runtime.glob('.resume-*')), list(runtime.glob('.resume-*'))

@@ -8,7 +8,12 @@ $retry=($argv[1]??'')==='retry'&&!isset($argv[2])||($argv[1]??'')==='resume'&&(!
 $unattended=$retry&&$argv[1]==='retry';
 if(!$retry&&(($argv[1]??'')!=='plugin'||!in_array($argv[2]??'',['install','update'],true)||!in_array($argv[3]??'',['zfs-director.plg','zfs.master.ui.plg','zfs.master.ui.local.plg'],true)||($argv[4]??'')!==''))exit(0);
 $live=dirname(__DIR__);$state='/boot/config/plugins/zfs.master.ui';$runtime='/var/tmp/zfs.master.ui/jobs';$pending=$runtime.'/install-pending.json';
-if($resumeToken!==null)register_shutdown_function(static function()use($runtime,$resumeToken){@unlink($runtime.'/.resume-'.$resumeToken);});
+// Clear activation-starting.json before .resume-* so a waiting Start now request always reads the final state.
+$startingToken=null;
+if($retry||$resumeToken!==null)register_shutdown_function(static function()use(&$startingToken,$resumeToken,$runtime){
+    if($startingToken!==null&&(zfsdRead('activation-starting.json')['token']??null)===$startingToken)@unlink($runtime.'/activation-starting.json');
+    if($resumeToken!==null)@unlink($runtime.'/.resume-'.$resumeToken);
+});
 if(!file_exists($pending)&&!is_link($pending))exit(0);
 $locks=[];$activationStarted=false;$code='other';$shown=null;$before=null;
 require_once $live.'/include/ZFSMServices.php';
@@ -16,8 +21,7 @@ $GLOBALS['plugin_runtime']=$runtime;
 // The page shows "starting" while a retry runs. Only the process that wrote the marker removes it.
 if($retry&&($pause=zfsdPause())&&!zfsdStarting($pause['id'])){
     $token=bin2hex(random_bytes(8));
-    zfsdWrite('activation-starting.json',json_encode(['time'=>time(),'pause'=>$pause['id'],'token'=>$token]));
-    register_shutdown_function(static function()use($token,$runtime){if((zfsdRead('activation-starting.json')['token']??null)===$token)@unlink($runtime.'/activation-starting.json');});
+    if(zfsdWrite('activation-starting.json',json_encode(['time'=>time(),'pause'=>$pause['id'],'token'=>$token])))$startingToken=$token;
 }
 function zfsdInstallFile($path): void {
     clearstatcache(true,$path);$s=@lstat($path);
