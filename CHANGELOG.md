@@ -1,4 +1,4 @@
-### Unreleased
+### 2026.12.27.1
 
 Unraid now sends a notification when a scheduled snapshot policy is refused or fails, for example because its dataset was replaced or the Sanoid integration is off. It names the policies and the reason and opens **Snapshot Policies**. Each failure is reported once, also after a reboot. A new notification comes when the reason changes, another policy fails, or a policy fails again after it had succeeded; it lists every policy that is failing at that moment. A check that could not run because the array was being stopped is not a failure.
 
