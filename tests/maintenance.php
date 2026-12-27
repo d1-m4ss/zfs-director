@@ -334,4 +334,23 @@ check('a pool whose monitor state fails does not hide the pools after it',functi
  try{zfsmMonitorPools();}finally{$GLOBALS['plugin_state']=$state;ini_set('error_log',$log);$GLOBALS['test_processes']=[];}
  $text=file_get_contents('/monitor-pools.log');same([true,true],[str_contains($text,'monitor: first:'),str_contains($text,'monitor: second:')]);
 });
+check('damaged state on a read-only flash does not silence the monitor',function(){
+ $log=ini_set('error_log','/monitor-damaged.log');$sent=0;$send=function()use(&$sent){$sent++;return true;};$dir='/monitor-damaged';zfsmJobDirectory($dir);
+ // A folder at the place of the new name makes the rename fail in the same way as a read-only flash.
+ file_put_contents($dir.'/health.json','{broken');mkdir($dir.'/aside');file_put_contents($dir.'/aside/x','1');
+ zfsmMonitorSetAside($dir.'/health.json',$dir.'/aside');same(true,is_file($dir.'/health.json'));
+ same(true,str_contains(file_get_contents('/monitor-damaged.log'),'could not be set aside: health.json'));
+ $d=['pool'=>'cache','severity'=>'error','health'=>'DEGRADED','reasons'=>['Pool is DEGRADED'],'status'=>[]];
+ same(true,zfsmMonitorTransition($dir,$d,$send,1000));same(false,zfsmMonitorTransition($dir,$d,$send,5000));same(1,$sent);
+ ini_set('error_log',$log);
+});
+check('a stop request is not held up by a notification, which goes out after the restart',function(){
+ $stop=$GLOBALS['plugin_runtime'].'/stop';zfsmJobDirectory($GLOBALS['plugin_runtime']);file_put_contents($stop,'stop');
+ try{same(false,zfsmUnraidNotify(['first']));}finally{unlink($stop);}
+ expectProcess('/usr/local/emhttp/webGui/scripts/notify',['first']);same(true,zfsmUnraidNotify(['first']));
+});
+check('a check that passed while the clock was ahead does not hide later failures',function(){
+ $file=zfsmProtectionCheckOkFile('abc');file_put_contents($file,(string)(time()+7200));same(null,zfsmProtectionCheckOkTime('abc'));
+ file_put_contents($file,(string)(time()-5));same(true,is_int(zfsmProtectionCheckOkTime('abc')));unlink($file);
+});
 finishTests();

@@ -96,6 +96,11 @@ check('a finished file restore whose hold release failed later recovers its real
   same(null,zfsmJobProblem($j));zfsmJobAtomicWrite(zfsmJobFile($id),$j);
   expectProcess('zfs',$list,'pool is not imported',1);zfsmRunRestoreJob($id);$a=zfsmReadJob($id);same(['recovery_required',true,$prior],[$a['state'],$a['hold_owned'],$a['release_state']]);
   expectProcess('zfs',$list,'');zfsmRunRestoreJob($id);$a=zfsmReadJob($id);same([$prior,false,$own,null,null],[$a['state'],$a['hold_owned'],$a['error'],$a['release_error'],$a['release_state']]);
+  if($prior==='completed'){
+   // The restore finished but its history record failed too: the files still need a look.
+   $j['error']='History could not be saved. '.$error;zfsmJobAtomicWrite(zfsmJobFile($id),$j);expectProcess('zfs',$list,'');zfsmRunRestoreJob($id);
+   $a=zfsmReadJob($id);same(['recovery_required',false,'History could not be saved.'],[$a['state'],$a['hold_owned'],$a['error']]);
+  }
  }
 });
 check('a completed or cancelled ZIP whose hold release failed later recovers its real state',function(){

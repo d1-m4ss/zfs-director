@@ -211,7 +211,8 @@ function zfsmRunRestoreJob($id) {
                 $remaining=trim(str_replace($job['release_error'],'',(string)($job['error']??'')))?:null;
                 $changes=['release_error'=>null,'release_state'=>null,'error'=>$remaining];
                 if($archive)$changes['state']=zfsmArchiveRestoredState($job,$remaining);
-                elseif(in_array($job['release_state']??null,['completed','cancelled','failed'],true))$changes['state']=$job['release_state'];
+                // An error of its own, such as an unsaved history record, still needs a look at the files.
+                elseif(in_array($job['release_state']??null,['cancelled','failed'],true)||(($job['release_state']??null)==='completed'&&$remaining===null))$changes['state']=$job['release_state'];
                 if(!$archive&&($changes['state']??null)==='completed')$changes['stage']='completed';
             }
             zfsmReleaseRestoreHold($job,$changes);$job=zfsmReadJob($id);

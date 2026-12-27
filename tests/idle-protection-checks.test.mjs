@@ -7,7 +7,7 @@ async function fixture(t){
  const s=await startIntegration({protection:true});t.after(()=>s.close());
  const file='/acceptance/system.php',text=s.php.readFileAsText(file),marker='function integrationProcess($command,$args,$stdin=null) {';assert.ok(text.includes(marker));
  s.php.writeFile(file,text.replace(marker,marker+`
- if($command==='/usr/sbin/sanoid'&&in_array('--take-snapshots',$args,true)&&!in_array('--readonly',$args,true)){$GLOBALS['lock_owner_seen']=json_decode((string)@file_get_contents($GLOBALS['plugin_runtime'].'/lock-owner.json'),true);return ['code'=>$GLOBALS['fake_sanoid_code']??0,'output'=>'SYNTHETIC nothing due'];}
+ if($command==='/usr/sbin/sanoid'&&in_array('--take-snapshots',$args,true)&&!in_array('--readonly',$args,true)){if(!empty($GLOBALS['gone_after_sanoid']))$GLOBALS['pool_gone']=true;$GLOBALS['lock_owner_seen']=json_decode((string)@file_get_contents($GLOBALS['plugin_runtime'].'/lock-owner.json'),true);return ['code'=>$GLOBALS['fake_sanoid_code']??0,'output'=>'SYNTHETIC nothing due'];}
 `));return s;
 }
 const prelude=`<?php require '/acceptance/system.php';require '/app/src/backend/ZFSMOperations.php';
@@ -46,12 +46,16 @@ test('a scheduled check whose pool goes away with the array leaves no record and
 `));
  const r=await s.run({code:prelude+`
  $var='/tmp/zfsm-var-'.bin2hex(random_bytes(4)).'.ini';$GLOBALS['zfsm_var_ini']=$var;$failures=fn()=>count(zfsmJobPage(1,1,['filter'=>'all','listed'=>true])['policy_failures']);
- $go=function($state,$manual)use($var,$failures){file_put_contents($var,'fsState="Started"');$id=zfsmQueueProtection(['type'=>'policy','id'=>'abc'],$manual)['job']['id'];
-  file_put_contents($var,'fsState="'.$state.'"');$GLOBALS['pool_gone']=true;zfsmRunProtectionJob(zfsmReadJob($id));$GLOBALS['pool_gone']=false;return [is_file(zfsmJobFile($id)),$failures()];};
- $stopping=$go('Stopping',false);$audits=executeAudits();$manual=$go('Stopping',true);$started=$go('Started',false);
- echo json_encode(compact('stopping','audits','manual','started'));`});
+ $go=function($state,$manual,$busy=false,$late=false)use($var,$failures){file_put_contents($var,'fsState="Started"');$id=zfsmQueueProtection(['type'=>'policy','id'=>'abc'],$manual)['job']['id'];$GLOBALS['last_id']=$id;
+  file_put_contents($var,'fsState="'.$state.'"');$GLOBALS['pool_gone']=!$late;$block=$GLOBALS['plugin_runtime'].'/'.$id.'.json';if($busy)mkdir($block);zfsmRunProtectionJob(zfsmReadJob($id));if($busy)rmdir($block);$GLOBALS['pool_gone']=false;return [is_file(zfsmJobFile($id)),$failures()];};
+ $stopping=$go('Stopping',false);$audits=executeAudits();$manual=$go('Stopping',true);$gate=$go('Stopping',false,true);$gate[0]=zfsmReadJob($GLOBALS['last_id'])['state'];
+ zfsmProtectionSweepRuntimeQueue();$swept=!is_file(zfsmJobFile($GLOBALS['last_id']));$started=$go('Started',false);
+ $GLOBALS['gone_after_sanoid']=true;$launched=$go('Stopping',false,false,true);
+ echo json_encode(compact('stopping','audits','manual','gate','swept','started','launched'));`});
  assert.equal(r.errors,'',r.text);const out=JSON.parse(r.text.slice(r.text.indexOf('{')));
  assert.deepEqual(out.stopping,[false,0]);assert.equal(out.audits,0);
+ assert.equal(out.launched[0],true,'a check that broke off after Sanoid had started is recorded');
+ assert.deepEqual([out.gate,out.swept],[['completed',0],true],'a cleanup that has to wait is not a failure');
  assert.deepEqual(out.manual,[true,0],'a manual run is always recorded');assert.deepEqual(out.started,[true,1],'a pool missing from a started array is a real failure');
 });
 test('a second scheduled check for the same policy is deduplicated while the first is queued in tmpfs, and once promoted',async t=>{

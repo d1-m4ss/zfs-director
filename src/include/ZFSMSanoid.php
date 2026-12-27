@@ -200,11 +200,12 @@ function zfsmSanoidReferences(array $policy,array $snapshots,array $store,?array
             $base=$bases[$owner]??null;if($base===null||isset($base['guids'][(string)($snapshot['guid']??'')])||(int)($snapshot['creation']??0)>=$base['creation'])$references[]=$name;}
     }return array_values(array_unique($references));
 }
-function zfsmSanoidExecute(array $job): array {
+// $launched turns true right before Sanoid may create snapshots.
+function zfsmSanoidExecute(array $job,bool &$launched=false): array {
     $d=zfsmProtectionRequireExecution();$store=zfsmProtectionReadStore();$p=$store['policies'][$job['definition_id']]??null;if(!$p)throw new RuntimeException('Policy definition was removed.');if(!$p['enabled'])return ['outcome'=>'skipped','reason'=>'Policy is disabled.','exit_code'=>null];
     $before=zfsmSanoidInventory($p['dataset']);if($before['datasets'][$p['dataset']]!==$p['source_guid'])throw new RuntimeException('Source GUID changed; policy requires review.');
     $scope=zfsmSanoidScope($p,array_keys($before['datasets']));if(!$scope)throw new RuntimeException('Policy has no effective datasets.');
-    $result=zfsmSanoidInvoke($p,$scope,false,$d['sanoid']['path'],['--take-snapshots']);$after=zfsmSanoidInventory($p['dataset']);
+    $launched=true;$result=zfsmSanoidInvoke($p,$scope,false,$d['sanoid']['path'],['--take-snapshots']);$after=zfsmSanoidInventory($p['dataset']);
     foreach($scope as$ds)if(($after['datasets'][$ds]??null)!==($before['datasets'][$ds]??null))throw new RuntimeException('Dataset GUID changed during policy execution.');
     $created=($result['code']??1)===0?zfsmSanoidCreated($result['output']??'',$before,$after,$p['id']):[];
     // A scheduled check that created nothing must not write the protection store at all (REL-002).

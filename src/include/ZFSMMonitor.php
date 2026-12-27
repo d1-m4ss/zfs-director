@@ -9,6 +9,8 @@
 function zfsmMonitorNotifySeconds(): float { return 8.0; }
 function zfsmUnraidNotify(array $arguments): bool {
     static $last = null;
+    // Not sent and not remembered: the warning goes out after the restart instead of holding up the stop.
+    if (zfsmWorkerStopRequested()) return false;
     while ($last !== null && time() === $last) usleep(20000);
     $budget = $GLOBALS['zfsm_inventory_deadline'] ?? null;
     $deadline = $GLOBALS['zfsm_inventory_deadline'] = microtime(true) + zfsmMonitorNotifySeconds();
@@ -38,6 +40,12 @@ function zfsmMonitorWriteState(string $file, array $data): void {
         zfsmJobAtomicWrite($copy, $data); return;
     }
     if (is_file($copy)) @unlink($copy);
+}
+// Damaged state is kept under another name. On a read-only flash it stays where it is: alerts go on, with
+// their state in RAM.
+function zfsmMonitorSetAside(string $file, string $retained): void {
+    if (@rename($file, $retained)) zfsmAuditSyncDirectory(dirname($file));
+    else error_log('ZFS Director: damaged monitor state could not be set aside: '.basename($file));
 }
 function zfsmMonitorLock(string $file) {
     $lock = @fopen($file, 'c') ?: @fopen(zfsmMonitorFallback($file), 'c');
@@ -90,8 +98,7 @@ function zfsmMonitorTransition($directory, $diagnostic, $send = null, $now = nul
                 // A damaged dedup journal must not disable all future alerts.
                 // Preserve its exact bytes, then rebuild transitions from fresh diagnostics.
                 $retained=$file.'.corrupt-'.gmdate('Ymd-His').'-'.bin2hex(random_bytes(6));
-                if (!@rename($file,$retained)) throw new RuntimeException('Unable to preserve damaged monitor state');
-                zfsmAuditSyncDirectory($directory); $state=[]; $resetNotifications=true;
+                zfsmMonitorSetAside($file,$retained); $state=[]; $resetNotifications=true;
             }
         }
         $notifications = [];
@@ -103,13 +110,11 @@ function zfsmMonitorTransition($directory, $diagnostic, $send = null, $now = nul
                 foreach ($notifications as $name=>$entry) if (!zfsmValidPoolName($name) || !is_array($entry) || !is_int($entry['time'] ?? null) || !in_array($entry['severity'] ?? null,['unknown','warning','error'],true)) throw new RuntimeException('Invalid monitor notification state');
             } catch (Throwable $error) {
                 $retained=$notifyfile.'.corrupt-'.gmdate('Ymd-His').'-'.bin2hex(random_bytes(6));
-                if (!@rename($notifyfile,$retained)) throw new RuntimeException('Unable to preserve damaged monitor notification state');
-                zfsmAuditSyncDirectory($directory); $notifications=[];
+                zfsmMonitorSetAside($notifyfile,$retained); $notifications=[];
             }
         } elseif ($resetNotifications && is_file($notifyfile)) {
             $retained=$notifyfile.'.discarded-'.gmdate('Ymd-His').'-'.bin2hex(random_bytes(6));
-            if (!@rename($notifyfile,$retained)) throw new RuntimeException('Unable to discard damaged monitor notification state');
-            zfsmAuditSyncDirectory($directory);
+            zfsmMonitorSetAside($notifyfile,$retained);
         }
         $severity = $diagnostic['severity'] ?? 'unknown';
         // A partial diagnostic must not downgrade an already observed fault.
@@ -298,8 +303,7 @@ function zfsmMonitorPolicyTransition(string $directory, array $alerts, ?callable
                 $state = ['active' => $active, 'resolved' => $resolved, 'notified_at' => $at];
             } catch (Throwable $error) {
                 $retained = $file.'.corrupt-'.gmdate('Ymd-His').'-'.bin2hex(random_bytes(6));
-                if (!@rename($file, $retained)) throw new RuntimeException('Unable to preserve damaged policy alert state');
-                zfsmAuditSyncDirectory($directory);
+                zfsmMonitorSetAside($file, $retained);
                 $state = ['active' => [], 'resolved' => [], 'notified_at' => null];
                 $existed = false;
             }
