@@ -586,6 +586,16 @@ test('a paused policy row shows no failed-check line',async()=>{
  const t=await mount(true,(fields,{data})=>fields.cmd==='protectiondata'?{...data,policies:data.policies.map(p=>p.id==='abc'?{...p,enabled:false,last_check_failure:{since:'2026-11-14T18:00:00Z',times:2,reason:'Sanoid is not installed'}}:p)}:undefined);
  try{await t.app.render('policies');assert.deepEqual([...t.root.querySelectorAll('[data-check-failure]')].map(n=>n.textContent),[]);}finally{t.app.stop();}
 });
+test('Needs attention counts enabled Director policies whose scheduled check fails or whose dataset is gone, each once',async()=>{
+ const bad={since:'2026-11-14T18:00:00Z',times:2,reason:'Source GUID changed'},count=async changes=>{
+  const t=await mount(true,(fields,{data})=>{if(fields.cmd!=='protectiondata')return undefined;const base=data.policies.find(p=>p.id==='abc');return {...data,policies:changes.map((c,i)=>({...base,id:'p'+i,...c}))};});
+  try{await t.app.render('policies');const card=[...t.root.querySelectorAll('.zfsm-protection-card')].find(n=>n.querySelector('h3')?.textContent==='Needs attention');return card.querySelector('strong').textContent;}finally{t.app.stop();t.w.close();}
+ };
+ const ok={owner:'managed',enabled:true,dataset_present:true,last_check_failure:null};
+ assert.equal(await count([ok]),'0');assert.equal(await count([ok,{...ok,last_check_failure:bad}]),'1');
+ assert.equal(await count([{...ok,dataset_present:false},{...ok,dataset_present:false,last_check_failure:bad},{...ok,last_check_failure:bad}]),'3');
+ assert.equal(await count([{...ok,enabled:false,last_check_failure:bad},{...ok,owner:'external',last_check_failure:bad}]),'0');
+});
 const toSchedule=(t,dlg)=>{change(t,dlg.querySelector('[name=source]'),'cache/a','change');click(dlg,'Next');change(t,dlg.querySelector('[name=target]'),'backup/a');click(dlg,'Next');};
 test('replication editor offers the missed-run alert on by default, with its hint, and sends it as a flag',async()=>{
  const t=await mount(true,f=>f.cmd==='protectionreplicationpreview'?{preview_id:'c'.repeat(32),token:'signed',review:{type:'replication',value:{...f.data,missed_alert:f.data.missed_alert==='1'},capabilities:{resume:true}}}:undefined);
