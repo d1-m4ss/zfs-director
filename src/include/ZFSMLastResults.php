@@ -24,6 +24,7 @@ function zfsmLastResultRemember($job) {
     $name=zfsmLastResultName($job['type']??null,$job['definition_id']??null);if($name===null)throw new RuntimeException('Result of an unsupported definition.');
     $directory=zfsmLastResultDirectory();
     $slots=[$name];if(zfsmLastResultVerified($job))$slots[]=substr($name,0,-5).'.verified.json';
+    if(($job['type']??null)==='policy'&&function_exists('zfsmJobTracksPolicyFailure')&&zfsmJobTracksPolicyFailure($job))$slots[]=substr($name,0,-5).'.schedule.json';
     foreach($slots as$slot){
         $file=$directory.'/'.$slot;
         if(is_link($file)||(file_exists($file)&&!is_file($file)))throw new RuntimeException('Saved result requires inspection.');
@@ -51,12 +52,24 @@ function zfsmLastResults($verified=false) {
     }catch(Throwable$error){}
     return $results;
 }
+function zfsmLastPolicyScheduleResults() {
+    $results=[];
+    try{
+        $directory=zfsmProtectionDirectory().'/last-results';if(!is_dir($directory)||is_link($directory))return [];
+        foreach(scandir($directory)?:[]as$name){
+            if(!preg_match('/^policy-([A-Za-z0-9_-]{1,64})\.schedule\.json$/D',$name,$m))continue;
+            $value=zfsmLastResultRead($directory.'/'.$name);
+            if($value!==null&&($value['type']??null)==='policy'&&(string)($value['definition_id']??'')===$m[1])$results['policy:'.$m[1]]=$value;
+        }
+    }catch(Throwable$error){}
+    return $results;
+}
 // Journals plus the saved results, for readers that look for the newest run of a definition.
 function zfsmJobsWithLastResults(array $jobs): array {
     return array_merge($jobs,array_values(zfsmLastResults()),array_values(zfsmLastResults(true)));
 }
 function zfsmLastResultForget($type,$id) {
-    try{$name=zfsmLastResultName($type,$id);if($name===null)return;$file=zfsmProtectionDirectory().'/last-results/'.$name;foreach([$file,substr($file,0,-5).'.verified.json']as$f)if(!is_link($f)&&is_file($f))@unlink($f);}catch(Throwable$error){}
+    try{$name=zfsmLastResultName($type,$id);if($name===null)return;$file=zfsmProtectionDirectory().'/last-results/'.$name;foreach([$file,substr($file,0,-5).'.verified.json',substr($file,0,-5).'.schedule.json']as$f)if(!is_link($f)&&is_file($f))@unlink($f);}catch(Throwable$error){}
 }
 // Results of definitions that no longer exist are not needed any more.
 function zfsmLastResultsPrune($store) {

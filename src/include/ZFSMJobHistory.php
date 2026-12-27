@@ -82,7 +82,7 @@ function zfsmJobHistoryDescribe($job,$stat,$hash) {
     $refs=[];zfsmJobHistoryReferences($job,$refs,$job['id']);
     $definition=($job['schema']??null)===4?(string)($job['type']??'').':'.(string)($job['definition_id']??''):null;
     $refusal=zfsmProtectionBlockedBeforeStart($job);
-    return ['dev'=>$stat['dev'],'ino'=>$stat['ino'],'size'=>$stat['size'],'hash'=>$hash,'reason'=>zfsmJobKeepOnDelete($job),'time'=>zfsmJobHistoryTime($job)??PHP_INT_MAX,'created'=>(string)($job['created']??''),'refs'=>array_keys($refs),'definition'=>$definition,'verified'=>zfsmLastResultVerified($job),'refusal'=>$refusal?($job['type'].':'.$job['definition_id'].':'.hash('sha256',(string)($job['error']??''))):null];
+    return ['dev'=>$stat['dev'],'ino'=>$stat['ino'],'size'=>$stat['size'],'hash'=>$hash,'reason'=>zfsmJobKeepOnDelete($job),'time'=>zfsmJobHistoryTime($job)??PHP_INT_MAX,'created'=>(string)($job['created']??''),'refs'=>array_keys($refs),'definition'=>$definition,'verified'=>zfsmLastResultVerified($job),'schedule'=>function_exists('zfsmJobTracksPolicyFailure')&&zfsmJobTracksPolicyFailure($job),'refusal'=>$refusal?($job['type'].':'.$job['definition_id'].':'.hash('sha256',(string)($job['error']??''))):null];
 }
 // Compact description of every journal (never the journals themselves, so thousands of records
 // fit in memory). $strict is retention: an unknown or unsafe entry is skipped, counted and never touched.
@@ -126,7 +126,8 @@ function zfsmJobHistoryPlan($records,$storePins,$cutoff,$only=null,$fold=false) 
     $byCreated=array_keys($records);usort($byCreated,fn($a,$b)=>strcmp($records[$b]['created'],$records[$a]['created'])?:strcmp($b,$a));
     $latest=[];$remember=[];foreach($byCreated as$id){$r=$records[$id];if($reason[$id]!==null||$r['definition']===null)continue;
         if(!isset($latest[$r['definition']])){$latest[$r['definition']]=true;$remember[$id]=true;}
-        if($r['verified']&&!isset($latest[$r['definition'].':verified'])){$latest[$r['definition'].':verified']=true;$remember[$id]=true;}}
+        if($r['verified']&&!isset($latest[$r['definition'].':verified'])){$latest[$r['definition'].':verified']=true;$remember[$id]=true;}
+        if(!empty($r['schedule'])&&!isset($latest[$r['definition'].':schedule'])){$latest[$r['definition'].':schedule']=true;$remember[$id]=true;}}
     return ['reason'=>$reason,'duplicate'=>$duplicate,'latest'=>$remember];
 }
 // Removes one journal with its lock, runtime copy and marker. Returns the bytes freed, or null

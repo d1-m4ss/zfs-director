@@ -144,8 +144,8 @@ function zfsmSendPolicyNotification(array $alerts): bool {
     $first = preg_replace('/[\x00-\x1F\x7F]+/', ' ', $first) ?? '';
     $first = function_exists('zfsmAlertTextCut') ? zfsmAlertTextCut($first, 120) : substr($first, 0, 120);
     $description = $count === 1
-        ? ($first !== '' ? 'Scheduled snapshots did not run for '.$first.'.' : 'Scheduled snapshots did not run for 1 policy.')
-        : 'Scheduled snapshots did not run for '.$count.' policies.';
+        ? ($first !== '' ? 'Scheduled snapshot check failed for '.$first.'.' : 'Scheduled snapshot check failed for 1 policy.')
+        : 'Scheduled snapshot check failed for '.$count.' policies.';
     $lines = [];
     foreach (array_slice($alerts, 0, 20) as $alert) $lines[] = zfsmPolicyAlertLine($alert);
     if ($count > 20) $lines[] = '… and '.($count - 20).' more policy(ies).';
@@ -157,9 +157,33 @@ function zfsmSendPolicyNotification(array $alerts): bool {
     return ($result['code'] ?? 1) === 0;
 }
 
-// Persist only transitions, not every poll, with the same trailing debounce and corrupt-state
-// preservation as zfsmMonitorTransition. Healthy steady state writes nothing to the boot flash.
-function zfsmMonitorPolicyTransition(string $directory, array $alerts, ?callable $send = null, ?int $now = null): bool {
+function zfsmPolicyAlertSince($value): ?int {
+    if (is_int($value)) return $value;
+    if (is_string($value) && trim($value) !== '') {
+        $ts = strtotime($value);
+        return $ts === false ? null : $ts;
+    }
+    return null;
+}
+
+function zfsmPolicyAlertResolvedMatch(array $item, array $resolved): bool {
+    $entry = $resolved[$item['id']] ?? null;
+    if (!is_array($entry)) return false;
+    $resSince = is_int($entry['since'] ?? null) ? $entry['since'] : null;
+    $resJob = is_string($entry['job_id'] ?? null) && $entry['job_id'] !== '' ? $entry['job_id'] : null;
+    $jobId = $item['job_id'];
+    if ($jobId !== '') {
+        if ($resJob !== null && $jobId === $resJob) return true;
+        return $resSince !== null && $item['since'] !== null && $item['since'] < $resSince;
+    }
+    return $resSince !== null && $item['since'] !== null && $item['since'] <= $resSince;
+}
+
+// Persist only transitions, not every poll, with trailing debounce and corrupt-state preservation.
+// Only newly failing policies or changed reasons notify; partial or full recovery updates state
+// silently and records the resolved failure identity so a reboot (which clears tmpfs protection-ok)
+// never re-alerts on an already-resolved failure. Healthy steady state writes nothing to boot flash.
+function zfsmMonitorPolicyTransition(string $directory, array $alerts, ?callable $send = null, ?int $now = null, ?array $knownIds = null): bool {
     $now = $now ?? time();
     $file = rtrim($directory, '/').'/policy-alerts.json';
     $lockfile = rtrim($directory, '/').'/policy-alerts.lock';
@@ -173,7 +197,10 @@ function zfsmMonitorPolicyTransition(string $directory, array $alerts, ?callable
         $reason = preg_replace('/[\x00-\x1F\x7F]+/', ' ', trim((string)($alert['reason'] ?? ''))) ?? '';
         $reason = rtrim(function_exists('zfsmAlertTextCut') ? zfsmAlertTextCut($reason, 300) : substr($reason, 0, 300), '. ');
         if ($reason === '') $reason = 'The check did not complete';
-        $normalized[] = ['id' => $id, 'name' => $name, 'dataset' => $dataset, 'reason' => $reason];
+        $jobId = is_string($alert['job_id'] ?? null) ? trim($alert['job_id']) : '';
+        $since = zfsmPolicyAlertSince($alert['since'] ?? null);
+        $hash = hash('sha256', json_encode([$dataset, $reason], JSON_THROW_ON_ERROR));
+        $normalized[] = ['id' => $id, 'name' => $name, 'dataset' => $dataset, 'reason' => $reason, 'since' => $since, 'job_id' => $jobId, 'hash' => $hash];
     }
     usort($normalized, static fn($a, $b) => strcmp($a['id'], $b['id']) ?: strcmp($a['dataset'], $b['dataset']) ?: strcmp($a['reason'], $b['reason']));
     if (!$normalized && !file_exists($file)) return false;
@@ -181,43 +208,115 @@ function zfsmMonitorPolicyTransition(string $directory, array $alerts, ?callable
     $lock = fopen($lockfile, 'c');
     if (!$lock || !flock($lock, LOCK_EX)) throw new RuntimeException('Unable to lock policy alert state');
     try {
-        $state = ['fingerprint' => null, 'notified_at' => null];
+        $state = ['active' => [], 'resolved' => [], 'notified_at' => null];
         $existed = is_file($file);
         if ($existed) {
             try {
                 if (filesize($file) > 262144) throw new RuntimeException('Policy alert state is too large');
                 $decoded = json_decode((string)file_get_contents($file), true, 16, JSON_THROW_ON_ERROR);
-                if (!is_array($decoded)) throw new RuntimeException('Invalid policy alert state');
-                $fp = $decoded['fingerprint'] ?? null;
-                $at = $decoded['notified_at'] ?? null;
-                if (($fp !== null && (!is_string($fp) || preg_match('/^[a-f0-9]{64}$/D', $fp) !== 1)) || ($at !== null && !is_int($at))) {
+                if (!is_array($decoded) || !is_array($decoded['active'] ?? null) || !is_array($decoded['resolved'] ?? null)) {
                     throw new RuntimeException('Invalid policy alert state');
                 }
-                $state = ['fingerprint' => $fp, 'notified_at' => $at];
+                $at = $decoded['notified_at'] ?? null;
+                if ($at !== null && !is_int($at)) throw new RuntimeException('Invalid policy alert state');
+                $active = [];
+                foreach ($decoded['active'] as $pid => $entry) {
+                    if (!is_string($pid) || !is_array($entry) || !is_string($entry['hash'] ?? null) || preg_match('/^[a-f0-9]{64}$/D', $entry['hash']) !== 1) {
+                        throw new RuntimeException('Invalid policy alert state');
+                    }
+                    $entrySince = $entry['since'] ?? null;
+                    $entryJob = $entry['job_id'] ?? null;
+                    if (($entrySince !== null && !is_int($entrySince)) || ($entryJob !== null && !is_string($entryJob))) {
+                        throw new RuntimeException('Invalid policy alert state');
+                    }
+                    $active[$pid] = ['hash' => $entry['hash'], 'since' => $entrySince, 'job_id' => $entryJob];
+                }
+                $resolved = [];
+                foreach ($decoded['resolved'] as $pid => $entry) {
+                    if (!is_string($pid) || !is_array($entry)) throw new RuntimeException('Invalid policy alert state');
+                    $entrySince = $entry['since'] ?? null;
+                    $entryJob = $entry['job_id'] ?? null;
+                    if (($entrySince !== null && !is_int($entrySince)) || ($entryJob !== null && !is_string($entryJob))) {
+                        throw new RuntimeException('Invalid policy alert state');
+                    }
+                    $resolved[$pid] = ['since' => $entrySince, 'job_id' => $entryJob];
+                }
+                $state = ['active' => $active, 'resolved' => $resolved, 'notified_at' => $at];
             } catch (Throwable $error) {
                 $retained = $file.'.corrupt-'.gmdate('Ymd-His').'-'.bin2hex(random_bytes(6));
                 if (!@rename($file, $retained)) throw new RuntimeException('Unable to preserve damaged policy alert state');
                 zfsmAuditSyncDirectory($directory);
-                $state = ['fingerprint' => null, 'notified_at' => null];
+                $state = ['active' => [], 'resolved' => [], 'notified_at' => null];
                 $existed = false;
             }
         }
-        $fingerprint = $normalized
-            ? hash('sha256', json_encode(array_map(static fn($a) => [$a['id'], $a['dataset'], $a['reason']], $normalized), JSON_THROW_ON_ERROR))
-            : null;
-        if ($state['fingerprint'] === $fingerprint) return false;
-        if ($fingerprint === null) {
-            if (!$existed) return false;
-            $state['fingerprint'] = null;
-            zfsmJobAtomicWrite($file, $state);
+        $filtered = [];
+        $currentById = [];
+        foreach ($normalized as $item) {
+            if (zfsmPolicyAlertResolvedMatch($item, $state['resolved'])) continue;
+            $filtered[] = $item;
+            $currentById[$item['id']] = $item;
+        }
+        $nextActive = $state['active'];
+        $nextResolved = $state['resolved'];
+        $stateChanged = false;
+        foreach ($state['active'] as $pid => $prev) {
+            if (isset($currentById[$pid])) continue;
+            unset($nextActive[$pid]);
+            if ($prev['since'] !== null || ($prev['job_id'] !== null && $prev['job_id'] !== '')) {
+                $existing = $nextResolved[$pid] ?? ['since' => null, 'job_id' => null];
+                $mergedSince = $prev['since'] !== null ? max($now, $prev['since']) : $now;
+                if (is_int($existing['since'] ?? null) && $existing['since'] > $mergedSince) {
+                    $mergedSince = $existing['since'];
+                }
+                $nextResolved[$pid] = ['since' => $mergedSince, 'job_id' => ($prev['job_id'] !== null && $prev['job_id'] !== '') ? $prev['job_id'] : ($existing['job_id'] ?? null)];
+            }
+            $stateChanged = true;
+        }
+        if ($knownIds !== null) {
+            $knownSet = array_fill_keys(array_map('strval', $knownIds), true);
+            foreach (array_keys($nextResolved) as $pid) {
+                if (!isset($knownSet[$pid])) {
+                    unset($nextResolved[$pid]);
+                    $stateChanged = true;
+                }
+            }
+        }
+        $hasNew = false;
+        foreach ($filtered as $item) {
+            $prev = $state['active'][$item['id']] ?? null;
+            if ($prev === null || $prev['hash'] !== $item['hash']) {
+                $hasNew = true;
+            }
+        }
+        if (!$hasNew) {
+            if ($stateChanged && ($existed || $nextActive || $nextResolved)) {
+                zfsmJobAtomicWrite($file, ['active' => $nextActive, 'resolved' => $nextResolved, 'notified_at' => $state['notified_at']]);
+            }
             return false;
         }
         $last = $state['notified_at'];
         $recent = is_int($last) && $now >= $last && ($now - $last) < zfsmMonitorNotifyWindowSeconds();
-        if ($recent) return false;
+        if ($recent) {
+            if ($stateChanged && ($existed || $nextActive || $nextResolved)) {
+                zfsmJobAtomicWrite($file, ['active' => $nextActive, 'resolved' => $nextResolved, 'notified_at' => $state['notified_at']]);
+            }
+            return false;
+        }
+        $payload = array_map(static fn($item) => ['id' => $item['id'], 'name' => $item['name'], 'dataset' => $item['dataset'], 'reason' => $item['reason']], $filtered);
         $deliver = $send ?? static function(array $items): bool { return zfsmSendPolicyNotification($items); };
-        if (!$deliver($normalized)) return false;
-        zfsmJobAtomicWrite($file, ['fingerprint' => $fingerprint, 'notified_at' => $now]);
+        if (!$deliver($payload)) {
+            if ($stateChanged && ($existed || $nextActive || $nextResolved)) {
+                zfsmJobAtomicWrite($file, ['active' => $nextActive, 'resolved' => $nextResolved, 'notified_at' => $state['notified_at']]);
+            }
+            return false;
+        }
+        $finalActive = [];
+        foreach ($filtered as $item) {
+            $finalActive[$item['id']] = ['hash' => $item['hash'], 'since' => $item['since'], 'job_id' => $item['job_id'] !== '' ? $item['job_id'] : null];
+            unset($nextResolved[$item['id']]);
+        }
+        zfsmJobAtomicWrite($file, ['active' => $finalActive, 'resolved' => $nextResolved, 'notified_at' => $now]);
         return true;
     } finally { flock($lock, LOCK_UN); fclose($lock); }
 }
@@ -226,14 +325,16 @@ function zfsmMonitorPolicies(?callable $send = null, ?int $now = null): bool {
     $directory = dirname($GLOBALS['plugin_state']).'/monitor';
     $configFile = dirname($GLOBALS['plugin_config']).'/protection/config.json';
     $enabled = [];
+    $knownIds = [];
     if (is_file($configFile) || is_link($configFile)) {
         $store = zfsmProtectionReadStore();
         foreach ($store['policies'] ?? [] as $id => $policy) {
+            $knownIds[] = (string)$id;
             if (!empty($policy['enabled'])) $enabled[(string)$id] = $policy;
         }
     }
-    if (!$enabled) return zfsmMonitorPolicyTransition($directory, [], $send, $now);
-    $failures = zfsmJobPage(1, 1, ['filter' => 'all', 'listed' => true])['policy_failures'] ?? [];
+    if (!$enabled) return zfsmMonitorPolicyTransition($directory, [], $send, $now, $knownIds);
+    $failures = zfsmJobPage(1, 1, ['filter' => 'all', 'listed' => true, 'with_policy_job_ids' => true])['policy_failures'] ?? [];
     $alerts = [];
     foreach ($failures as $failure) {
         $id = (string)($failure['id'] ?? '');
@@ -244,7 +345,9 @@ function zfsmMonitorPolicies(?callable $send = null, ?int $now = null): bool {
             'name' => is_string($policy['name'] ?? null) ? $policy['name'] : '',
             'dataset' => is_string($failure['dataset'] ?? null) && $failure['dataset'] !== '' ? $failure['dataset'] : (string)($policy['dataset'] ?? ''),
             'reason' => is_string($failure['reason'] ?? null) ? $failure['reason'] : '',
+            'since' => $failure['since'] ?? null,
+            'job_id' => is_string($failure['job_id'] ?? null) ? $failure['job_id'] : '',
         ];
     }
-    return zfsmMonitorPolicyTransition($directory, $alerts, $send, $now);
+    return zfsmMonitorPolicyTransition($directory, $alerts, $send, $now, $knownIds);
 }

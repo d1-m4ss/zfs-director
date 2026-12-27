@@ -343,12 +343,13 @@ function zfsmJobTracksPolicyFailure(array $job): bool {
     if($state==='completed')return true;
     return ($job['trigger']??'')==='schedule'&&in_array($state,['failed','recovery_required'],true)&&($job['verified_outcome']??'')!=='interrupted';
 }
-function zfsmJobPolicyFailures(array $newestPolicy): array {
+function zfsmJobPolicyFailures(array $newestPolicy, bool $withJobId=false): array {
     if(!function_exists('zfsmProtectionCheckFailure')||!function_exists('zfsmLastResults'))return [];
-    foreach(zfsmLastResults()as$remembered)if(zfsmJobTracksPolicyFailure($remembered)&&strcmp((string)($remembered['created']??''),(string)($newestPolicy[$remembered['definition_id']]['created']??''))>0)$newestPolicy[$remembered['definition_id']]=$remembered;
+    $rememberedList=array_merge(array_values(zfsmLastResults()),function_exists('zfsmLastPolicyScheduleResults')?array_values(zfsmLastPolicyScheduleResults()):[]);
+    foreach($rememberedList as$remembered)if(zfsmJobTracksPolicyFailure($remembered)&&strcmp((string)($remembered['created']??''),(string)($newestPolicy[$remembered['definition_id']]['created']??''))>0)$newestPolicy[$remembered['definition_id']]=$remembered;
     // A paused or disabled policy is not checked, so a failure of it is not news.
     try{$policies=zfsmProtectionReadStore()['policies']??[];}catch(Throwable$error){$policies=[];}
-    $out=[];foreach($newestPolicy as$id=>$job){if(empty($policies[$id]['enabled']))continue;$failure=zfsmProtectionCheckFailure($job);if($failure!==null)$out[]=['id'=>$id,'dataset'=>$job['source']??null]+$failure;}
+    $out=[];foreach($newestPolicy as$id=>$job){if(empty($policies[$id]['enabled']))continue;$failure=zfsmProtectionCheckFailure($job);if($failure!==null)$out[]=['id'=>$id,'dataset'=>$job['source']??null]+($withJobId?['job_id'=>(string)($job['id']??'')]:[])+$failure;}
     return $out;
 }
 function zfsmJobPage($page=1,$page_size=25,$options=null) {
@@ -425,10 +426,10 @@ function zfsmJobPage($page=1,$page_size=25,$options=null) {
         usort($all,function($a,$b)use($sort,$createdTime){if($sort==='attention'){$rank=['needs_attention'=>0,'active'=>1,'completed'=>2];$d=$rank[$a['group']]-$rank[$b['group']];if($d)return $d;}$aTime=$createdTime($a);$bTime=$createdTime($b);$d=($bTime<=>$aTime)?:strcmp($b['id'],$a['id']);return $sort==='oldest'?-$d:$d;});
         if(!empty($options['ids_only']))return ['ids'=>array_column($all,'id')];
         $counts=array_map('count',$groups);$total=count($all);$page_size=max(1,min(200,(int)$page_size));$pages=max(1,(int)ceil($total/$page_size));$page=max(1,min($pages,(int)$page));
-        return ['jobs'=>array_slice($all,($page-1)*$page_size,$page_size),'policy_failures'=>zfsmJobPolicyFailures($newestPolicy),'counts'=>$counts,'pagination'=>['page'=>$page,'page_size'=>$page_size,'total'=>$total,'pages'=>$pages,'has_previous'=>$page>1,'has_next'=>$page<$pages]];
+        return ['jobs'=>array_slice($all,($page-1)*$page_size,$page_size),'policy_failures'=>zfsmJobPolicyFailures($newestPolicy,!empty($options['with_policy_job_ids'])),'counts'=>$counts,'pagination'=>['page'=>$page,'page_size'=>$page_size,'total'=>$total,'pages'=>$pages,'has_previous'=>$page>1,'has_next'=>$page<$pages]];
     }
     $counts=array_map('count',$groups); $page_size=max(1,min(200,(int)$page_size)); $pages=max(1,(int)ceil($counts['completed']/$page_size)); $page=max(1,min($pages,(int)$page));
-    return ['jobs'=>array_merge($groups['active'],$groups['needs_attention'],array_slice($groups['completed'],($page-1)*$page_size,$page_size)),'policy_failures'=>zfsmJobPolicyFailures($newestPolicy),'counts'=>$counts,'pagination'=>['page'=>$page,'page_size'=>$page_size,'total'=>$counts['completed'],'pages'=>$pages,'has_previous'=>$page>1,'has_next'=>$page<$pages]];
+    return ['jobs'=>array_merge($groups['active'],$groups['needs_attention'],array_slice($groups['completed'],($page-1)*$page_size,$page_size)),'policy_failures'=>zfsmJobPolicyFailures($newestPolicy,!empty($options['with_policy_job_ids'])),'counts'=>$counts,'pagination'=>['page'=>$page,'page_size'=>$page_size,'total'=>$counts['completed'],'pages'=>$pages,'has_previous'=>$page>1,'has_next'=>$page<$pages]];
 }
 function zfsmListJobs($limit=100) { return zfsmJobPage(1,$limit)['jobs']; }
 function zfsmQueueConversion($directory,$pool,$offline_confirmed=false) {

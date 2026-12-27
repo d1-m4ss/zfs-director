@@ -186,7 +186,7 @@ function zfsmProtectionDefinitionControl(array $request): array {
             // A safe stop must remain durable even when another stale owner
             // prevents cron publication. Existing launchers then see disabled
             // or missing state; no new launcher is published on that failure.
-            $before=zfsmProtectionReadStore();zfsmProtectionRememberLegacyCron($before);zfsmProtectionWriteStore($s);
+            $before=zfsmProtectionReadStore();zfsmProtectionRememberLegacyCron($before);zfsmProtectionWriteStore($s);zfsmProtectionForgetBlocked($type,$id);
             try{zfsmProtectionPublishSchedules($s,$before);}catch(Throwable$e){$warning='Definition stopped in Director state; cron synchronization deferred. '.$e->getMessage();}
         }
         return ['succeeded'=>[$id=>$action==='remove'?'Definition removed; all datasets and snapshots retained':'Definition '.$action.'d'],'failed'=>[]]+($warning===null?[]:['scheduler_warning'=>$warning]);});
@@ -208,14 +208,17 @@ function zfsmProtectionCheckOkFile(string $id): string {
     return zfsmJobDirectory(($GLOBALS['plugin_runtime']??'/var/tmp/zfs.master.ui/jobs').'/protection-ok').'/policy-'.preg_replace('/[^a-f0-9]/','',$id).'.ok';
 }
 function zfsmProtectionNoteCheckOk(string $id): void {
+    zfsmProtectionForgetBlocked('policy',$id);
     try{$file=zfsmProtectionCheckOkFile($id);if(!is_link($file))file_put_contents($file,(string)time());}catch(Throwable$error){}
 }
 // The failure to show for a policy whose newest check is $job, or null when it is not failing.
 function zfsmProtectionCheckFailure(array $job): ?array {
     if(($job['schema']??null)!==4||($job['type']??null)!=='policy'||($job['trigger']??'')!=='schedule'||!in_array($job['state']??'',['failed','recovery_required'],true)||($job['verified_outcome']??'')==='interrupted'||!is_string($job['definition_id']??null)||!is_string($job['created']??null))return null;
     $since=strtotime($job['created']);if($since===false)return null;
-    try{$ok=zfsmProtectionCheckOkFile($job['definition_id']);if(!is_link($ok)&&is_file($ok)&&(int)file_get_contents($ok)>=$since)return null;}catch(Throwable$error){}
     $marker=zfsmProtectionBlockedMarker('policy',$job['definition_id']);
+    $latestFailure=$since;
+    if($marker!==null&&$marker['job_id']===$job['id']&&is_string($marker['last_seen']??null)&&($seen=strtotime($marker['last_seen']))!==false&&$seen>$latestFailure)$latestFailure=$seen;
+    try{$ok=zfsmProtectionCheckOkFile($job['definition_id']);if(!is_link($ok)&&is_file($ok)&&(int)file_get_contents($ok)>=$latestFailure)return null;}catch(Throwable$error){}
     $reason=is_string($job['error']??null)&&$job['error']!==''?$job['error']:(is_string($job['verification']['reason']??null)?$job['verification']['reason']:'The check did not complete');
     return ['since'=>$job['created'],'times'=>$marker!==null&&$marker['job_id']===$job['id']?$marker['repeats']+1:1,'reason'=>$reason];
 }

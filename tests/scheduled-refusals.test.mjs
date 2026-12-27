@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
 import {test} from 'node:test';
 import {startIntegration} from './integration/server.mjs';
 // A scheduled launch refused before anything runs repeats every minute until the cause is
@@ -233,17 +234,26 @@ test('blocked snapshot policies send one grouped Unraid notification, ignore in-
  $duringQueued=zfsmJobPage(1,50,['filter'=>'all','listed'=>true])['policy_failures'];
  $duringPoll=zfsmMonitorPolicies($send,1120);
  @unlink(zfsmProtectionRuntimeJobFile($queued['id']));
- // Clearing the external script and passing checks clears the alert; blocking again notifies again.
+ // Clearing the external script and passing checks one by one clears silently without extra notifications.
  @unlink($script);
- foreach(['abc','b02','c03'] as $pid)zfsmProtectionNoteCheckOk($pid);
- $recovered=zfsmMonitorPolicies($send,1200);
+ zfsmProtectionNoteCheckOk('abc');
+ $partial1=zfsmMonitorPolicies($send,1150);
+ zfsmProtectionNoteCheckOk('b02');
+ $partial2=zfsmMonitorPolicies($send,1500);
+ zfsmProtectionNoteCheckOk('c03');
+ $recovered=zfsmMonitorPolicies($send,1550);
+ // Simulated reboot wipes tmpfs protection-ok files: old resolved failures must not re-notify.
+ foreach(['abc','b02','c03'] as $pid){$ok=zfsmProtectionCheckOkFile($pid);if(is_file($ok))@unlink($ok);}
+ $afterReboot=zfsmMonitorPolicies($send,1900);
+ // A genuinely new block after recovery notifies again.
  file_put_contents($script,"#!/bin/bash\nsyncoid cache/__mock__/project backup/project\n");
- foreach(['abc','b02','c03'] as $pid){zfsmProtectionForgetBlocked('policy',$pid);$ok=zfsmProtectionCheckOkFile($pid);if(is_file($ok))@unlink($ok);zfsmQueueProtection(['type'=>'policy','id'=>$pid],false);}
- $renotified=zfsmMonitorPolicies($send,1600);
+ foreach(['abc','b02','c03'] as $pid)zfsmQueueProtection(['type'=>'policy','id'=>$pid],false);
+ $renotified=zfsmMonitorPolicies($send,2000);
  @unlink($script);
  echo json_encode([
   'first'=>$first,'repeat'=>$repeat,'during_count'=>count($duringQueued),'during_poll'=>$duringPoll,
-  'recovered'=>$recovered,'renotified'=>$renotified,'sent_count'=>count($sent),
+  'partial1'=>$partial1,'partial2'=>$partial2,'recovered'=>$recovered,'after_reboot'=>$afterReboot,
+  'renotified'=>$renotified,'sent_count'=>count($sent),
   'first_ids'=>array_column($sent[0]??[],'id'),
   'first_reason'=>$sent[0][0]['reason']??null,
  ]);`);
@@ -251,11 +261,85 @@ test('blocked snapshot policies send one grouped Unraid notification, ignore in-
  assert.equal(out.repeat,false,'identical blocked state does not re-notify');
  assert.equal(out.during_count,3,'in-flight queued check does not hide active policy failures');
  assert.equal(out.during_poll,false);
- assert.equal(out.recovered,false,'recovery clears silently');
- assert.equal(out.renotified,true,'a later block after recovery notifies again');
+ assert.equal(out.partial1,false,'partial recovery does not notify');
+ assert.equal(out.partial2,false,'subsequent partial recovery outside debounce still does not notify');
+ assert.equal(out.recovered,false,'final recovery clears silently');
+ assert.equal(out.after_reboot,false,'clearing tmpfs protection-ok (reboot) does not re-notify old resolved failures');
+ assert.equal(out.renotified,true,'a genuinely new block after recovery notifies again');
  assert.equal(out.sent_count,2);
  assert.deepEqual(out.first_ids,['abc','b02','c03']);
  assert.match(out.first_reason,/External config-driven schedule requires review/);
+});
+test('manual failed, cancelled and reboot-interrupted checks never mask an active scheduled failure, even after Delete finished jobs',async t=>{
+ const out=await run(t,`$p=zfsmProtectionReadStore()['policies']['abc'];
+ $make=function($n,$offset,$trigger,$state,$outcome,$reason)use($p){
+  $j=zfsmNewProtectionJob('policy',$p);$j['id']=sprintf('20261227-11%02d00-%012x',$n,$n);
+  $j['trigger']=$trigger;$j['created']=$j['updated']=gmdate('c',time()-$offset);
+  $j['state']=$state;$j['stage']=$state==='cancelled'?'cancelled':'finished';
+  $j['verified_outcome']=$outcome;$j['verification']=['outcome'=>$outcome,'reason'=>$reason];
+  $j['error']=$state==='completed'?null:$reason;
+  zfsmJobAtomicWrite(zfsmJobFile($j['id']),$j);return $j['id'];
+ };
+ $make(1,300,'schedule','failed','blocked','External config-driven schedule requires review: /boot/config/plugins/user.scripts/scripts/sync/script');
+ $make(2,240,'manual','failed','failed','Manual failure');
+ $make(3,180,'schedule','cancelled','skipped','Cancelled');
+ $make(4,120,'schedule','recovery_required','interrupted','Worker or boot changed before verified completion.');
+ $before=zfsmJobPage(1,50,['filter'=>'all','listed'=>true])['policy_failures'];
+ $sent=[];$send=function($items)use(&$sent){$sent[]=$items;return true;};
+ $notifiedBefore=zfsmMonitorPolicies($send,1000);
+ // Delete finished jobs (Everything) removes all journals; last-results must retain the scheduled failure.
+ zfsmJobDeleteFinished();
+ $afterDelete=zfsmJobPage(1,50,['filter'=>'all','listed'=>true])['policy_failures'];
+ $notifiedAfterDelete=zfsmMonitorPolicies($send,1400);
+ // A newer completed manual run clears the remembered scheduled failure.
+ $make(5,60,'manual','completed','completed','Snapshot created');
+ $afterManualOk=zfsmJobPage(1,50,['filter'=>'all','listed'=>true])['policy_failures'];
+ echo json_encode([
+  'before_count'=>count($before),'before_reason'=>$before[0]['reason']??null,'notified_before'=>$notifiedBefore,
+  'after_delete_count'=>count($afterDelete),'after_delete_reason'=>$afterDelete[0]['reason']??null,'notified_after_delete'=>$notifiedAfterDelete,
+  'after_manual_ok'=>count($afterManualOk),'sent'=>count($sent)
+ ]);`);
+ assert.equal(out.before_count,1);
+ assert.match(out.before_reason,/External config-driven schedule requires review/);
+ assert.equal(out.notified_before,true);
+ assert.equal(out.after_delete_count,1,'Delete finished jobs preserves the scheduled failure in last-results');
+ assert.match(out.after_delete_reason,/External config-driven schedule requires review/);
+ assert.equal(out.notified_after_delete,false,'active failure stays deduplicated after Delete finished jobs');
+ assert.equal(out.after_manual_ok,0,'a newer completed manual run clears the scheduled failure');
+ assert.equal(out.sent,1);
+});
+test('same-second protection-ok does not permanently hide a repeating blocked refusal',async t=>{
+ const out=await run(t,`integration(false);
+ $q=zfsmQueueProtection(['type'=>'policy','id'=>'abc'],false);
+ $created=strtotime($q['job']['created']);
+ file_put_contents(zfsmProtectionCheckOkFile('abc'),(string)$created);
+ $hiddenAtSameSecond=zfsmJobPage(1,50,['filter'=>'all','listed'=>true])['policy_failures'];
+ // Next minute repeat updates marker last_seen past protection-ok; failure surfaces again.
+ $m=json_decode(file_get_contents(zfsmProtectionBlockedFile('policy','abc')),true);
+ $m['repeats']=2;$m['last_seen']=gmdate('c',$created+60);
+ zfsmJobAtomicWrite(zfsmProtectionBlockedFile('policy','abc'),$m);
+ $visibleAfterRepeat=zfsmJobPage(1,50,['filter'=>'all','listed'=>true])['policy_failures'];
+ echo json_encode(['hidden'=>count($hiddenAtSameSecond),'visible'=>count($visibleAfterRepeat),'times'=>$visibleAfterRepeat[0]['times']??null]);`);
+ assert.deepEqual(out,{hidden:0,visible:1,times:3});
+});
+test('zfsm-monitor.php --once invokes policy monitoring alongside pool monitoring',async t=>{
+ const s=await startIntegration({protection:true});t.after(()=>s.close());
+ const source=(await readFile('src/scripts/zfsm-monitor.php','utf8'))
+  .replace("if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }",'')
+  .replace("dirname(__DIR__).'/backend/ZFSMOperations.php'","'/app/src/backend/ZFSMOperations.php'");
+ s.php.writeFile('/tmp/zfsm-monitor-once.php',source);
+ const r=await s.run({code:`<?php require '/acceptance/system.php';require '/app/src/backend/ZFSMOperations.php';
+ $p=zfsmSanoidPolicy(['id'=>'abc','dataset'=>'cache/__mock__/project','autosnap'=>false,'autoprune'=>false]);$p['source_guid']=zfsmReadIdentity($p['dataset'])['guid'];
+ $store=zfsmProtectionReadStore();$store['policies']['abc']=$p;zfsmProtectionWriteStore($store);
+ $cfg=$GLOBALS['plugin_config'];file_put_contents($cfg,str_replace('sanoid_integration = "1"','sanoid_integration = "0"',file_get_contents($cfg)));
+ zfsmQueueProtection(['type'=>'policy','id'=>'abc'],false);
+ $argv=['/tmp/zfsm-monitor-once.php','--once'];
+ require '/tmp/zfsm-monitor-once.php';
+ $stateFile=dirname($GLOBALS['plugin_state']).'/monitor/policy-alerts.json';
+ echo json_encode(['state_exists'=>is_file($stateFile),'active'=>is_file($stateFile)?array_keys(json_decode(file_get_contents($stateFile),true)['active']??[]):[]]);`});
+ assert.doesNotMatch(r.errors,/policy monitor|Fatal error/i,r.errors);
+ const out=JSON.parse(r.text.slice(r.text.indexOf('{')));
+ assert.deepEqual(out,{state_exists:true,active:['abc']});
 });
 test('recovery_required scheduled policy failure notifies, while reboot-interrupted checks do not',async t=>{
  const out=await run(t,`$p=zfsmProtectionReadStore()['policies']['abc'];

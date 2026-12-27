@@ -209,45 +209,54 @@ check('legacy blocked alerts format paths against the job destination after the 
  $job['target']='';
  same(['Replication "Immich backup": last run not verified. Destination has a snapshot outside the source lineage: old-snap — backup/new.'],zfsmProtectionLagAlerts('cache',['replications'=>['d1'=>$definition]],[$job],24,$now),'a job without a recorded target falls back to the definition destination');
 });
-check('policy monitor transition notifies once, groups changes via trailing debounce, retries failed sends, clears silently and preserves corrupt state',function(){
+check('policy monitor transition notifies once, ignores partial recovery, suppresses resolved failures across reboot, debounces new failures, retries failed sends and preserves corrupt state',function(){
  $dir='/monitor-policy-alerts';$sent=[];$fail=false;
  $send=function($items)use(&$sent,&$fail){if($fail)return false;$sent[]=$items;return true;};
  // Healthy steady state creates no files on the boot flash.
  same(false,zfsmMonitorPolicyTransition($dir,[],$send,1000));
  same(false,file_exists($dir.'/policy-alerts.json'));same(0,count($sent));
- $a=['id'=>'p1','name'=>'Daily','dataset'=>'cache/appdata','reason'=>'External config-driven schedule requires review: /boot/config/plugins/user.scripts/scripts/sync/script'];
- $b=['id'=>'p2','name'=>'cache/media','dataset'=>'cache/media','reason'=>'External config-driven schedule requires review: /boot/config/plugins/user.scripts/scripts/sync/script'];
+ $a=['id'=>'p1','name'=>'Daily','dataset'=>'cache/appdata','reason'=>'External config-driven schedule requires review: /boot/config/plugins/user.scripts/scripts/sync/script','since'=>1000,'job_id'=>'20261227-100000-000000000001'];
+ $b=['id'=>'p2','name'=>'cache/media','dataset'=>'cache/media','reason'=>'External config-driven schedule requires review: /boot/config/plugins/user.scripts/scripts/sync/script','since'=>1000,'job_id'=>'20261227-100000-000000000002'];
+ $c=['id'=>'p3','name'=>'Photos','dataset'=>'cache/photos','reason'=>'External config-driven schedule requires review: /boot/config/plugins/user.scripts/scripts/sync/script','since'=>1000,'job_id'=>'20261227-100000-000000000003'];
  // First failure notifies immediately; identical repeat does not re-notify.
- same(true,zfsmMonitorPolicyTransition($dir,[$a],$send,1000));same(1,count($sent));
- same(false,zfsmMonitorPolicyTransition($dir,[$a],$send,1060));same(1,count($sent));
- // Adding a second failing policy inside the 300s debounce window waits, then delivers the settled set once.
- same(false,zfsmMonitorPolicyTransition($dir,[$b,$a],$send,1120));same(1,count($sent));
- same(true,zfsmMonitorPolicyTransition($dir,[$b,$a],$send,1301));same(2,count($sent));
- same(['p1','p2'],array_column($sent[1],'id'),'sorted deterministically by id');
- same(false,zfsmMonitorPolicyTransition($dir,[$a,$b],$send,1360),'input order does not change the fingerprint');same(2,count($sent));
- // Recovery clears state without sending a notification; steady healthy polls stay silent.
- same(false,zfsmMonitorPolicyTransition($dir,[],$send,1400));same(2,count($sent));
- same(false,zfsmMonitorPolicyTransition($dir,[],$send,1460));same(2,count($sent));
- // Failed delivery does not advance state and retries on the next poll.
- $fail=true;same(false,zfsmMonitorPolicyTransition($dir,[$a],$send,1800));same(2,count($sent));
- $fail=false;same(true,zfsmMonitorPolicyTransition($dir,[$a],$send,1860));same(3,count($sent));
+ same(true,zfsmMonitorPolicyTransition($dir,[$a,$b,$c],$send,1000));same(1,count($sent));
+ same(['p1','p2','p3'],array_column($sent[0],'id'),'sorted deterministically by id');
+ same(false,zfsmMonitorPolicyTransition($dir,[$c,$a,$b],$send,1060),'input order does not change active state');same(1,count($sent));
+ // Partial recovery updates state silently without sending new notifications.
+ same(false,zfsmMonitorPolicyTransition($dir,[$b,$c],$send,1120));same(1,count($sent));
+ same(false,zfsmMonitorPolicyTransition($dir,[$c],$send,1400),'partial recovery stays silent even outside debounce window');same(1,count($sent));
+ same(false,zfsmMonitorPolicyTransition($dir,[],$send,1500));same(1,count($sent));
+ // Reboot clears tmpfs protection-ok, so old resolved jobs reappear: must not re-notify.
+ same(false,zfsmMonitorPolicyTransition($dir,[$a,$b,$c],$send,2000));same(1,count($sent));
+ // A genuinely new failure after recovery notifies; adding another inside 300s debounces then delivers once.
+ $a2=['id'=>'p1','name'=>'Daily','dataset'=>'cache/appdata','reason'=>'Native Sanoid snapshot execution failed','since'=>2100,'job_id'=>'20261227-103500-000000000004'];
+ $b2=['id'=>'p2','name'=>'cache/media','dataset'=>'cache/media','reason'=>'Native Sanoid snapshot execution failed','since'=>2160,'job_id'=>'20261227-103600-000000000005'];
+ same(true,zfsmMonitorPolicyTransition($dir,[$a2],$send,2100));same(2,count($sent));
+ same(false,zfsmMonitorPolicyTransition($dir,[$b2,$a2],$send,2160));same(2,count($sent));
+ same(true,zfsmMonitorPolicyTransition($dir,[$b2,$a2],$send,2401));same(3,count($sent));
+ same(['p1','p2'],array_column($sent[2],'id'));
+ // Recovery clears silently; failed delivery does not advance state and retries on the next poll.
+ same(false,zfsmMonitorPolicyTransition($dir,[],$send,2500));same(3,count($sent));
+ $a3=['id'=>'p1','name'=>'Daily','dataset'=>'cache/appdata','reason'=>'Blocked again','since'=>2900,'job_id'=>'20261227-104800-000000000006'];
+ $fail=true;same(false,zfsmMonitorPolicyTransition($dir,[$a3],$send,2900));same(3,count($sent));
+ $fail=false;same(true,zfsmMonitorPolicyTransition($dir,[$a3],$send,2960));same(4,count($sent));
  // A corrupt state file is preserved verbatim instead of silencing future alerts.
  file_put_contents($dir.'/policy-alerts.json','{broken');
- same(true,zfsmMonitorPolicyTransition($dir,[$a],$send,2200));same(4,count($sent));
+ same(true,zfsmMonitorPolicyTransition($dir,[$a3],$send,3300));same(5,count($sent));
  same(1,count(glob($dir.'/policy-alerts.json.corrupt-*')));
  // Formatting names distinct policy names and omits redundant dataset-equal names.
  same('Snapshot policy "Daily" (cache/appdata): External config-driven schedule requires review: /boot/config/plugins/user.scripts/scripts/sync/script.',zfsmPolicyAlertLine($a));
  same('Snapshot policy cache/media: External config-driven schedule requires review: /boot/config/plugins/user.scripts/scripts/sync/script.',zfsmPolicyAlertLine($b));
  // Symlinks are refused.
  $sym='/monitor-policy-symlink';zfsmJobDirectory($sym);symlink('/etc/hosts',$sym.'/policy-alerts.json');
- $threw=false;try{zfsmMonitorPolicyTransition($sym,[],$send,2300);}catch(RuntimeException $error){$threw=true;}
+ $threw=false;try{zfsmMonitorPolicyTransition($sym,[],$send,3400);}catch(RuntimeException $error){$threw=true;}
  same(true,$threw);
 });
 check('zfsmSendPolicyNotification invokes Unraid notify with Snapshot Policies link and bounded body',function(){
  $one=[['id'=>'p1','name'=>'Daily','dataset'=>'cache/appdata','reason'=>'External config-driven schedule requires review: /boot/config/plugins/user.scripts/scripts/sync/script']];
  expectProcess('/usr/local/emhttp/webGui/scripts/notify',[
   '-e','ZFS Director','-s','ZFS snapshot policy requires attention',
-  '-d','Scheduled snapshots did not run for cache/appdata.',
+  '-d','Scheduled snapshot check failed for cache/appdata.',
   '-m','Snapshot policy "Daily" (cache/appdata): External config-driven schedule requires review: /boot/config/plugins/user.scripts/scripts/sync/script.',
   '-i','warning','-l','/Main/ZFSDirector?section=protection'
  ]);
@@ -257,7 +266,7 @@ check('zfsmSendPolicyNotification invokes Unraid notify with Snapshot Policies l
  $expectedLines[]='… and 2 more policy(ies).';
  expectProcess('/usr/local/emhttp/webGui/scripts/notify',[
   '-e','ZFS Director','-s','ZFS snapshot policies require attention',
-  '-d','Scheduled snapshots did not run for 22 policies.',
+  '-d','Scheduled snapshot check failed for 22 policies.',
   '-m',implode("\n",$expectedLines),
   '-i','warning','-l','/Main/ZFSDirector?section=protection'
  ]);
