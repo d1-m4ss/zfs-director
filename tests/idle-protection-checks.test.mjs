@@ -38,6 +38,22 @@ test('an idle scheduled policy check leaves no record; manual and failed runs do
  assert.deepEqual(out.afterManual,{kept:true,outcome:'up_to_date',trigger:'manual',audits:2},'Run now is always recorded (one audit operation = two rows)');
  assert.deepEqual(out.afterFail,{kept:true,outcome:'failed',trigger:'schedule',audits:4},'a failed scheduled check stays visible and audited');
 });
+test('a scheduled check whose pool goes away with the array leaves no record and no failure; with a started array it does',async t=>{
+ const s=await fixture(t),file='/acceptance/system.php',marker='function integrationProcess($command,$args,$stdin=null) {';
+ s.php.writeFile(file,s.php.readFileAsText(file).replace(marker,marker+`
+ if(!empty($GLOBALS['pool_gone'])&&$command==='zpool'&&($args[0]??'')==='list')return ['code'=>0,'output'=>"other\\n"];
+ if(!empty($GLOBALS['pool_gone'])&&$command==='zfs')return ['code'=>1,'output'=>'dataset does not exist'];
+`));
+ const r=await s.run({code:prelude+`
+ $var='/tmp/zfsm-var-'.bin2hex(random_bytes(4)).'.ini';$GLOBALS['zfsm_var_ini']=$var;$failures=fn()=>count(zfsmJobPage(1,1,['filter'=>'all','listed'=>true])['policy_failures']);
+ $go=function($state,$manual)use($var,$failures){file_put_contents($var,'fsState="Started"');$id=zfsmQueueProtection(['type'=>'policy','id'=>'abc'],$manual)['job']['id'];
+  file_put_contents($var,'fsState="'.$state.'"');$GLOBALS['pool_gone']=true;zfsmRunProtectionJob(zfsmReadJob($id));$GLOBALS['pool_gone']=false;return [is_file(zfsmJobFile($id)),$failures()];};
+ $stopping=$go('Stopping',false);$audits=executeAudits();$manual=$go('Stopping',true);$started=$go('Started',false);
+ echo json_encode(compact('stopping','audits','manual','started'));`});
+ assert.equal(r.errors,'',r.text);const out=JSON.parse(r.text.slice(r.text.indexOf('{')));
+ assert.deepEqual(out.stopping,[false,0]);assert.equal(out.audits,0);
+ assert.deepEqual(out.manual,[true,0],'a manual run is always recorded');assert.deepEqual(out.started,[true,1],'a pool missing from a started array is a real failure');
+});
 test('a second scheduled check for the same policy is deduplicated while the first is queued in tmpfs, and once promoted',async t=>{
  const s=await fixture(t);
  const r=await s.run({code:prelude+`

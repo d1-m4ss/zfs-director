@@ -343,14 +343,14 @@ function zfsmJobTracksPolicyFailure(array $job): bool {
     if($state==='completed')return true;
     return ($job['trigger']??'')==='schedule'&&in_array($state,['failed','recovery_required'],true)&&($job['verified_outcome']??'')!=='interrupted';
 }
-// $forMonitor adds the job id to each failure, and a `recovery` entry for each enabled policy that is not failing.
+// $forMonitor adds the job id and the time of the last repeat to each failure, and a `recovery` entry for each enabled policy that is not failing.
 function zfsmJobPolicyFailures(array $newestPolicy, bool $forMonitor=false): array {
     if(!function_exists('zfsmProtectionCheckFailure')||!function_exists('zfsmLastResults'))return [];
     $rememberedList=array_merge(array_values(zfsmLastResults()),function_exists('zfsmLastPolicyScheduleResults')?array_values(zfsmLastPolicyScheduleResults()):[]);
     foreach($rememberedList as$remembered)if(zfsmJobTracksPolicyFailure($remembered)&&strcmp((string)($remembered['created']??''),(string)($newestPolicy[$remembered['definition_id']]['created']??''))>0)$newestPolicy[$remembered['definition_id']]=$remembered;
     // A paused or disabled policy is not checked, so a failure of it is not news.
     try{$policies=zfsmProtectionReadStore()['policies']??[];}catch(Throwable$error){$policies=[];}
-    $out=[];foreach($newestPolicy as$id=>$job){if(empty($policies[$id]['enabled']))continue;$failure=zfsmProtectionCheckFailure($job);if($failure!==null)$out[]=['id'=>(string)$id,'dataset'=>$job['source']??null]+($forMonitor?['job_id'=>(string)($job['id']??'')]:[])+$failure;elseif($forMonitor&&($recovery=zfsmProtectionCheckRecovery($job))!==null)$out[]=['id'=>(string)$id,'recovery'=>$recovery];}
+    $out=[];foreach($newestPolicy as$id=>$job){if(empty($policies[$id]['enabled']))continue;$failure=zfsmProtectionCheckFailure($job);if($failure!==null)$out[]=['id'=>(string)$id,'dataset'=>$job['source']??null]+($forMonitor?['job_id'=>(string)($job['id']??''),'seen'=>zfsmProtectionFailureSeen($job,(int)strtotime($job['created']))]:[])+$failure;elseif($forMonitor&&($recovery=zfsmProtectionCheckRecovery($job))!==null)$out[]=['id'=>(string)$id,'recovery'=>$recovery];}
     return $out;
 }
 function zfsmJobPage($page=1,$page_size=25,$options=null) {

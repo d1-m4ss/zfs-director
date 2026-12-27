@@ -409,6 +409,11 @@ def operation_status():
     result=json.loads(p.stdout);assert result['status']=='PASS',result
     SUBCHECKS['operation-status']=result
 
+def notify_limit():
+    p=subprocess.run(['php','/stand/tests/native-linux/notify-limit.php'],capture_output=True,timeout=40)
+    assert p.returncode==0,p.stdout.decode()+p.stderr.decode()
+    assert json.loads(p.stdout.decode().strip().splitlines()[-1])=={'pass':True},p.stdout
+
 def protection_lock():
     p=subprocess.run(['php','/stand/tests/native-linux/protection-lock.php'],capture_output=True,timeout=15)
     assert p.returncode==0,p.stdout.decode()+p.stderr.decode()
@@ -478,6 +483,7 @@ def main():
     test('streamed download bounds a silent helper, drains stderr and rechecks the snapshot',stream_download_cases)
     test('native worker kill restart stop and recovery integration',worker_cases)
     test('protection worker defers config lock contention without losing its queued occurrence',protection_lock)
+    test('a stuck notification agent ends at the time limit and does not block the caller',notify_limit)
     test('operation bar reads the real lock owner without taking the lock',operation_status)
     test('native process input failures and duplex pipe backpressure',process_cases)
     test('saveconfig uses its own lock while an operation runs, real endpoint and flock',settings_lock)

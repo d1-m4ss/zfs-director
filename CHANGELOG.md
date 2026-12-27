@@ -1,9 +1,18 @@
 ### Unreleased
 
-- Blocked or failing scheduled snapshot policies now send a grouped Unraid warning notification linking directly to **Snapshot Policies** (with transition deduplication, trailing 300-second debounce, silent recovery reset, and zero boot-flash writes while healthy), and scheduled `recovery_required` policy failures (such as a changed dataset GUID) are now reported alongside blocked/failed checks.
-- Snapshot File Manager ZIP jobs whose snapshot hold release transiently failed now recover their original terminal state (`completed`, `cancelled`, or `failed`) once the hold is released, rather than always ending as `failed`.
-- When activation fails after removing the pause marker, the recreated `stop` marker is now written atomically with `0600` permissions regardless of process `umask`.
-- Clicking **Start now** when activation takes longer than 10 seconds now reaps the launcher immediately (no zombie child process in PHP-FPM), and the starting notice no longer says "after a reboot" for manual or update starts.
+Unraid now sends a notification when a scheduled snapshot policy is refused or fails, for example because its dataset was replaced or the Sanoid integration is off. It names the policies and the reason and opens **Snapshot Policies**. Each failure is reported once, also after a reboot; a policy that recovered and fails again is reported again. A check that could not run because the array was being stopped is not a failure.
+
+**Refresh** and **Check now** show what they are doing: which pool is being read, how many are left and for how long. The result stays visible: how many pools were read, or which of them failed and why.
+
+The Plugins page shows the ZFS Director icon.
+
+Fixed: a manual run that failed, or a run that was cancelled or interrupted, could hide an earlier failure of the schedule of the same policy. That failure now stays visible until the policy succeeds, also after **Delete finished jobs**.
+
+Fixed: when several notifications were due in the same second, Unraid kept only the first one. A notification service that does not answer no longer holds up health checks, updates or removal of the plugin. When the boot device is full or read-only, health warnings still arrive and are not repeated every minute.
+
+Fixed: a ZIP or a file restore whose snapshot could not be released at first, for example because the pool was not imported yet, now returns to its real result once the snapshot is released.
+
+Fixed: **Start now** no longer leaves an ended process behind when the start takes longer than 10 seconds, and its message no longer mentions a reboot when there was none.
 
 ### 2026.12.26.1
 

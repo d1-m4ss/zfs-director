@@ -1,16 +1,58 @@
 <?php
 /* Branding renamed to ZFS Director on 2026-10-16; GPL-2.0-or-later. */
 
+// Unraid saves a notification first and then waits for mail and every agent, one after another. A stuck
+// agent must not stop the monitor, so the script has its own short time limit; after that it counts as
+// sent, because sending it again would only repeat the saved one.
+// Its file is named after the event and the second, and a second one in that second is dropped without an
+// error: the next notification waits for the next second.
+function zfsmMonitorNotifySeconds(): float { return 8.0; }
+function zfsmUnraidNotify(array $arguments): bool {
+    static $last = null;
+    while ($last !== null && time() === $last) usleep(20000);
+    $budget = $GLOBALS['zfsm_inventory_deadline'] ?? null;
+    $deadline = $GLOBALS['zfsm_inventory_deadline'] = microtime(true) + zfsmMonitorNotifySeconds();
+    try { $code = runProcess('/usr/local/emhttp/webGui/scripts/notify', $arguments, null, true)['code'] ?? 1; }
+    catch (RuntimeException $error) { if (microtime(true) < $deadline) throw $error; $code = 124; }
+    finally {
+        $last = time();
+        if ($budget === null) unset($GLOBALS['zfsm_inventory_deadline']); else $GLOBALS['zfsm_inventory_deadline'] = $budget;
+    }
+    if ($code !== 0 && microtime(true) >= $deadline) { error_log('ZFS Director: a notification agent did not finish in time.'); return true; }
+    return $code === 0;
+}
+
+// Monitor state lives on the boot flash. When that is full or read-only the state is kept in RAM until a
+// write works again: otherwise the same warning would be sent on every poll, or none at all.
+function zfsmMonitorFallback(string $file): string {
+    $copy = zfsmJobDirectory(zfsmJobDirectory($GLOBALS['plugin_runtime']).'/monitor-state').'/'.substr(hash('sha256', dirname($file)), 0, 12).'-'.basename($file);
+    if (is_link($copy)) throw new RuntimeException('Monitor state cannot be a symlink');
+    return $copy;
+}
+function zfsmMonitorStateFile(string $file): string { $copy = zfsmMonitorFallback($file); return is_file($copy) ? $copy : $file; }
+function zfsmMonitorWriteState(string $file, array $data): void {
+    $copy = zfsmMonitorFallback($file);
+    try { zfsmJobAtomicWrite($file, $data); }
+    catch (RuntimeException $error) {
+        error_log('ZFS Director: monitor state could not be saved to the boot device and is kept in memory.');
+        zfsmJobAtomicWrite($copy, $data); return;
+    }
+    if (is_file($copy)) @unlink($copy);
+}
+function zfsmMonitorLock(string $file) {
+    $lock = @fopen($file, 'c') ?: @fopen(zfsmMonitorFallback($file), 'c');
+    return $lock && flock($lock, LOCK_EX) ? $lock : null;
+}
+
 function zfsmSendPoolNotification($pool, $severity, $reasons) {
     $level = $severity === 'error' ? 'alert' : 'warning';
     $label = $severity === 'error' ? 'Error' : ($severity === 'unknown' ? 'Monitoring unavailable' : 'Warning');
     $text = implode("\n", $reasons);
-    $result = runProcess('/usr/local/emhttp/webGui/scripts/notify', [
+    return zfsmUnraidNotify([
         '-e', 'ZFS Director', '-s', 'ZFS pool '.$pool.': '.$label,
         '-d', 'Pool '.$pool.' requires attention.', '-m', $text, '-i', $level,
         '-l', '/Main/ZFSDirector?pool='.rawurlencode($pool).'&tab=pool-status'
     ]);
-    return ($result['code'] ?? 1) === 0;
 }
 
 // Changed warning lists for the same pool are debounced: same-severity content changes within the window
@@ -32,9 +74,11 @@ function zfsmMonitorTransition($directory, $diagnostic, $send = null, $now = nul
     zfsmJobDirectory($directory);
     $file = $directory.'/health.json'; $notifyfile = $directory.'/notify.json'; $lockfile = $directory.'/health.lock';
     if (is_link($file) || is_link($lockfile) || is_link($notifyfile)) throw new RuntimeException('Monitor state cannot be a symlink');
-    $lock = fopen($lockfile, 'c');
-    if (!$lock || !flock($lock, LOCK_EX)) throw new RuntimeException('Unable to lock monitor state');
+    $lock = zfsmMonitorLock($lockfile);
+    if (!$lock) throw new RuntimeException('Unable to lock monitor state');
     try {
+        $savedfile = $file; $savednotify = $notifyfile;
+        $file = zfsmMonitorStateFile($file); $notifyfile = zfsmMonitorStateFile($notifyfile);
         $state = []; $resetNotifications = false;
         if (is_file($file)) {
             try {
@@ -91,11 +135,11 @@ function zfsmMonitorTransition($directory, $diagnostic, $send = null, $now = nul
             if ($recent && ($last['severity'] ?? null) === $severity) return false;
             if (!$deliver($pool,$severity,$reasons)) return false;
             $notifications[$pool] = ['time'=>$now,'severity'=>$severity];
-            zfsmJobAtomicWrite($notifyfile,$notifications);
+            zfsmMonitorWriteState($savednotify,$notifications);
             $delivered = true;
         }
         if ($fingerprint === null) unset($state[$pool]); else $state[$pool] = $fingerprint;
-        zfsmJobAtomicWrite($file,$state);
+        zfsmMonitorWriteState($savedfile,$state);
         try{zfsmRecordMaintenanceTransition($directory,$diagnostic,$severity,$reasons);}catch(Throwable $error){error_log('ZFS Director maintenance history could not be persisted; health dedup remains intact.');}
         return $delivered;
     } finally { flock($lock, LOCK_UN); fclose($lock); }
@@ -115,7 +159,9 @@ function zfsmMonitorPools() {
         if (!zfsmValidPoolName($pool)) throw new RuntimeException('Invalid ZFS pool inventory');
         $GLOBALS['zfsm_inventory_deadline'] = microtime(true)+8;
         $diagnostic=null;
+        // A failure of one pool must not hide the pools after it.
         try { $diagnostic=zfsmReadMaintenanceDiagnostics($pool,$config); zfsmMonitorTransition($directory,$diagnostic); }
+        catch (Throwable $error) { error_log('ZFS Director monitor: '.$pool.': '.$error->getMessage()); }
         finally {
             if(is_array($diagnostic))try{zfsmRecordScanHistory($directory,$diagnostic);}catch(Throwable$error){error_log('ZFS Director: scan history could not be persisted; current diagnostics remain independent.');}
             unset($GLOBALS['zfsm_inventory_deadline']);
@@ -149,12 +195,11 @@ function zfsmSendPolicyNotification(array $alerts): bool {
     $lines = [];
     foreach (array_slice($alerts, 0, 20) as $alert) $lines[] = zfsmPolicyAlertLine($alert);
     if ($count > 20) $lines[] = '… and '.($count - 20).' more policy(ies).';
-    $result = runProcess('/usr/local/emhttp/webGui/scripts/notify', [
+    return zfsmUnraidNotify([
         '-e', 'ZFS Director', '-s', $subject,
         '-d', $description, '-m', implode("\n", $lines), '-i', 'warning',
         '-l', '/Main/ZFSDirector?section=protection'
     ]);
-    return ($result['code'] ?? 1) === 0;
 }
 
 function zfsmPolicyAlertSince($value): ?int {
@@ -166,10 +211,13 @@ function zfsmPolicyAlertSince($value): ?int {
     return null;
 }
 
-function zfsmPolicyAlertResolvedMatch(array $item, array $resolved): bool {
+function zfsmPolicyAlertResolvedMatch(array $item, array $resolved, int $now): bool {
     $entry = $resolved[$item['id']] ?? null;
     if (!is_array($entry)) return false;
-    $resSince = is_int($entry['since'] ?? null) ? $entry['since'] : null;
+    // A recovery in the future was recorded while the clock was wrong: it says nothing about the order.
+    $resSince = is_int($entry['since'] ?? null) && $entry['since'] <= $now ? $entry['since'] : null;
+    // A repeated refusal keeps the record of the first one: seen again after the recovery it is a new failure.
+    if ($resSince !== null && $item['seen'] !== null && $item['seen'] > $resSince) return false;
     $resJob = is_string($entry['job_id'] ?? null) && $entry['job_id'] !== '' ? $entry['job_id'] : null;
     $jobId = $item['job_id'];
     if ($jobId !== '') {
@@ -202,16 +250,18 @@ function zfsmMonitorPolicyTransition(string $directory, array $alerts, ?callable
         if ($reason === '') $reason = 'The check did not complete';
         $jobId = is_string($alert['job_id'] ?? null) ? trim($alert['job_id']) : '';
         $since = zfsmPolicyAlertSince($alert['since'] ?? null);
+        $seen = is_int($alert['seen'] ?? null) ? $alert['seen'] : null;
         $hash = hash('sha256', json_encode([$dataset, $reason], JSON_THROW_ON_ERROR));
-        $normalized[] = ['id' => $id, 'name' => $name, 'dataset' => $dataset, 'reason' => $reason, 'since' => $since, 'job_id' => $jobId, 'hash' => $hash];
+        $normalized[] = ['id' => $id, 'seen' => $seen, 'name' => $name, 'dataset' => $dataset, 'reason' => $reason, 'since' => $since, 'job_id' => $jobId, 'hash' => $hash];
     }
     usort($normalized, static fn($a, $b) => strcmp($a['id'], $b['id']) ?: strcmp($a['dataset'], $b['dataset']) ?: strcmp($a['reason'], $b['reason']));
     $hidden = array_filter($recoveries, static fn($recovery) => $recovery['failure_since'] !== null);
-    if (!$normalized && !$hidden && !file_exists($file)) return false;
+    if (!$normalized && !$hidden && !file_exists(zfsmMonitorStateFile($file))) return false;
     zfsmJobDirectory($directory);
-    $lock = fopen($lockfile, 'c');
-    if (!$lock || !flock($lock, LOCK_EX)) throw new RuntimeException('Unable to lock policy alert state');
+    $lock = zfsmMonitorLock($lockfile);
+    if (!$lock) throw new RuntimeException('Unable to lock policy alert state');
     try {
+        $savedfile = $file; $file = zfsmMonitorStateFile($file);
         $state = ['active' => [], 'resolved' => [], 'notified_at' => null];
         $existed = is_file($file);
         if ($existed) {
@@ -257,7 +307,7 @@ function zfsmMonitorPolicyTransition(string $directory, array $alerts, ?callable
         $filtered = [];
         $currentById = [];
         foreach ($normalized as $item) {
-            if (zfsmPolicyAlertResolvedMatch($item, $state['resolved'])) continue;
+            if (zfsmPolicyAlertResolvedMatch($item, $state['resolved'], $now)) continue;
             $filtered[] = $item;
             $currentById[$item['id']] = $item;
         }
@@ -272,7 +322,7 @@ function zfsmMonitorPolicyTransition(string $directory, array $alerts, ?callable
                 // The recovery time, not the poll time: a check queued in between can still fail.
                 $recoveredAt = $recoveries[$pid]['at'] ?? $now;
                 $mergedSince = $prev['since'] !== null ? max($recoveredAt, $prev['since']) : $recoveredAt;
-                if (is_int($existing['since'] ?? null) && $existing['since'] > $mergedSince) {
+                if (is_int($existing['since'] ?? null) && $existing['since'] <= $now && $existing['since'] > $mergedSince) {
                     $mergedSince = $existing['since'];
                 }
                 $nextResolved[$pid] = ['since' => $mergedSince, 'job_id' => ($prev['job_id'] !== null && $prev['job_id'] !== '') ? $prev['job_id'] : ($existing['job_id'] ?? null)];
@@ -282,7 +332,7 @@ function zfsmMonitorPolicyTransition(string $directory, array $alerts, ?callable
         foreach ($hidden as $pid => $recovery) {
             if (isset($state['active'][$pid]) || isset($currentById[$pid])) continue;
             $known = $nextResolved[$pid]['since'] ?? null;
-            if ($known !== null && $recovery['failure_since'] < $known) continue;
+            if ($known !== null && $known <= $now && $recovery['failure_since'] < $known) continue;
             $nextResolved[$pid] = ['since' => $recovery['at'], 'job_id' => $nextResolved[$pid]['job_id'] ?? null];
             $stateChanged = true;
         }
@@ -304,7 +354,7 @@ function zfsmMonitorPolicyTransition(string $directory, array $alerts, ?callable
         }
         if (!$hasNew) {
             if ($stateChanged && ($existed || $nextActive || $nextResolved)) {
-                zfsmJobAtomicWrite($file, ['active' => $nextActive, 'resolved' => $nextResolved, 'notified_at' => $state['notified_at']]);
+                zfsmMonitorWriteState($savedfile, ['active' => $nextActive, 'resolved' => $nextResolved, 'notified_at' => $state['notified_at']]);
             }
             return false;
         }
@@ -312,7 +362,7 @@ function zfsmMonitorPolicyTransition(string $directory, array $alerts, ?callable
         $recent = is_int($last) && $now >= $last && ($now - $last) < zfsmMonitorNotifyWindowSeconds();
         if ($recent) {
             if ($stateChanged && ($existed || $nextActive || $nextResolved)) {
-                zfsmJobAtomicWrite($file, ['active' => $nextActive, 'resolved' => $nextResolved, 'notified_at' => $state['notified_at']]);
+                zfsmMonitorWriteState($savedfile, ['active' => $nextActive, 'resolved' => $nextResolved, 'notified_at' => $state['notified_at']]);
             }
             return false;
         }
@@ -320,7 +370,7 @@ function zfsmMonitorPolicyTransition(string $directory, array $alerts, ?callable
         $deliver = $send ?? static function(array $items): bool { return zfsmSendPolicyNotification($items); };
         if (!$deliver($payload)) {
             if ($stateChanged && ($existed || $nextActive || $nextResolved)) {
-                zfsmJobAtomicWrite($file, ['active' => $nextActive, 'resolved' => $nextResolved, 'notified_at' => $state['notified_at']]);
+                zfsmMonitorWriteState($savedfile, ['active' => $nextActive, 'resolved' => $nextResolved, 'notified_at' => $state['notified_at']]);
             }
             return false;
         }
@@ -329,7 +379,7 @@ function zfsmMonitorPolicyTransition(string $directory, array $alerts, ?callable
             $finalActive[$item['id']] = ['hash' => $item['hash'], 'since' => $item['since'], 'job_id' => $item['job_id'] !== '' ? $item['job_id'] : null];
             unset($nextResolved[$item['id']]);
         }
-        zfsmJobAtomicWrite($file, ['active' => $finalActive, 'resolved' => $nextResolved, 'notified_at' => $now]);
+        zfsmMonitorWriteState($savedfile, ['active' => $finalActive, 'resolved' => $nextResolved, 'notified_at' => $now]);
         return true;
     } finally { flock($lock, LOCK_UN); fclose($lock); }
 }
@@ -362,6 +412,7 @@ function zfsmMonitorPolicies(?callable $send = null, ?int $now = null): bool {
             'dataset' => is_string($failure['dataset'] ?? null) && $failure['dataset'] !== '' ? $failure['dataset'] : (string)($policy['dataset'] ?? ''),
             'reason' => is_string($failure['reason'] ?? null) ? $failure['reason'] : '',
             'since' => $failure['since'] ?? null,
+            'seen' => $failure['seen'] ?? null,
             'job_id' => is_string($failure['job_id'] ?? null) ? $failure['job_id'] : '',
         ];
     }

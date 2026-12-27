@@ -126,6 +126,8 @@ Review передачи ownership создаёт выключенную Managed 
 
 Создание через Sanoid и retention внутри Director разделены. Native pruning не должен обходить GUID ownership и защитные проверки Director. Чужие/manual snapshots, holds, clones и replication references сохраняются, если backend не может безопасно разрешить удаление.
 
+Если запуск политики по расписанию отклонён или закончился ошибкой, Unraid присылает одно уведомление: какие политики, причина и ссылка на **Snapshot Policies**. Снова оно придёт, только если политика успела отработать и сломалась опять. Ручные запуски показывают результат на странице и уведомлений не присылают.
+
 ![Managed и External policies с вымышленными данными](docs/images/policies.png)
 
 

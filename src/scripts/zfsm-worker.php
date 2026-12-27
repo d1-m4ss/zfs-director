@@ -4,6 +4,7 @@ if (PHP_SAPI!=='cli') { http_response_code(404); exit; }
 require_once dirname(__DIR__).'/backend/ZFSMOperations.php';
 $runtime=zfsmJobDirectory($GLOBALS['plugin_runtime']);
 if (($argv[1]??'')==='--stop') {
+    umask(0077);
     file_put_contents($runtime.'/stop','stop',LOCK_EX);
     $deadline=microtime(true)+12;
     do { if (!zfsmWorkerRunning(null) && !zfsmServiceRunning() && !zfsmLockHeld($GLOBALS['plugin_lock'])) exit(0); usleep(100000); } while(microtime(true)<$deadline);

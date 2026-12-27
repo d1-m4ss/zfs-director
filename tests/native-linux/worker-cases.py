@@ -208,8 +208,9 @@ sys.exit(91)
         assert not list((base/'jobs').glob('*.tmp'))
         mark('SIGKILL restart quarantines running conversion and restore without copying', {'states':[j['state'] for j in recovered_jobs],'stages':[j['stage'] for j in recovered_jobs],'retained_sha256':before,'copy_or_zfs_operations':0,'journal_temp_files':0})
 
-        stopped=subprocess.run(['php',str(worker),'--stop'],env=env,capture_output=True,timeout=16)
+        stopped=subprocess.run(['php',str(worker),'--stop'],env=env,capture_output=True,timeout=16,umask=0)
         assert stopped.returncode==0,stopped.stderr.decode()
+        assert (base/'runtime'/'stop').stat().st_mode&0o777==0o600,'The stop marker must not be writable by others'
         assert service.wait(timeout=4)==0
         wait_for(lambda:not any(x['state']!='Z' for x in processes(source)), 'Cooperative stop left live daemon/monitor processes')
         reap()

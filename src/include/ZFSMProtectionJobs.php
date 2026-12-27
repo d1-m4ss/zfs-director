@@ -370,6 +370,16 @@ function zfsmProtectionSweepRuntimeQueue(): void {
         }
     }finally{flock($gate,LOCK_UN);fclose($gate);}
 }
+// The array stopped while a scheduled check waited or ran: nothing is wrong with the policy, so it leaves
+// no record, like a launch at that moment. A check that changed snapshots is always recorded.
+function zfsmProtectionDropUnavailable(array $job,?array $out): bool {
+    if($out!==null&&(!in_array($out['outcome']??'',['failed','blocked','recovery_required'],true)||!empty($out['snapshots_created'])||!empty($out['snapshots_pruned'])))return false;
+    try{
+        if(is_file(zfsmJobDirectory($GLOBALS['plugin_state']).'/'.$job['id'].'.json')||!empty(zfsmReadJob($job['id'])['cancel_requested'])||!zfsmProtectionAwaitingArray('policy',['dataset'=>$job['source']]))return false;
+        zfsmProtectionFinish($job['id'],['outcome'=>'up_to_date','exit_code'=>null,'reason'=>'The array stopped before the check ran.']);
+        return zfsmProtectionDropIdleCheck($job['id']);
+    }catch(Throwable$error){return false;}
+}
 function zfsmRunProtectionJob(array $job): void {
     $job=zfsmReadJob($job['id']);if(zfsmJobProblem($job)||!in_array($job['state'],['queued','running'],true))return;
     $locks=zfsmProtectionExecutionLocks(zfsmJobLane($job));if($locks===null)return;[$lock,$laneLock]=$locks;
@@ -397,6 +407,7 @@ function zfsmRunProtectionJob(array $job): void {
         if($job['type']==='policy')zfsmOperationLockDescribe('Snapshot policy',$job['source'],($job['trigger']??'')==='manual'?$job['id']:null);
         if($job['type']==='replication'){flock($mutation,LOCK_UN);fclose($mutation);$mutation=null;}
         $out=$job['type']==='policy'?zfsmSanoidExecute($job):zfsmSyncoidExecute($job,$unsent);
+        if($quiet&&zfsmProtectionDropUnavailable($job,$out))return;
         // A scheduled check's outcome is only known now; promote before recording anything
         // non-idle, so Finish below writes straight to the durable journal (REL-002). A cancel
         // requested meanwhile also keeps the job visible even if sanoid still reports idle.
@@ -404,6 +415,7 @@ function zfsmRunProtectionJob(array $job): void {
         zfsmProtectionFinish($job['id'],$out);$auditResult=['status'=>in_array($out['outcome'],['completed','completed_with_warnings','up_to_date','skipped'],true)?'succeeded':'failed','reason'=>$out['reason']??'Verified protection outcome recorded.'];
         if($quiet){if(zfsmProtectionIdleCheck($job,$out)){zfsmProtectionDropIdleCheck($job['id']);zfsmProtectionNoteCheckOk($job['definition_id']);}else{$audit=zfsmAuditBegin('protectionexecute',$auditFields);zfsmAuditFinish($audit,$auditResult);}}else zfsmAuditFinish($audit,$auditResult);$audit=null;
     }catch(Throwable$e){
+        if($out===null&&$quiet&&zfsmProtectionDropUnavailable($job,null))return;
         // If the native execution itself already produced a verified outcome (e.g. the
         // exception came from the promotion write to flash failing, after a real result),
         // record that real outcome -- including any created/pruned snapshots -- instead of

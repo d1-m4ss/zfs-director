@@ -88,6 +88,16 @@ check('an interrupted ZIP whose pool came late ends as failed once its hold is r
  expectProcess('zfs',$list,'pool is not imported',1);zfsmRunRestoreJob($id);$a=zfsmReadJob($id);same('recovery_required',$a['state']);same('failed',$a['release_state']);same(true,str_contains($a['error'],'hold is retained'));
  expectProcess('zfs',$list,'');try{zfsmRunRestoreJob($id);}catch(Throwable$e){}$a=zfsmReadJob($id);same(['failed',false,'ZIP preparation was interrupted. Prepare a new archive',null],[$a['state'],$a['hold_owned'],$a['error'],$a['release_state']]);
 });
+check('a finished file restore whose hold release failed later recovers its real state in one write',function(){
+ $list=['list','-H','-p','-d','1','-t','snapshot','-o','name,guid','cache/a'];$error='Unable to release the restore protection; the job hold is retained';
+ foreach(['completed'=>null,'failed'=>'Restore did not finish','recovery_required'=>'Restore was interrupted']as$prior=>$own){
+  $id='20261226-020202-'.substr(hash('sha256',$prior),0,12);
+  $j=['schema'=>2,'type'=>'restore','id'=>$id,'state'=>'recovery_required','stage'=>'verifying','bytes'=>0,'files'=>1,'conflicts'=>0,'mode'=>'new','recovery'=>'','snapshot'=>'cache/a@s','snapshot_guid'=>'101','dataset'=>'cache/a','owner_guid'=>'100','owner_mountpoint'=>'/mnt/cache/a','source'=>'cache/a@s','target'=>'/mnt/cache/a','staging'=>'/mnt/cache/a/.zfsm-restore-'.$id,'hold_tag'=>'zfsm_restore_'.$id,'hold_owned'=>true,'cancel_requested'=>false,'release_error'=>$error,'release_state'=>$prior,'error'=>trim($own.' '.$error),'destination_identity'=>['dev'=>'1','ino'=>'1'],'created'=>gmdate('c'),'updated'=>gmdate('c'),'ack_boot'=>'test-boot'];
+  same(null,zfsmJobProblem($j));zfsmJobAtomicWrite(zfsmJobFile($id),$j);
+  expectProcess('zfs',$list,'pool is not imported',1);zfsmRunRestoreJob($id);$a=zfsmReadJob($id);same(['recovery_required',true,$prior],[$a['state'],$a['hold_owned'],$a['release_state']]);
+  expectProcess('zfs',$list,'');zfsmRunRestoreJob($id);$a=zfsmReadJob($id);same([$prior,false,$own,null,null],[$a['state'],$a['hold_owned'],$a['error'],$a['release_error'],$a['release_state']]);
+ }
+});
 check('a completed or cancelled ZIP whose hold release failed later recovers its real state',function(){
  $list=['list','-H','-p','-d','1','-t','snapshot','-o','name,guid','cache/a'];
  $releaseErr='Unable to release the restore protection; the job hold is retained';

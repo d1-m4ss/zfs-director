@@ -126,6 +126,8 @@ A reviewed ownership transfer creates a disabled Managed definition only after t
 
 Managed creation uses Sanoid snapshot-taking separately from Director retention. Native pruning must not bypass Director's GUID ownership and protection checks. Foreign/manual snapshots, holds, clones and replication references are preserved when they cannot be safely approved for removal.
 
+When a scheduled policy is refused or fails, Unraid sends one notification with the policies, the reason and a link to **Snapshot Policies**. It is sent again only when the policy has succeeded in between and fails anew. Runs started by hand report their result on the page and send no notification.
+
 ![Managed and External policies using generated data](docs/images/policies.png)
 
 

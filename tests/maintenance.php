@@ -292,4 +292,46 @@ check('zfsmSendPolicyNotification invokes Unraid notify with Snapshot Policies l
  ]);
  same(true,zfsmSendPolicyNotification($many));
 });
+check('monitor state that cannot be written to the flash is kept in memory, so a warning is not repeated on every poll',function(){
+ $sent=[];$send=function(...$items)use(&$sent){$sent[]=$items;return true;};
+ $a=['id'=>'p1','name'=>'Daily','dataset'=>'cache/appdata','reason'=>'Unable to flush job journal','since'=>1000,'job_id'=>'20261227-100000-000000000001'];
+ // A folder in place of the file makes every write fail, like a full or read-only flash.
+ $log=ini_set('error_log','/monitor-full.log');$dir='/monitor-full';zfsmJobDirectory($dir);foreach(['policy-alerts','health','notify']as$name)mkdir($dir.'/'.$name.'.json');
+ same(true,zfsmMonitorPolicyTransition($dir,[$a],$send,1000));
+ foreach([1060,1400,5000]as$now)same(false,zfsmMonitorPolicyTransition($dir,[['job_id'=>'20261227-100000-00000000'.$now]+$a],$send,$now));
+ same(1,count($sent));
+ $d=['pool'=>'cache','severity'=>'warning','health'=>'ONLINE','reasons'=>['Read errors'],'status'=>[]];
+ same(true,zfsmMonitorTransition($dir,$d,$send,1000));same(false,zfsmMonitorTransition($dir,$d,$send,5000));same(2,count($sent));
+ // Once the flash works again the state goes back there and the copy in memory is removed.
+ rmdir($dir.'/policy-alerts.json');same(true,is_file(zfsmMonitorFallback($dir.'/policy-alerts.json')));
+ same(false,zfsmMonitorPolicyTransition($dir,[],$send,6000));same(true,is_file($dir.'/policy-alerts.json'));same(false,is_file(zfsmMonitorFallback($dir.'/policy-alerts.json')));
+ same(false,zfsmMonitorPolicyTransition($dir,[$a],$send,7000),'still known as resolved');same(2,count($sent));
+ ini_set('error_log',$log);same(true,str_contains(file_get_contents('/monitor-full.log'),'kept in memory'));
+});
+check('a recovery recorded while the clock was ahead does not mute the next failure',function(){
+ $dir='/monitor-policy-clock';$sent=0;$send=function()use(&$sent){$sent++;return true;};
+ $a=['id'=>'p1','name'=>'','dataset'=>'cache/appdata','reason'=>'Blocked','since'=>1000,'job_id'=>'20261227-100000-000000000001'];
+ same(true,zfsmMonitorPolicyTransition($dir,[$a],$send,1000));
+ same(false,zfsmMonitorPolicyTransition($dir,[],$send,8300,['p1'],['p1'=>['at'=>8280,'failure_since'=>null]]));
+ $new=['since'=>1500,'job_id'=>'20261227-100000-000000000002']+$a;
+ same(true,zfsmMonitorPolicyTransition($dir,[$new],$send,1560,['p1']));same(false,zfsmMonitorPolicyTransition($dir,[$new],$send,9000,['p1']));same(2,$sent);
+});
+check('two notifications never share a second, and each has its own short time limit',function(){
+ $log=ini_set('error_log','/notify.log');$script='/usr/local/emhttp/webGui/scripts/notify';$GLOBALS['test_budgets']=[];
+ expectProcess($script,['first']);expectProcess($script,['second']);expectProcess($script,['third'],'',1);
+ $GLOBALS['zfsm_inventory_deadline']=$outer=microtime(true)+0.001;usleep(2000);
+ $before=time();same(true,zfsmUnraidNotify(['first']));same(true,zfsmUnraidNotify(['second']));same(true,time()>$before,'Unraid drops a second notification of the same second');
+ same($outer,$GLOBALS['zfsm_inventory_deadline'],'the limit of the caller is restored');unset($GLOBALS['zfsm_inventory_deadline']);
+ same(false,zfsmUnraidNotify(['third']));same(false,isset($GLOBALS['zfsm_inventory_deadline']));
+ foreach($GLOBALS['test_budgets']as$budget)same(true,$budget>5&&$budget<=8);
+ ini_set('error_log',$log);
+});
+check('a pool whose monitor state fails does not hide the pools after it',function(){
+ $log=ini_set('error_log','/monitor-pools.log');$state=$GLOBALS['plugin_state'];$GLOBALS['plugin_state']='/monitor-pools/state';
+ // An unreadable state fails the first pool after its diagnostics; the second one must still be read.
+ zfsmJobDirectory('/monitor-pools/monitor');file_put_contents('/monitor-pools/monitor/health.json','{broken');
+ expectProcess('zpool',['list','-H','-o','name'],"first\nsecond\n");
+ try{zfsmMonitorPools();}finally{$GLOBALS['plugin_state']=$state;ini_set('error_log',$log);$GLOBALS['test_processes']=[];}
+ $text=file_get_contents('/monitor-pools.log');same([true,true],[str_contains($text,'monitor: first:'),str_contains($text,'monitor: second:')]);
+});
 finishTests();

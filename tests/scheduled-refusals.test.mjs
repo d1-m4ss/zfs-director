@@ -316,13 +316,13 @@ test('a failure that recovered before the monitor first saw it does not notify a
   $j['state']='failed';$j['stage']='finished';$j['verified_outcome']='failed';$j['verification']=['outcome'=>'failed','reason'=>'Run '.$n.' failed'];$j['error']='Run '.$n.' failed';zfsmJobAtomicWrite(zfsmJobFile($j['id']),$j);};
  $sent=[];$send=function($items)use(&$sent){$sent[]=$items;return true;};
  $state=dirname($GLOBALS['plugin_state']).'/monitor/policy-alerts.json';
- $make(1,300);zfsmProtectionNoteCheckOk($p['id']);
- $hidden=zfsmMonitorPolicies($send,1000);$saved=file_get_contents($state);
- zfsmMonitorPolicies($send,1060);$quiet=$saved===file_get_contents($state);
+ $t=time();$make(1,300);zfsmProtectionNoteCheckOk($p['id']);
+ $hidden=zfsmMonitorPolicies($send,$t+1000);$saved=file_get_contents($state);
+ zfsmMonitorPolicies($send,$t+1060);$quiet=$saved===file_get_contents($state);
  unlink(zfsmProtectionCheckOkFile($p['id']));
  $visible=count(zfsmJobPage(1,1,['filter'=>'all','listed'=>true])['policy_failures']);
- $afterReboot=zfsmMonitorPolicies($send,2000);
- $make(2,-5);$new=zfsmMonitorPolicies($send,3000);$again=zfsmMonitorPolicies($send,4000);
+ $afterReboot=zfsmMonitorPolicies($send,$t+2000);
+ $make(2,-5);$new=zfsmMonitorPolicies($send,$t+3000);$again=zfsmMonitorPolicies($send,$t+4000);
  $id=zfsmJobPage(1,1,['filter'=>'all','listed'=>true])['policy_failures'][0]['id'];
  echo json_encode(['hidden'=>$hidden,'quiet'=>$quiet,'visible'=>$visible,'after_reboot'=>$afterReboot,'new'=>$new,'again'=>$again,'sent'=>count($sent),'corrupt'=>count(glob($state.'.corrupt-*')),'id'=>$id]);`);
  assert.deepEqual(out,{hidden:false,quiet:true,visible:1,after_reboot:false,new:true,again:false,sent:1,corrupt:0,id:'1234567890123456'});
@@ -383,4 +383,16 @@ test('recovery_required scheduled policy failure notifies, while reboot-interrup
  $disabledFailures=zfsmJobPage(1,50,['filter'=>'all','listed'=>true])['policy_failures'];
  echo json_encode(['interrupted_sent'=>$interruptedSent,'interrupted_count'=>count($interruptedFailures),'recovery_sent'=>$recoverySent,'recovery_reason'=>$recoveryFailures[0]['reason']??null,'disabled_sent'=>$disabledSent,'disabled_count'=>count($disabledFailures),'sent'=>count($sent)]);`);
  assert.deepEqual(out,{interrupted_sent:false,interrupted_count:0,recovery_sent:true,recovery_reason:'Source GUID changed; policy requires review.',disabled_sent:false,disabled_count:0,sent:1});
+});
+test('a policy switched off and on again notifies when the same refusal returns',async t=>{
+ const out=await run(t,`$sent=0;$send=function()use(&$sent){$sent++;return true;};$t=time();
+ $enable=function($on){$s=zfsmProtectionReadStore();$s['policies']['abc']['enabled']=$on;zfsmProtectionWriteStore($s);};
+ integration(false);zfsmQueueProtection(['type'=>'policy','id'=>'abc'],false);$first=zfsmMonitorPolicies($send,$t+1);
+ $enable(false);zfsmMonitorPolicies($send,$t+60);$enable(true);
+ // The refusal of the time before is still the newest record: it is not news until the check is refused again.
+ $before=zfsmMonitorPolicies($send,$t+400);
+ $m=json_decode(file_get_contents(zfsmProtectionBlockedFile('policy','abc')),true);$m['repeats']++;$m['last_seen']=gmdate('c',$t+460);zfsmJobAtomicWrite(zfsmProtectionBlockedFile('policy','abc'),$m);
+ $again=zfsmMonitorPolicies($send,$t+470);$quiet=zfsmMonitorPolicies($send,$t+900);
+ echo json_encode(compact('first','before','again','quiet','sent'));`);
+ assert.deepEqual(out,{first:true,before:false,again:true,quiet:false,sent:2});
 });

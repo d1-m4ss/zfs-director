@@ -172,7 +172,8 @@ function zfsmCancelRestore($id) {
         return ['cancel_requested'=>true]+($job['state']==='queued'?['state'=>'cancelled','stage'=>'cancelled_before_copy']:[]);
     });
 }
-function zfsmReleaseRestoreHold($job) {
+// $changes are saved together with the release, so a crash cannot separate them.
+function zfsmReleaseRestoreHold($job,array $changes=[]) {
     zfsmValidateFileJobShape($job);
     if(empty($job['hold_owned']))return;
     // Match immutable GUID, so a snapshot rename cannot leak our owned hold.
@@ -195,7 +196,7 @@ function zfsmReleaseRestoreHold($job) {
         }
         if($owned){$r=runProcess('zfs',['release',$job['hold_tag'],$name]);if($r['code']!==0)throw new RuntimeException('Restore protection could not be released; the job hold is retained');}
     }
-    zfsmJobUpdate($job['id'],['hold_owned'=>false]);
+    zfsmJobUpdate($job['id'],['hold_owned'=>false]+$changes);
 }
 function zfsmRunRestoreJob($id) {
     $job=zfsmReadJob($id);if(!in_array($job['type']??'',['restore','archive'],true))return;
@@ -203,14 +204,17 @@ function zfsmRunRestoreJob($id) {
     $archive=$job['type']==='archive';
     if(!in_array($job['state'],['queued','running'],true)){
         $pending=!empty($job['hold_owned'])||zfsmArchiveNeedsCleanup($job);$cleanup_error=null;
-        if(!empty($job['hold_owned']))try{zfsmReleaseRestoreHold($job);$job=zfsmReadJob($id);
-            // The release that failed when the job ended (pool not imported yet) has now worked.
+        if(!empty($job['hold_owned']))try{
+            // The release that failed when the job ended (pool not imported yet) works now: its own result returns.
+            $changes=[];
             if(!empty($job['release_error'])){
                 $remaining=trim(str_replace($job['release_error'],'',(string)($job['error']??'')))?:null;
                 $changes=['release_error'=>null,'release_state'=>null,'error'=>$remaining];
                 if($archive)$changes['state']=zfsmArchiveRestoredState($job,$remaining);
-                $job=zfsmJobUpdate($id,$changes);
+                elseif(in_array($job['release_state']??null,['completed','cancelled','failed'],true))$changes['state']=$job['release_state'];
+                if(!$archive&&($changes['state']??null)==='completed')$changes['stage']='completed';
             }
+            zfsmReleaseRestoreHold($job,$changes);$job=zfsmReadJob($id);
         }catch(Throwable$e){$cleanup_error=$e->getMessage();}
         if(zfsmArchiveNeedsCleanup($job))try{$resolution=zfsmCleanupArchive($job);$changes=['archive_removed'=>true,'cleanup_resolution'=>$resolution];if($resolution==='owner_absent'){$changes['hold_owned']=false;$cleanup_error=null;}zfsmJobUpdate($id,$changes);}catch(Throwable$e){$cleanup_error=$e->getMessage();}
         if($pending)zfsmJobUpdate($id,['cleanup_retry_after'=>$cleanup_error===null?null:time()+60,'cleanup_error'=>$cleanup_error===null?null:zfsmExplorerShortText($cleanup_error,1900)]);
