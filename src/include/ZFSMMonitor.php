@@ -183,7 +183,10 @@ function zfsmPolicyAlertResolvedMatch(array $item, array $resolved): bool {
 // Only newly failing policies or changed reasons notify; partial or full recovery updates state
 // silently and records the resolved failure identity so a reboot (which clears tmpfs protection-ok)
 // never re-alerts on an already-resolved failure. Healthy steady state writes nothing to boot flash.
-function zfsmMonitorPolicyTransition(string $directory, array $alerts, ?callable $send = null, ?int $now = null, ?array $knownIds = null): bool {
+// $recoveries maps a policy id to ['at' => when it recovered, 'failure_since' => start of a failure
+// hidden only in tmpfs, or null]; such a failure is remembered once even if it never notified.
+// Policy ids can be all digits, and PHP then turns the array key into an int: do not type-check keys.
+function zfsmMonitorPolicyTransition(string $directory, array $alerts, ?callable $send = null, ?int $now = null, ?array $knownIds = null, array $recoveries = []): bool {
     $now = $now ?? time();
     $file = rtrim($directory, '/').'/policy-alerts.json';
     $lockfile = rtrim($directory, '/').'/policy-alerts.lock';
@@ -203,7 +206,8 @@ function zfsmMonitorPolicyTransition(string $directory, array $alerts, ?callable
         $normalized[] = ['id' => $id, 'name' => $name, 'dataset' => $dataset, 'reason' => $reason, 'since' => $since, 'job_id' => $jobId, 'hash' => $hash];
     }
     usort($normalized, static fn($a, $b) => strcmp($a['id'], $b['id']) ?: strcmp($a['dataset'], $b['dataset']) ?: strcmp($a['reason'], $b['reason']));
-    if (!$normalized && !file_exists($file)) return false;
+    $hidden = array_filter($recoveries, static fn($recovery) => $recovery['failure_since'] !== null);
+    if (!$normalized && !$hidden && !file_exists($file)) return false;
     zfsmJobDirectory($directory);
     $lock = fopen($lockfile, 'c');
     if (!$lock || !flock($lock, LOCK_EX)) throw new RuntimeException('Unable to lock policy alert state');
@@ -221,7 +225,7 @@ function zfsmMonitorPolicyTransition(string $directory, array $alerts, ?callable
                 if ($at !== null && !is_int($at)) throw new RuntimeException('Invalid policy alert state');
                 $active = [];
                 foreach ($decoded['active'] as $pid => $entry) {
-                    if (!is_string($pid) || !is_array($entry) || !is_string($entry['hash'] ?? null) || preg_match('/^[a-f0-9]{64}$/D', $entry['hash']) !== 1) {
+                    if (!is_array($entry) || !is_string($entry['hash'] ?? null) || preg_match('/^[a-f0-9]{64}$/D', $entry['hash']) !== 1) {
                         throw new RuntimeException('Invalid policy alert state');
                     }
                     $entrySince = $entry['since'] ?? null;
@@ -233,7 +237,7 @@ function zfsmMonitorPolicyTransition(string $directory, array $alerts, ?callable
                 }
                 $resolved = [];
                 foreach ($decoded['resolved'] as $pid => $entry) {
-                    if (!is_string($pid) || !is_array($entry)) throw new RuntimeException('Invalid policy alert state');
+                    if (!is_array($entry)) throw new RuntimeException('Invalid policy alert state');
                     $entrySince = $entry['since'] ?? null;
                     $entryJob = $entry['job_id'] ?? null;
                     if (($entrySince !== null && !is_int($entrySince)) || ($entryJob !== null && !is_string($entryJob))) {
@@ -265,12 +269,21 @@ function zfsmMonitorPolicyTransition(string $directory, array $alerts, ?callable
             unset($nextActive[$pid]);
             if ($prev['since'] !== null || ($prev['job_id'] !== null && $prev['job_id'] !== '')) {
                 $existing = $nextResolved[$pid] ?? ['since' => null, 'job_id' => null];
-                $mergedSince = $prev['since'] !== null ? max($now, $prev['since']) : $now;
+                // The recovery time, not the poll time: a check queued in between can still fail.
+                $recoveredAt = $recoveries[$pid]['at'] ?? $now;
+                $mergedSince = $prev['since'] !== null ? max($recoveredAt, $prev['since']) : $recoveredAt;
                 if (is_int($existing['since'] ?? null) && $existing['since'] > $mergedSince) {
                     $mergedSince = $existing['since'];
                 }
                 $nextResolved[$pid] = ['since' => $mergedSince, 'job_id' => ($prev['job_id'] !== null && $prev['job_id'] !== '') ? $prev['job_id'] : ($existing['job_id'] ?? null)];
             }
+            $stateChanged = true;
+        }
+        foreach ($hidden as $pid => $recovery) {
+            if (isset($state['active'][$pid]) || isset($currentById[$pid])) continue;
+            $known = $nextResolved[$pid]['since'] ?? null;
+            if ($known !== null && $recovery['failure_since'] < $known) continue;
+            $nextResolved[$pid] = ['since' => $recovery['at'], 'job_id' => $nextResolved[$pid]['job_id'] ?? null];
             $stateChanged = true;
         }
         if ($knownIds !== null) {
@@ -322,6 +335,7 @@ function zfsmMonitorPolicyTransition(string $directory, array $alerts, ?callable
 }
 
 function zfsmMonitorPolicies(?callable $send = null, ?int $now = null): bool {
+    $now = $now ?? time();
     $directory = dirname($GLOBALS['plugin_state']).'/monitor';
     $configFile = dirname($GLOBALS['plugin_config']).'/protection/config.json';
     $enabled = [];
@@ -334,11 +348,13 @@ function zfsmMonitorPolicies(?callable $send = null, ?int $now = null): bool {
         }
     }
     if (!$enabled) return zfsmMonitorPolicyTransition($directory, [], $send, $now, $knownIds);
-    $failures = zfsmJobPage(1, 1, ['filter' => 'all', 'listed' => true, 'with_policy_job_ids' => true])['policy_failures'] ?? [];
+    $failures = zfsmJobPage(1, 1, ['filter' => 'all', 'listed' => true, 'for_policy_monitor' => true])['policy_failures'] ?? [];
     $alerts = [];
+    $recoveries = [];
     foreach ($failures as $failure) {
         $id = (string)($failure['id'] ?? '');
         if ($id === '' || !isset($enabled[$id])) continue;
+        if (isset($failure['recovery'])) { $recoveries[$id] = $failure['recovery']; continue; }
         $policy = $enabled[$id];
         $alerts[] = [
             'id' => $id,
@@ -349,5 +365,5 @@ function zfsmMonitorPolicies(?callable $send = null, ?int $now = null): bool {
             'job_id' => is_string($failure['job_id'] ?? null) ? $failure['job_id'] : '',
         ];
     }
-    return zfsmMonitorPolicyTransition($directory, $alerts, $send, $now, $knownIds);
+    return zfsmMonitorPolicyTransition($directory, $alerts, $send, $now, $knownIds, $recoveries);
 }

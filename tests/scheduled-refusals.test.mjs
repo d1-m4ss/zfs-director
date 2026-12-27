@@ -245,6 +245,8 @@ test('blocked snapshot policies send one grouped Unraid notification, ignore in-
  // Simulated reboot wipes tmpfs protection-ok files: old resolved failures must not re-notify.
  foreach(['abc','b02','c03'] as $pid){$ok=zfsmProtectionCheckOkFile($pid);if(is_file($ok))@unlink($ok);}
  $afterReboot=zfsmMonitorPolicies($send,1900);
+ // Journals of one second are ordered by a random suffix: move the old ones back in time.
+ foreach(journals() as $f){$j=json_decode(file_get_contents($f),true);$j['created']=gmdate('c',strtotime($j['created'])-600);zfsmJobAtomicWrite($f,$j);}
  // A genuinely new block after recovery notifies again.
  file_put_contents($script,"#!/bin/bash\nsyncoid cache/__mock__/project backup/project\n");
  foreach(['abc','b02','c03'] as $pid)zfsmQueueProtection(['type'=>'policy','id'=>$pid],false);
@@ -308,19 +310,38 @@ test('manual failed, cancelled and reboot-interrupted checks never mask an activ
  assert.equal(out.after_manual_ok,0,'a newer completed manual run clears the scheduled failure');
  assert.equal(out.sent,1);
 });
+test('a failure that recovered before the monitor first saw it does not notify after a reboot; a numeric policy id notifies once',async t=>{
+ const out=await run(t,`$store=zfsmProtectionReadStore();$p=$store['policies']['abc'];$p['id']='1234567890123456';$store['policies']=['1234567890123456'=>$p];zfsmProtectionWriteStore($store);
+ $make=function($n,$offset)use($p){$j=zfsmNewProtectionJob('policy',$p);$j['id']=sprintf('20261227-12%02d00-%012x',$n,$n);$j['trigger']='schedule';$j['created']=$j['updated']=gmdate('c',time()-$offset);
+  $j['state']='failed';$j['stage']='finished';$j['verified_outcome']='failed';$j['verification']=['outcome'=>'failed','reason'=>'Run '.$n.' failed'];$j['error']='Run '.$n.' failed';zfsmJobAtomicWrite(zfsmJobFile($j['id']),$j);};
+ $sent=[];$send=function($items)use(&$sent){$sent[]=$items;return true;};
+ $state=dirname($GLOBALS['plugin_state']).'/monitor/policy-alerts.json';
+ $make(1,300);zfsmProtectionNoteCheckOk($p['id']);
+ $hidden=zfsmMonitorPolicies($send,1000);$saved=file_get_contents($state);
+ zfsmMonitorPolicies($send,1060);$quiet=$saved===file_get_contents($state);
+ unlink(zfsmProtectionCheckOkFile($p['id']));
+ $visible=count(zfsmJobPage(1,1,['filter'=>'all','listed'=>true])['policy_failures']);
+ $afterReboot=zfsmMonitorPolicies($send,2000);
+ $make(2,-5);$new=zfsmMonitorPolicies($send,3000);$again=zfsmMonitorPolicies($send,4000);
+ $id=zfsmJobPage(1,1,['filter'=>'all','listed'=>true])['policy_failures'][0]['id'];
+ echo json_encode(['hidden'=>$hidden,'quiet'=>$quiet,'visible'=>$visible,'after_reboot'=>$afterReboot,'new'=>$new,'again'=>$again,'sent'=>count($sent),'corrupt'=>count(glob($state.'.corrupt-*')),'id'=>$id]);`);
+ assert.deepEqual(out,{hidden:false,quiet:true,visible:1,after_reboot:false,new:true,again:false,sent:1,corrupt:0,id:'1234567890123456'});
+});
 test('same-second protection-ok does not permanently hide a repeating blocked refusal',async t=>{
  const out=await run(t,`integration(false);
  $q=zfsmQueueProtection(['type'=>'policy','id'=>'abc'],false);
  $created=strtotime($q['job']['created']);
  file_put_contents(zfsmProtectionCheckOkFile('abc'),(string)$created);
  $hiddenAtSameSecond=zfsmJobPage(1,50,['filter'=>'all','listed'=>true])['policy_failures'];
+ // A poll in that second must not remember the refusal as recovered.
+ $sent=0;$send=function()use(&$sent){$sent++;return true;};zfsmMonitorPolicies($send,1000);$sentHidden=$sent;
  // Next minute repeat updates marker last_seen past protection-ok; failure surfaces again.
  $m=json_decode(file_get_contents(zfsmProtectionBlockedFile('policy','abc')),true);
  $m['repeats']=2;$m['last_seen']=gmdate('c',$created+60);
  zfsmJobAtomicWrite(zfsmProtectionBlockedFile('policy','abc'),$m);
  $visibleAfterRepeat=zfsmJobPage(1,50,['filter'=>'all','listed'=>true])['policy_failures'];
- echo json_encode(['hidden'=>count($hiddenAtSameSecond),'visible'=>count($visibleAfterRepeat),'times'=>$visibleAfterRepeat[0]['times']??null]);`);
- assert.deepEqual(out,{hidden:0,visible:1,times:3});
+ echo json_encode(['hidden'=>count($hiddenAtSameSecond),'visible'=>count($visibleAfterRepeat),'times'=>$visibleAfterRepeat[0]['times']??null,'sent_hidden'=>$sentHidden,'notified'=>zfsmMonitorPolicies($send,1060)]);`);
+ assert.deepEqual(out,{hidden:0,visible:1,times:3,sent_hidden:0,notified:true});
 });
 test('zfsm-monitor.php --once invokes policy monitoring alongside pool monitoring',async t=>{
  const s=await startIntegration({protection:true});t.after(()=>s.close());

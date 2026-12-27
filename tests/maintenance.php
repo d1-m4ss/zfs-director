@@ -244,6 +244,26 @@ check('policy monitor transition notifies once, ignores partial recovery, suppre
  file_put_contents($dir.'/policy-alerts.json','{broken');
  same(true,zfsmMonitorPolicyTransition($dir,[$a3],$send,3300));same(5,count($sent));
  same(1,count(glob($dir.'/policy-alerts.json.corrupt-*')));
+ // PHP turns an all-digit policy id into an int array key: the state must still read back as valid.
+ $num='/monitor-policy-numeric';$digits=['id'=>'1234567890123456']+$a;$before=count($sent);
+ same(true,zfsmMonitorPolicyTransition($num,[$digits],$send,1000,['1234567890123456']));
+ same(false,zfsmMonitorPolicyTransition($num,[$digits],$send,1400,['1234567890123456']));
+ same(false,zfsmMonitorPolicyTransition($num,[],$send,1500,['1234567890123456']));
+ same(false,zfsmMonitorPolicyTransition($num,[$digits],$send,2000,['1234567890123456']));
+ same($before+1,count($sent),'one notification for a numeric id');same([],glob($num.'/*.corrupt-*'));
+ // A failure that recovered before any poll could notify is remembered once, so a reboot stays silent.
+ $hid='/monitor-policy-hidden';$recovery=['p1'=>['at'=>1100,'failure_since'=>1000]];$before=count($sent);
+ same(false,zfsmMonitorPolicyTransition($hid,[],$send,1200,['p1'],$recovery));
+ $saved=file_get_contents($hid.'/policy-alerts.json');same(1100,json_decode($saved,true)['resolved']['p1']['since']);
+ same(false,zfsmMonitorPolicyTransition($hid,[],$send,1260,['p1'],['p1'=>['at'=>1250,'failure_since'=>1000]]));
+ same($saved,file_get_contents($hid.'/policy-alerts.json'),'a later passed check writes nothing');
+ same(false,zfsmMonitorPolicyTransition($hid,[$a],$send,2000,['p1']));same($before,count($sent));
+ // A check created after the recovery but before the poll that noticed it still notifies when it fails.
+ $late='/monitor-policy-late';$before=count($sent);
+ same(true,zfsmMonitorPolicyTransition($late,[$a],$send,1000,['p1']));
+ same(false,zfsmMonitorPolicyTransition($late,[],$send,1500,['p1'],['p1'=>['at'=>1440,'failure_since'=>null]]));
+ same(true,zfsmMonitorPolicyTransition($late,[['since'=>1498,'job_id'=>'20261227-100818-000000000007']+$a],$send,1560,['p1']));
+ same($before+2,count($sent));
  // Formatting names distinct policy names and omits redundant dataset-equal names.
  same('Snapshot policy "Daily" (cache/appdata): External config-driven schedule requires review: /boot/config/plugins/user.scripts/scripts/sync/script.',zfsmPolicyAlertLine($a));
  same('Snapshot policy cache/media: External config-driven schedule requires review: /boot/config/plugins/user.scripts/scripts/sync/script.',zfsmPolicyAlertLine($b));

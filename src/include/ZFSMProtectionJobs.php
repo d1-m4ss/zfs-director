@@ -211,14 +211,30 @@ function zfsmProtectionNoteCheckOk(string $id): void {
     zfsmProtectionForgetBlocked('policy',$id);
     try{$file=zfsmProtectionCheckOkFile($id);if(!is_link($file))file_put_contents($file,(string)time());}catch(Throwable$error){}
 }
+function zfsmProtectionCheckOkTime(string $id): ?int {
+    try{$ok=zfsmProtectionCheckOkFile($id);return !is_link($ok)&&is_file($ok)?(int)file_get_contents($ok):null;}catch(Throwable$error){return null;}
+}
+// When the newest known failure of this policy happened: a repeated refusal keeps its first record.
+function zfsmProtectionFailureSeen(array $job,int $since): int {
+    $marker=zfsmProtectionBlockedMarker('policy',$job['definition_id']);
+    return $marker!==null&&$marker['job_id']===$job['id']&&is_string($marker['last_seen']??null)&&($seen=strtotime($marker['last_seen']))!==false?max($since,$seen):$since;
+}
+// For the background monitor: when the policy whose newest check is $job recovered, or null while
+// it is failing. `failure_since` names a failure that only the tmpfs note of a passed check hides,
+// so the monitor can remember it across a reboot. In the same second the order is unknown.
+function zfsmProtectionCheckRecovery(array $job): ?array {
+    $since=strtotime((string)($job['created']??''));if($since===false)return null;
+    if(($job['state']??'')==='completed')return ['at'=>$since,'failure_since'=>null];
+    $ok=zfsmProtectionCheckOkTime($job['definition_id']);if($ok===null)return null;
+    $seen=zfsmProtectionFailureSeen($job,$since);
+    return $ok<$seen?null:['at'=>$ok,'failure_since'=>$ok>$seen?$since:null];
+}
 // The failure to show for a policy whose newest check is $job, or null when it is not failing.
 function zfsmProtectionCheckFailure(array $job): ?array {
     if(($job['schema']??null)!==4||($job['type']??null)!=='policy'||($job['trigger']??'')!=='schedule'||!in_array($job['state']??'',['failed','recovery_required'],true)||($job['verified_outcome']??'')==='interrupted'||!is_string($job['definition_id']??null)||!is_string($job['created']??null))return null;
     $since=strtotime($job['created']);if($since===false)return null;
     $marker=zfsmProtectionBlockedMarker('policy',$job['definition_id']);
-    $latestFailure=$since;
-    if($marker!==null&&$marker['job_id']===$job['id']&&is_string($marker['last_seen']??null)&&($seen=strtotime($marker['last_seen']))!==false&&$seen>$latestFailure)$latestFailure=$seen;
-    try{$ok=zfsmProtectionCheckOkFile($job['definition_id']);if(!is_link($ok)&&is_file($ok)&&(int)file_get_contents($ok)>=$latestFailure)return null;}catch(Throwable$error){}
+    $ok=zfsmProtectionCheckOkTime($job['definition_id']);if($ok!==null&&$ok>=zfsmProtectionFailureSeen($job,$since))return null;
     $reason=is_string($job['error']??null)&&$job['error']!==''?$job['error']:(is_string($job['verification']['reason']??null)?$job['verification']['reason']:'The check did not complete');
     return ['since'=>$job['created'],'times'=>$marker!==null&&$marker['job_id']===$job['id']?$marker['repeats']+1:1,'reason'=>$reason];
 }
