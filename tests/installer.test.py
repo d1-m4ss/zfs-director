@@ -507,6 +507,10 @@ class InstallerTests(unittest.TestCase):
             self.assertEqual(plugin.attrib['name'], 'zfs.master.ui')
             self.assertEqual(plugin.attrib['launch'], 'Main/ZFSDirector')
             self.assertEqual(plugin.attrib['min'], '7.3.3')
+            # Plugin Manager shows a .png name from the images folder of the package.
+            self.assertEqual(plugin.attrib['icon'], 'zfs.master.ui.png')
+            with tarfile.open(archive) as tar:
+                self.assertIn('zfs.master.ui/images/' + plugin.attrib['icon'], tar.getnames())
             self.assertFalse(plugin.findall('.//URL'))
             with tarfile.open(archive) as tar:
                 for entry in tar:
