@@ -274,7 +274,8 @@ test('the policy screens name only the pools already read, and everything on Ref
   assert.deepEqual(asked().at(-1),{cmd:'protectiondata',stored:'1',pools:['tank']});
   assert.deepEqual(x.reads('vault'),[]);
   // Refresh on this screen reads the sleeping pool for the page and the server, so it stays read.
-  await x.click('[aria-label=Refresh]');assert.deepEqual(asked().at(-1),{cmd:'protectiondata'});
+  x.root.querySelector('[aria-label=Refresh]').click();assert.equal(label(x),'Refreshing…');await settle();assert.equal(label(x),null);assert.equal(phase(x),'none');
+  assert.deepEqual(asked().at(-1),{cmd:'protectiondata'});
   assert.deepEqual(x.reads('vault'),[{cmd:'inventory',pools:['vault']}]);
   await x.click('[data-section=datasets]');await x.click('[data-section=protection]');
   assert.deepEqual(asked().at(-1),{cmd:'protectiondata',stored:'1',pools:['tank','vault']});
@@ -293,7 +294,7 @@ test('collapsing during a read leaves the pool not read, not reading for ever',a
  const x=await setup({query:'',collapsible:true});try{
   await x.click('[data-pool=vault]');
   let release;x.state.hold=new Promise(resolve=>release=resolve);
-  x.byText('Refresh pool').click();await settle();
+  x.app.refresh();await settle();
   await x.click('[data-collapse-toggle]');x.state.hold=null;release();await settle();
   x.state.ages.vault=7200;await x.click('[data-collapse-toggle]');
   assert.match(x.status(),/^Last checked/);assert.ok(x.notice());
@@ -766,7 +767,7 @@ test('snapshots that never arrived do not keep a pool current after a failed fir
 test('snapshots skipped by collapsing do not keep a pool current after a failed first load',async()=>{
  const x=await setup({ssd:0,query:'?pool=vault',collapsible:true,failStored:true});try{
   let release;const held=new Promise(resolve=>release=resolve);x.state.part=()=>held;
-  await x.click('[aria-label=Refresh]');await x.click('[data-collapse-toggle]');release();await settle();
+  x.app.refresh();await settle();await x.click('[data-collapse-toggle]');release();await settle();
   assert.deepEqual(x.calls.filter(c=>c.cmd==='inventorysnapshots').map(c=>c.pool),['tank']);
   x.state.failStored=false;x.state.ages.vault=120;await x.click('[data-collapse-toggle]');
   assert.equal(await snapshotRows(x),1);
@@ -792,7 +793,7 @@ test('the status does not keep the age of a result the server no longer has',asy
 // The first load failed, so the read names no pool: the first pool is read completely, the second is interrupted.
 for(const [name,interrupt] of [
  ['a timeout',async x=>{x.state.part=pool=>{if(pool==='vault')throw Error('simulated timeout');};await x.click('[aria-label=Refresh]');await x.click('[data-collapse-toggle]');}],
- ['collapsing',async x=>{let release;const held=new Promise(resolve=>release=resolve);x.state.part=pool=>pool==='vault'?held:undefined;await x.click('[aria-label=Refresh]');await x.click('[data-collapse-toggle]');release();await settle();}],
+ ['collapsing',async x=>{let release;const held=new Promise(resolve=>release=resolve);x.state.part=pool=>pool==='vault'?held:undefined;x.app.refresh();await settle();await x.click('[data-collapse-toggle]');release();await settle();}],
 ])test('a read interrupted by '+name+' leaves no pool half current and reads none again',async()=>{
  const x=await setup({hdd:300,ssd:0,media:{tank:'hdd',vault:'hdd'},query:'?pool=tank',collapsible:true,failStored:true});try{
   await interrupt(x);x.state.failStored=false;await x.click('[data-collapse-toggle]');
@@ -837,4 +838,100 @@ test('the error of a read stays when no stored result replaced what is shown',as
   x.state.fail=false;x.state.ages.vault=null;await collapseExpand(x);
   assert.match(x.status(),/^Stale data.*simulated timeout/);
  }finally{x.close();}
+});
+
+// Progress of a check the user started, in the header.
+const refreshButton=x=>x.root.querySelector('.zfsm-refresh-button'),phase=x=>x.root.querySelector('.zfsm-header').dataset.check;
+const line=x=>x.root.querySelector('.zfsm-check-line').textContent,hint=x=>x.root.querySelector('.zfsm-check-hint').textContent;
+const label=x=>{const item=x.root.querySelector('.zfsm-refresh-label');return item.hidden?null:item.textContent;};
+const announced=x=>x.root.querySelector('[data-check-announcer]').textContent;
+const holdReads=x=>{let release;x.state.hold=new Promise(resolve=>release=resolve);return async()=>{x.state.hold=null;release();await settle();};};
+const second=async(x,ms)=>{await x.later(ms);for(const t of [...x.intervals.values()])if(t.ms===1000)t.fn();};
+const fireAfter=async(x,ms)=>{for(const [id,t] of [...x.timers])if(t.ms===ms){x.timers.delete(id);t.fn();}await settle();};
+const overview=async options=>{const x=await setup({ssd:0,query:'?section=overview',...options});assert.equal(phase(x),'none');assert.equal(line(x),'');return x;};
+
+test('Refresh counts the seconds, explains a sleeping disk after five and ends with a tick, then the time',async()=>{
+ const x=await overview();try{
+  const release=holdReads(x),button=refreshButton(x);button.focus();button.click();await settle();
+  assert.equal(phase(x),'running');assert.equal(line(x),'Checking 2 pools · 0:00');assert.equal(label(x),'Checking…');assert.equal(button.dataset.manual,'true');
+  assert.equal(button.getAttribute('aria-busy'),'true');assert.equal(x.w.document.activeElement,button,'focus stays on the button');
+  assert.equal(announced(x),'Checking 2 pools');const calls=x.calls.length;
+  await second(x,3000);assert.equal(line(x),'Checking 2 pools · 0:03');assert.equal(hint(x),'');
+  await second(x,2000);assert.equal(hint(x),'A sleeping hard disk needs up to a minute to spin up. You can keep using the page.');
+  await second(x,60000);assert.equal(line(x),'Checking 2 pools · 1:05');
+  assert.equal(announced(x),'Checking 2 pools','the seconds are not announced');assert.equal(x.calls.length,calls,'the counter asks the server for nothing');
+  button.click();await settle();assert.equal(x.calls.length,calls,'a second press while busy does nothing');
+  await release();
+  assert.equal(phase(x),'done');assert.equal(line(x),'✓ Checked just now');assert.equal(hint(x),'');assert.equal(label(x),null);assert.equal(announced(x),'Checked just now');
+  assert.equal(x.w.document.activeElement,button);assert.deepEqual([...x.intervals.values()].map(t=>t.ms),[60000],'the counter is gone');
+  await fireAfter(x,5000);assert.equal(phase(x),'idle');assert.equal(line(x),'Last checked just now · 20:06');
+  await x.click('[data-section=datasets]');assert.equal(line(x),'','Datasets shows the time in its own line');
+ }finally{x.close();}
+});
+test('one solid state pool is named and gets no word about hard disks',async()=>{
+ const x=await setup({ssd:0,query:'?pool=tank'});try{
+  const release=holdReads(x);x.byText('Refresh pool').click();await settle();await second(x,9000);
+  assert.equal(line(x),'Checking pool tank · 0:09');assert.equal(hint(x),'');await release();assert.equal(phase(x),'done');
+ }finally{x.close();}
+});
+test('a failed check stays until the next one, with the time of the results shown and the reason in its place',async()=>{
+ const x=await overview();try{
+  x.state.fail=true;refreshButton(x).click();await settle();
+  assert.equal(phase(x),'failed');assert.equal(line(x),'✕ Check failed · showing results from 20:06');assert.equal(announced(x),'Check failed · showing results from 20:06');
+  assert.match(x.status(),/simulated timeout/);await fireAfter(x,5000);assert.equal(phase(x),'failed');
+  await x.click('[data-section=jobs]');assert.match(line(x),/^✕ Check failed/);
+  x.state.fail=false;await x.click('[data-section=overview]');refreshButton(x).click();await settle();assert.equal(phase(x),'done');
+ }finally{x.close();}
+});
+test('a failed first check has no earlier results to name',async()=>{
+ const x=await setup({ssd:0,query:'?section=overview',failStored:true,failLive:true});try{
+  const release=holdReads(x);refreshButton(x).click();await settle();
+  assert.equal(phase(x),'failed');assert.equal(line(x),'✕ Check failed');await release();
+ }finally{x.close();}
+});
+test('a check that read only some pools is not a success; a later automatic read of the rest ends the error',async()=>{
+ const x=await overview();try{
+  x.state.broken={vault:'I/O error'};refreshButton(x).click();await settle();
+  assert.equal(phase(x),'failed');assert.equal(line(x),'✕ 1 of 2 pools could not be checked');
+  x.state.broken=null;x.app.refresh();await settle();assert.equal(phase(x),'idle');assert.match(line(x),/^Last checked/);
+ }finally{x.close();}
+});
+test('an automatic refresh shows the spinning icon and nothing else',async()=>{
+ const x=await setup({query:'?section=overview',ages:{tank:5,vault:7200}});try{
+  const release=holdReads(x);await x.later(30000);await fireAfter(x,30000);
+  assert.ok(x.inventory().some(c=>c.pools?.includes('tank')),'the timer read the pool');
+  assert.equal(refreshButton(x).getAttribute('aria-busy'),'true');assert.equal(phase(x),'none');assert.equal(line(x),'');assert.equal(label(x),null);assert.equal(refreshButton(x).dataset.manual,'false');assert.equal(announced(x),'');
+  await release();assert.equal(phase(x),'none');assert.equal(line(x),'');assert.equal(refreshButton(x).getAttribute('aria-busy'),'false');
+ }finally{x.close();}
+});
+test('a running check survives redraws, another section and collapsing, and still ends with its result',async()=>{
+ const x=await setup({ssd:0,query:'',collapsible:true});try{
+  const release=holdReads(x),host=x.root.querySelector('.zfsm-check');await x.click('[data-pool=vault]');x.byText('Refresh pool').click();await settle();await second(x,2000);
+  await x.click('[data-section=jobs]');await x.click('[data-section=overview]');await x.click('[data-section=datasets]');
+  assert.equal(x.root.querySelector('.zfsm-check'),host);assert.equal(line(x),'Checking pool vault · 0:02');assert.equal(label(x),'Checking…');
+  await x.click('[data-collapse-toggle]');await second(x,1000);assert.equal(line(x),'Checking pool vault · 0:03');assert.equal(host.closest('[hidden]'),null,'visible in the collapsed panel');
+  await release();assert.equal(line(x),'✓ Checked just now');
+  await x.click('[data-collapse-toggle]');assert.equal(line(x),'✓ Checked just now');assert.match(x.status(),/^Updated/);assert.equal(x.notice(),null);
+ }finally{x.close();}
+});
+test('a check waiting for a running read is not lost by collapsing',async()=>{
+ const x=await setup({ssd:30,query:'',collapsible:true,ages:{tank:5,vault:7200}});try{
+  await x.click('[data-pool=vault]');const release=holdReads(x);await x.later(30000);await fireAfter(x,30000);
+  const read=()=>x.inventory().filter(c=>c.pools?.includes('vault')).length,before=read();x.byText('Refresh pool').click();await settle();
+  assert.equal(read(),before,'the solid state pool is still being read');assert.match(line(x),/^Checking pool vault/);
+  await x.click('[data-collapse-toggle]');await release();
+  assert.equal(read(),before+1);assert.equal(line(x),'✓ Checked just now');
+ }finally{x.close();}
+});
+test('Refresh on Jobs says Refreshing… without a counter or a word about disks',async()=>{
+ const x=await setup({ssd:0,query:'?section=jobs'});try{
+  const button=refreshButton(x);button.focus();button.click();
+  assert.equal(label(x),'Refreshing…');assert.equal(phase(x),'none');assert.equal(line(x),'');assert.equal(button.getAttribute('aria-busy'),'true');
+  await settle();assert.equal(label(x),null);assert.equal(button.getAttribute('aria-busy'),'false');assert.equal(x.w.document.activeElement,button);assert.equal(x.reads('vault').length,0);
+ }finally{x.close();}
+});
+test('stopping the page during a check removes its timers',async()=>{
+ const x=await overview();const release=holdReads(x);refreshButton(x).click();await settle();
+ assert.ok([...x.intervals.values()].some(t=>t.ms===1000));x.app.stop();assert.equal(x.intervals.size,0);
+ await release();assert.equal(x.intervals.size,0);assert.ok(![...x.timers.values()].some(t=>t.ms===5000));x.w.close();
 });

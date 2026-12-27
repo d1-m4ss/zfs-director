@@ -143,15 +143,82 @@ function zfsmCreateWorkspace(options) {
     function checkedText(checked){const when=new Date(checked);return 'Last checked '+age(checked)+' · '+(Date.now()-checked<86400000?clock(when):date(when));}
     // Only the words change; screen readers are not told every minute.
     function tickAge(){
+        if(check?.phase==='idle'&&!document.hidden)renderCheck();
         if(!aged||document.hidden||isCollapsed())return;
         const text=checkedText(lastChecked.get(statusPool));if(text===status.textContent)return;
         status.setAttribute('aria-live','off');status.textContent=text;
+    }
+    // A check the user started (Refresh, Refresh pool, Refresh inventory) is reported in the header, which
+    // no redraw, section or collapse replaces. Automatic reads only spin the icon.
+    // phase: running → done (five seconds) → idle, or failed until a later read covers what failed.
+    const CHECK_DONE=5000,SPIN_UP=5000;let check=null,checkTicker=null,checkDone=null,sectionRefresh=false;
+    const checking=()=>check?.phase==='running';
+    // A pool that is gone was not read and did not fail. Without any inventory there are no names yet.
+    const checkScope=()=>check.names.length?check.names.filter(name=>data?.pools?.[name]):Object.keys(data?.pools||{});
+    const checkFailed=()=>checkScope().filter(name=>!check.good.has(name));
+    function startCheck(pools){
+        const names=pools||Object.keys(data?.pools||{});
+        if(checking()){for(const name of names){check.good.delete(name);check.waiting.add(name);}check.names=[...new Set([...check.names,...names])];}
+        else check={phase:'running',names,started:Date.now(),good:new Set(),waiting:new Set(names)};
+        clearTimeout(checkDone);clearInterval(checkTicker);checkTicker=setInterval(renderCheck,1000);
+        renderCheck();checkAnnouncer.textContent=checkTarget();
+        return inventory.refresh(pools);
+    }
+    function checkRead(names,complete){
+        if(!check)return;
+        for(const name of names)if(complete&&data.pools[name]&&!data.errors?.[name])check.good.add(name);else check.good.delete(name);
+        // A later automatic read of everything that failed makes the error untrue.
+        if(complete&&check.phase==='failed'&&!checkFailed().length)check.phase='idle';
+        renderCheck();
+    }
+    function finishCheck(){
+        clearInterval(checkTicker);
+        check.phase=!data||checkFailed().length?'failed':'done';
+        if(check.phase==='done')checkDone=setTimeout(()=>{check.phase='idle';renderCheck();},CHECK_DONE);
+        renderCheck();checkAnnouncer.textContent=check.phase==='done'?'Checked just now':checkError();
+    }
+    function checkTarget(){return check.names.length===1?'Checking pool '+check.names[0]:check.names.length?'Checking '+check.names.length+' pools':'Checking pools';}
+    function oldestCheck(names){const times=names.map(name=>lastChecked.get(name)).filter(Boolean);return times.length?Math.min(...times):0;}
+    function checkError(){
+        const all=checkScope(),failed=checkFailed();
+        if(failed.length&&failed.length<all.length)return failed.length+' of '+all.length+' pools could not be checked';
+        const from=oldestCheck(failed);
+        return 'Check failed'+(from?' · showing results from '+(Date.now()-from<86400000?clock:date)(new Date(from)):'');
+    }
+    function renderCheck(){
+        const phase=check?.phase,running=phase==='running',elapsed=running?Math.max(0,Math.floor((Date.now()-check.started)/1000)):0;
+        let text='',title='',hint='';
+        if(running){
+            text=checkTarget()+' · '+Math.floor(elapsed/60)+':'+String(elapsed%60).padStart(2,'0');
+            // An unknown disk type counts as a hard disk.
+            if(elapsed*1000>=SPIN_UP&&(!check.names.length||check.names.some(name=>data?.pools?.[name]?.Media!=='ssd')))hint='A sleeping hard disk needs up to a minute to spin up. You can keep using the page.';
+        }else if(phase==='done')text='✓ Checked just now';
+        else if(phase==='failed')text='✕ '+checkError();
+        // Datasets has its own line with the time of the selected pool; the other sections show no pool data.
+        else if(phase==='idle'&&(section==='overview'||isCollapsed())){const from=oldestCheck(checkScope());if(from){text=checkedText(from);title='Last refresh at '+date(new Date(from));}}
+        header.dataset.check=phase||'none';
+        if(checkLine.textContent!==text)checkLine.textContent=text;checkLine.title=title;checkHint.textContent=hint;
+        const label=running?'Checking…':sectionRefresh?'Refreshing…':'';
+        refreshLabel.textContent=label;refreshLabel.hidden=!label;refreshButton.setAttribute('aria-label',label||'Refresh');
+        refreshButton.dataset.manual=String(Boolean(label));refreshButton.title=label||(refreshBusy?'Refreshing…':'Refresh');
+        // Not disabled: the button would lose keyboard focus.
+        const busy=refreshBusy||sectionRefresh||running;refreshButton.setAttribute('aria-busy',String(busy));refreshButton.setAttribute('aria-disabled',String(busy));
+    }
+    async function refreshSection(run){
+        sectionRefresh=true;renderCheck();
+        try{await run();}finally{sectionRefresh=false;if(!stopped)renderCheck();}
+    }
+    function refreshClicked(){
+        if(refreshBusy||sectionRefresh||checking())return;
+        if(protectionSection()&&protection||section==='settings')refreshSection(()=>protection?.refresh());
+        else if(section==='jobs')refreshSection(loadJobs);
+        else startCheck(section!=='overview'&&data?.pools?.[pool]?[pool]:undefined);
     }
     function renderStoredNotice(){
         const area=detailBody?.parentElement;if(!area)return;
         area.querySelector(':scope > .zfsm-stored-notice')?.remove();
         if(poolTabs.has(tab)||!storedOnly(pool)||unchecked(pool)||refreshing.has(pool))return;
-        const box=node('div',undefined,'zfsm-notice zfsm-stored-notice'),target=pool;box.append(node('span',STORED),button('Refresh pool',()=>inventory.refresh([target])));detailBody.before(box);
+        const box=node('div',undefined,'zfsm-notice zfsm-stored-notice'),target=pool;box.append(node('span',STORED),button('Refresh pool',()=>startCheck([target])));detailBody.before(box);
     }
     function systemTheme(){
         if(document.documentElement.classList.contains('dark')||document.body.classList.contains('dark'))return 'dark';
@@ -170,7 +237,7 @@ function zfsmCreateWorkspace(options) {
     const protectionSection=()=>['protection','replication','protection-settings'].includes(section);
 
     const themeSelect=node('select');themeSelect.setAttribute('aria-label','Theme');for(const [value,label] of [['auto','Unraid (auto)'],['dark','Black'],['gray','Gray'],['light','White'],['azure','Azure']]){const item=node('option',label);item.value=value;themeSelect.append(item);}themeSelect.addEventListener('change',()=>{theme=themeSelect.value;applyTheme();savePreferences();});controls.append(themeSelect);
-    const refreshButton=button('',()=>protectionSection()&&protection?protection.refresh():section==='jobs'?loadJobs():section==='settings'?protection?.refresh():inventory.refresh(section!=='overview'&&data?.pools?.[pool]?[pool]:undefined),{'aria-label':'Refresh',title:'Refresh',class:'zfsm-refresh-button'}),refreshIcon=zfsmCreateIcon('refresh');refreshIcon.classList.add('zfsm-refresh-icon');refreshButton.append(refreshIcon);controls.append(refreshButton);overlayButton=button('',()=>setOverlay(root.dataset.overlay!=='true'),{'data-overlay-toggle':'','aria-pressed':'false',class:'zfsm-overlay-button'});setOverlay(false);controls.prepend(overlayButton);
+    const refreshButton=button('',refreshClicked,{'aria-label':'Refresh',title:'Refresh',class:'zfsm-refresh-button'}),refreshIcon=zfsmCreateIcon('refresh'),refreshLabel=node('span','','zfsm-refresh-label');refreshIcon.classList.add('zfsm-refresh-icon');refreshLabel.hidden=true;refreshButton.append(refreshIcon,refreshLabel);overlayButton=button('',()=>setOverlay(root.dataset.overlay!=='true'),{'data-overlay-toggle':'','aria-pressed':'false',class:'zfsm-overlay-button'});setOverlay(false);controls.prepend(refreshButton,overlayButton);
     function updateCollapseUI(){
         if(!collapseButton)return;
         const on=isCollapsed();
@@ -189,7 +256,9 @@ function zfsmCreateWorkspace(options) {
         collapseButton=button('',()=>setMainCollapsed(!mainCollapsed,true),{'data-collapse-toggle':'','aria-expanded':String(!isCollapsed()),class:'zfsm-collapse-button'});
         controls.append(collapseButton);
     }
-    header.append(collapsedBrand,breadcrumb,controls);
+    const checkHost=node('div',undefined,'zfsm-check'),checkLine=node('span','','zfsm-check-line'),checkHint=node('span','','zfsm-check-hint'),checkAnnouncer=node('div',undefined,'zfsm-sr-only');
+    checkHost.append(checkLine,checkHint);checkAnnouncer.setAttribute('role','status');checkAnnouncer.dataset.checkAnnouncer='';
+    header.append(collapsedBrand,breadcrumb,checkHost,controls,checkAnnouncer);
     const nav=node('nav',undefined,'zfsm-global-nav');nav.setAttribute('aria-label','Plugin sections');const sectionButtons=new Map();
     for(const [key,label] of [['overview','Overview'],['datasets','Datasets'],['protection','Snapshot Policies'],['replication','Replication'],['jobs','Jobs'],['settings','Settings']]){const item=button('',()=>navigate(key),{'data-section':key});item.append(navigationIcon(key),node('span',label,'zfsm-nav-label'));sectionButtons.set(key,item);nav.append(item);}
     sidebar.append(nav);const sidebarNote=node('p','ZFS Director · local management','zfsm-sidebar-note');sidebar.append(sidebarNote);
@@ -307,7 +376,7 @@ function zfsmCreateWorkspace(options) {
         if(section!=='jobs')resetJobsDelete();
         clearTimeout(diagnosticTimer);scrubReview='';
         invalidateForm();disposeSnapshots();disposeExplorer();viewGeneration++;snapshotHost=null;detailBody=null;browserHost=null;jobsHost=null;content.replaceChildren();
-        updateNavigation();if(pool!==statusPool)updateStatus();
+        updateNavigation();if(pool!==statusPool)updateStatus();renderCheck();
         if(section==='datasets'){
             if(!data){content.append(node('p','Click Refresh to load ZFS pools and datasets.','zfsm-notice'));return;}
             if(!Object.keys(data.pools).length){content.append(node('p','No imported ZFS pools.','zfsm-notice'));return;}
@@ -688,7 +757,7 @@ function zfsmCreateWorkspace(options) {
         if(item.node.encryptionroot&&item.node.encryptionroot!=='none'&&item.node.encryptionroot!==item.name){const openRoot=node('div',undefined,'zfsm-action-item');openRoot.append(button('Open encryption root: '+item.node.encryptionroot,()=>{const row=flatten(pool,false).find(r=>r.name===item.node.encryptionroot);if(row)selectRow(row,'actions');}));standard.append(openRoot);}
         if(standard.childElementCount){const section=node('section',undefined,'zfsm-action-section');section.append(node('h3','Actions','zfsm-action-section-title'),standard);bar.append(section);}
         if(destructive.childElementCount){const section=node('section',undefined,'zfsm-action-section zfsm-action-danger-section');section.append(node('h3','Danger zone','zfsm-action-section-title'),node('p','Destructive operations. Review the exact preview before confirming.','zfsm-action-section-note'),destructive);bar.append(section);}
-        host.append(bar);if(failure(pool)){const target=pool,notice=node('div',undefined,'zfsm-notice');notice.append(node('p','Stale data — last successful refresh '+(lastSuccess.get(target)||'unknown')+'. Refresh before making changes.'),button('Refresh inventory',()=>inventory.refresh([target])));host.append(notice);}
+        host.append(bar);if(failure(pool)){const target=pool,notice=node('div',undefined,'zfsm-notice');notice.append(node('p','Stale data — last successful refresh '+(lastSuccess.get(target)||'unknown')+'. Refresh before making changes.'),button('Refresh inventory',()=>startCheck([target])));host.append(notice);}
     }
     function openForm(host,action,ctx,reveal=false){
         const opened={host,action,context:ctx};activeForm=opened;
@@ -1039,6 +1108,7 @@ function zfsmCreateWorkspace(options) {
         }
         // A stored record shown in place of the tree of this page is older than a failed read: its error goes.
         else for(const [name,info] of Object.entries(data.pools))if(info.CheckedAt&&!livePools.has(name))poolErrors.delete(name);
+        if(!info.stored)checkRead(info.pools,complete);
         if(complete){progressMessage='';for(const name of lastChecked.keys())if(!info.checked.has(name))lastChecked.delete(name);for(const [name,time] of info.checked)lastChecked.set(name,time);}
         if(!data.pools[pool]){pool=Object.keys(data.pools)[0]||'';selection=pool;}
         // A link or a saved selection in a pool not read yet waits for its datasets.
@@ -1086,7 +1156,7 @@ function zfsmCreateWorkspace(options) {
         restore();
     }
     function inventoryStarted(names){
-        globalError='';for(const name of names){outrun.delete(name);refreshing.add(name);poolErrors.delete(name);}
+        globalError='';for(const name of names){check?.waiting.delete(name);outrun.delete(name);refreshing.add(name);poolErrors.delete(name);}
         const current=!names.length||names.includes(pool);updateViews(current);if(current)updateStatus();
     }
     function inventoryQueued(names){
@@ -1094,13 +1164,13 @@ function zfsmCreateWorkspace(options) {
         const current=names.includes(pool);updateViews(current);if(current)updateStatus();
     }
     function inventoryFailed(names,message){
-        progressMessage='';if(!names.length)globalError=message;
+        progressMessage='';if(!names.length)globalError=message;for(const name of names)check?.good.delete(name);
         for(const name of names){refreshing.delete(name);livePools.delete(name);poolErrors.set(name,message);}
         for(const name of names.length?names:Object.keys(data&&data.pools||{})){const previous=diagnostics.get(name)||{};diagnostics.set(name,Object.assign({},previous,{pool:name,severity:knownDiagnosticError(previous)?'error':'unknown',stale:true,reasons:[...new Set([...(previous.reasons||[]),'Inventory refresh failed; retained diagnostics may be stale.'])]}));}
         updateViews(!names.length||names.includes(pool));updateStatus();
         if(names.length&&!names.includes(pool))setStatus(names.join(', ')+': '+message,true);
     }
-    const inventory=createZFSMInventoryController({url:options.url,csrf:options.csrf,config,request,isPaused:isCollapsed,spinner:active=>{refreshBusy=Boolean(active);if(!active){for(const name of refreshing){livePools.delete(name);inventory.forget(name);}refreshing.clear();}refreshButton.disabled=active;refreshButton.setAttribute('aria-busy',String(active));refreshButton.title=active?'Refreshing…':'Refresh';},configChanged:next=>{config=next;},started:inventoryStarted,queued:inventoryQueued,failed:inventoryFailed,progress:message=>{progressMessage=message;updateStatus();},render:applyInventory});
+    const inventory=createZFSMInventoryController({url:options.url,csrf:options.csrf,config,request,isPaused:()=>isCollapsed()&&!checking(),spinner:active=>{refreshBusy=Boolean(active);if(!active){for(const name of refreshing){livePools.delete(name);inventory.forget(name);}refreshing.clear();if(checking()){finishCheck();return;}}renderCheck();},configChanged:next=>{config=next;},started:inventoryStarted,queued:inventoryQueued,failed:inventoryFailed,progress:message=>{progressMessage=message;updateStatus();},render:applyInventory});
     function setMainCollapsed(next,persist=true){
         if(!collapsible)return;
         const wasCollapsed=mainCollapsed;
@@ -1113,11 +1183,14 @@ function zfsmCreateWorkspace(options) {
             clearTimeout(jobsTimer);jobsTimer=null;
             clearTimeout(diagnosticTimer);diagnosticTimer=null;
             inventory.pause();
+            // A check the user started goes on, also when it still waits for a running read.
+            if(checking()&&check.waiting.size)inventory.refresh([...check.waiting]);
             protection?.leave();
         }else{
             delete root.dataset.collapsed;
         }
         updateCollapseUI();
+        renderCheck();
         sizeFrame();
         if(wasCollapsed&&!mainCollapsed&&!stopped){
             inventory.load();
@@ -1145,5 +1218,5 @@ function zfsmCreateWorkspace(options) {
         inventory.load();
         if(protection){protectionChecked=true;protection.availability().catch(()=>{protectionButton.hidden=true;replicationButton.hidden=true;});}
     }
-    return {refresh:()=>{if(!isCollapsed())inventory.refresh();},stop:()=>{if(stopped)return;stopped=true;window.removeEventListener('resize',sizeFrame);window.removeEventListener('load',sizeFrame);window.removeEventListener('keydown',overlayKey);document.documentElement.style.overflow='';frameObserver?.disconnect();window.removeEventListener('wheel',modalScrollGuard,true);window.removeEventListener('touchmove',modalScrollGuard,true);protection?.stop();inventory.stop();clearTimeout(expiryTimer);document.removeEventListener('visibilitychange',sweep);clearInterval(ageTimer);document.removeEventListener('visibilitychange',tickAge);for(const type of ['input','change'])root.removeEventListener(type,edited,true);for(const type of ['click','change','keyup'])root.removeEventListener(type,released);clearTimeout(jobsTimer);clearTimeout(diagnosticTimer);invalidateForm();disposeSnapshots();disposeExplorer();themeObserver.disconnect();media.removeEventListener('change',themeListener);for(const controller of controllers)controller.abort();controllers.clear();},getState:()=>({section,tab,pool,selection,layout,theme,collapsed:isCollapsed()})};
+    return {refresh:()=>{if(!isCollapsed())inventory.refresh();},stop:()=>{if(stopped)return;stopped=true;window.removeEventListener('resize',sizeFrame);window.removeEventListener('load',sizeFrame);window.removeEventListener('keydown',overlayKey);document.documentElement.style.overflow='';frameObserver?.disconnect();window.removeEventListener('wheel',modalScrollGuard,true);window.removeEventListener('touchmove',modalScrollGuard,true);protection?.stop();inventory.stop();clearTimeout(expiryTimer);clearInterval(checkTicker);clearTimeout(checkDone);document.removeEventListener('visibilitychange',sweep);clearInterval(ageTimer);document.removeEventListener('visibilitychange',tickAge);for(const type of ['input','change'])root.removeEventListener(type,edited,true);for(const type of ['click','change','keyup'])root.removeEventListener(type,released);clearTimeout(jobsTimer);clearTimeout(diagnosticTimer);invalidateForm();disposeSnapshots();disposeExplorer();themeObserver.disconnect();media.removeEventListener('change',themeListener);for(const controller of controllers)controller.abort();controllers.clear();},getState:()=>({section,tab,pool,selection,layout,theme,collapsed:isCollapsed()})};
 }

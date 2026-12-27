@@ -945,7 +945,38 @@ html:has(#zfsm-workspace dialog[open]), html:has(#zfsm-workspace dialog[open]) b
 #zfsm-workspace .zfsm-subtabs button[aria-pressed="true"] {background:var(--bg-selected);color:var(--text-primary);border-color:transparent}
 #zfsm-workspace button.zfsm-action-icon-button:not(.zfsm-action-label-button) {width:30px;height:30px;min-width:30px;padding:5px}
 #zfsm-workspace button.zfsm-action-icon-button.zfsm-action-label-button {width:auto;height:auto;min-width:0;max-width:100%;padding:0 8px;gap:6px}
-#zfsm-workspace .zfsm-refresh-button {width:30px;min-width:30px;max-width:30px;flex:0 0 30px;padding:var(--space-2);min-height:30px}
+/* The label of a refresh the user started grows to the left into free space: the icon and the other controls stay in place. */
+#zfsm-workspace .zfsm-refresh-button {flex:0 0 auto;flex-direction:row-reverse;flex-wrap:nowrap;gap:var(--space-3);min-width:30px;padding:var(--space-2);min-height:30px}
+#zfsm-workspace .zfsm-refresh-label {font-size:12px;white-space:nowrap;padding-left:var(--space-3)}
+#zfsm-workspace .zfsm-refresh-button[aria-disabled="true"] {cursor:progress}
+#zfsm-workspace .zfsm-refresh-button[aria-disabled="true"]:not([data-manual="true"]) {opacity:.5}
+#zfsm-workspace .zfsm-refresh-button[data-manual="true"],#zfsm-workspace .zfsm-refresh-button[data-manual="true"]:hover:enabled {border-color:var(--accent);color:var(--text-primary)}
+/* Header: a check the user started. Its space is always reserved, so no state changes the size of the header. */
+#zfsm-workspace .zfsm-header {position:relative}
+#zfsm-workspace .zfsm-check {flex:1 1 0;min-width:0;margin-block:-6px;display:flex;flex-direction:column;justify-content:center;text-align:right;font-size:12px;line-height:15px;color:var(--text-muted);overflow-wrap:anywhere}
+#zfsm-workspace .zfsm-check-line {font-variant-numeric:tabular-nums}
+#zfsm-workspace .zfsm-check-hint {font-size:11px;line-height:13px}
+#zfsm-workspace .zfsm-header[data-check="running"] .zfsm-check-line {color:var(--text-primary)}
+#zfsm-workspace .zfsm-header[data-check="done"] .zfsm-check-line {color:var(--success-text)}
+#zfsm-workspace .zfsm-header[data-check="failed"] .zfsm-check-line {color:var(--danger-text)}
+#zfsm-workspace .zfsm-header[data-check="running"]::after {content:'';position:absolute;inset:auto 0 0;height:3px;pointer-events:none;background:linear-gradient(var(--accent),var(--accent)) no-repeat 0 0/30% 100%;animation:zfsm-check-run 1.6s linear infinite}
+@keyframes zfsm-check-run {from{background-position:-43% 0}to{background-position:143% 0}}
+@media(prefers-reduced-motion:reduce){#zfsm-workspace .zfsm-header[data-check="running"]::after{animation:none;background-size:100% 100%}}
+/* No room beside the controls: a row of its own, on a phone the space beside the breadcrumb. */
+@container(max-width:1100px){
+  #zfsm-workspace:not([data-collapsed="true"]) .zfsm-check {order:3;flex:1 0 100%;margin-block:0;flex-direction:row;justify-content:flex-end;gap:var(--space-5);min-height:15px}
+}
+@container(max-width:560px){
+  #zfsm-workspace:not([data-collapsed="true"]) .zfsm-check {order:0;flex:1 1 0;flex-direction:column;justify-content:center;gap:0;min-height:54px}
+  /* One line of controls with the width of the label reserved. */
+  #zfsm-workspace .zfsm-controls {flex-wrap:nowrap}
+  #zfsm-workspace .zfsm-controls .zfsm-refresh-button {flex:0 0 112px;flex-direction:row;justify-content:flex-start;margin-right:auto}
+  #zfsm-workspace:not([data-collapsed="true"]) .zfsm-collapse-button span {display:none}
+  #zfsm-workspace[data-collapsed="true"] .zfsm-collapsed-brand {flex:0 1 auto}
+  #zfsm-workspace .zfsm-refresh-label {padding:0 var(--space-3) 0 0}
+  #zfsm-workspace[data-collapsed="true"] .zfsm-check-hint {display:none}
+  #zfsm-workspace .zfsm-topbar>.zfsm-refresh-status[data-error="true"] {white-space:normal}
+}
 /* === Pilot: Datasets workspace (tree, Overview tab, Actions tab), Snapshot File Manager, Destroy dataset === */
 /* Datasets panes and tree */
 #zfsm-workspace .zfsm-detail {container-type:inline-size;background:var(--bg-subtle);border:var(--border-width) solid var(--border-subtle);border-radius:var(--radius-md);padding:var(--space-7) var(--space-8);min-width:0}

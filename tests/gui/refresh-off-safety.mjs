@@ -18,7 +18,7 @@ async function fresh({cached=false}={}){
  if(cached)await page.addInitScript(project=>localStorage.setItem('zfsm-workspace-preferences-v1',JSON.stringify({pool:'cache',selection:project})),project);
 }
 async function select(name=project){await page.locator('[data-node="'+name+'"]').click();await page.locator('[data-tab=actions]').click();}
-async function settled(){await page.waitForFunction(()=>document.querySelector('.zfsm-refresh-button')?.disabled===false);}
+async function settled(){await page.waitForFunction(()=>document.querySelector('.zfsm-refresh-button')?.getAttribute('aria-busy')==='false');}
 async function record(name,run){try{const detail=await run();results.push({name,status:'PASS',...detail});console.log('PASS '+name);}catch(error){results.push({name,status:'FAIL',error:error.message});console.log('FAIL '+name+': '+error.message);await page.screenshot({path:out+'/failure-'+results.length+'.png'}).catch(()=>{});}}
 try{
  for(const fault of ['401','403','503','network','timeout','invalid JSON','invalid mapping','partial snapshots'])await record('startup and retry: '+fault,async()=>{
