@@ -372,8 +372,8 @@ function zfsmProtectionSweepRuntimeQueue(): void {
     }finally{flock($gate,LOCK_UN);fclose($gate);}
 }
 // The array stopped while a scheduled check waited or ran: nothing is wrong with the policy, so it leaves
-// no record, like a launch at that moment. A check that changed snapshots, or that broke off after Sanoid
-// had started and may have changed them, is always recorded.
+// no record, like a launch at that moment. A check with known snapshot changes is always recorded, and so
+// is one that broke off without a result after Sanoid had started.
 function zfsmProtectionDropUnavailable(array $job,?array $out): bool {
     if($out!==null&&(!in_array($out['outcome']??'',['failed','blocked','recovery_required'],true)||!empty($out['snapshots_created'])||!empty($out['snapshots_pruned'])))return false;
     try{

@@ -41,8 +41,8 @@ function zfsmMonitorWriteState(string $file, array $data): void {
     }
     if (is_file($copy)) @unlink($copy);
 }
-// Damaged state is kept under another name. On a read-only flash it stays where it is: alerts go on, with
-// their state in RAM.
+// Damaged state is kept under another name. When that fails it stays where it is and alerts go on: on
+// a read-only flash with their state in RAM, otherwise the next write replaces it.
 function zfsmMonitorSetAside(string $file, string $retained): void {
     if (@rename($file, $retained)) zfsmAuditSyncDirectory(dirname($file));
     else error_log('ZFS Director: damaged monitor state could not be set aside: '.basename($file));
