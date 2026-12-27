@@ -42,7 +42,7 @@ users:
     shell: /bin/bash
     ssh_authorized_keys: ["$pub"]
 package_update: true
-packages: [zfsutils-linux, sanoid, php-cli, rsync, perl, openssh-server, mbuffer, lzop, pv, acl, attr, python3]
+packages: [zfsutils-linux, sanoid, php-cli, php-xml, rsync, perl, openssh-server, mbuffer, lzop, pv, acl, attr, python3, libvirt-daemon-system, libvirt-clients, qemu-system-arm]
 write_files:
   - path: /etc/zfsm-disposable-vm
     content: "$name: disposable test VM, may be destroyed at any time\n"

@@ -44,7 +44,7 @@ RC1 installation was evaluated in an isolated VM running Unraid 7.3.3 / OpenZFS 
 
 ## Real ZFS stand
 
-A disposable Ubuntu arm64 VM (QEMU with HVF; 26.04 for OpenZFS 2.4.x, 24.04 for 2.2.2) runs the plugin's PHP against real OpenZFS, Sanoid and Syncoid. The one-command way is `tests/real-zfs/vm.sh` below. By hand: in the VM install `zfsutils-linux sanoid php-cli rsync perl openssh-server mbuffer lzop pv acl attr python3`, copy `src` and `tests` there, create the marker `/etc/zfsm-disposable-vm`, then run as root `sh tests/real-zfs/setup.sh`. That script runs, among others, the older pieces:
+A disposable Ubuntu arm64 VM (QEMU with HVF; 26.04 for OpenZFS 2.4.x, 24.04 for 2.2.2) runs the plugin's PHP against real OpenZFS, Sanoid and Syncoid. The one-command way is `tests/real-zfs/vm.sh` below. By hand: in the VM install `zfsutils-linux sanoid php-cli php-xml rsync perl openssh-server mbuffer lzop pv acl attr python3 libvirt-daemon-system libvirt-clients qemu-system-arm`, copy `src` and `tests` there, create the marker `/etc/zfsm-disposable-vm`, then run as root `sh tests/real-zfs/setup.sh`. That script runs, among others, the older pieces:
 
 ```sh
 php tests/native-linux/real-zfs-capture.php > capture.json
