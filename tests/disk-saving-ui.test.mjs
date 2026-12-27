@@ -865,7 +865,7 @@ test('Refresh counts the seconds, explains a sleeping disk after five and ends w
   await release();
   assert.equal(phase(x),'done');assert.equal(line(x),'✓ Checked just now');assert.equal(hint(x),'');assert.equal(label(x),null);assert.equal(announced(x),'Checked just now');
   assert.equal(x.w.document.activeElement,button);assert.deepEqual([...x.intervals.values()].map(t=>t.ms),[60000],'the counter is gone');
-  await fireAfter(x,5000);assert.equal(phase(x),'idle');assert.equal(line(x),'Last checked just now · 20:06');
+  await fireAfter(x,5000);assert.equal(phase(x),'idle');assert.equal(line(x),'Last checked just now · 20:06');assert.equal(announced(x),'');
   await x.click('[data-section=datasets]');assert.equal(line(x),'','Datasets shows the time in its own line');
  }finally{x.close();}
 });
@@ -1000,5 +1000,42 @@ test('the longest texts of the header are reserved outside the text a screen rea
   const reserved=[...x.root.querySelectorAll('.zfsm-check-reserve')];assert.equal(reserved.length,2);
   assert.ok(reserved.every(box=>box.getAttribute('aria-hidden')==='true'&&box.textContent===''));
   assert.deepEqual(reserved.flatMap(box=>[...box.children].map(item=>item.dataset.text)),['Checking pool vault · 00:00','A sleeping hard disk needs up to a minute to spin up. You can keep using the page.','✕ Check failed · showing results from 20:06']);
+ }finally{x.close();}
+});
+test('a request that failed is not a success when no pool was known',async()=>{
+ const x=await overview({ages:{}});try{
+  x.state.fail=true;refreshButton(x).click();await settle();assert.equal(phase(x),'failed');assert.equal(line(x),'✕ Check failed');
+  x.state.fail=false;refreshButton(x).click();await settle();assert.equal(phase(x),'done');
+ }finally{x.close();}
+});
+test('a first check goes on in the collapsed panel when no pool was known',async()=>{
+ const x=await overview({ages:{},collapsible:true});try{
+  x.state.ages.tank=0;let release;const held=new Promise(resolve=>release=resolve);x.state.part=()=>held;refreshButton(x).click();await settle();
+  await x.click('[data-collapse-toggle]');release();await settle();assert.equal(phase(x),'done');
+ }finally{x.close();}
+});
+test('a pool that failed can be read again while the check still reads another one',async()=>{
+ const x=await setup({ssd:0,query:'?pool=vault',ages:{tank:7200,vault:7200}});try{
+  let first,second;x.state.broken={vault:'I/O error'};x.state.hold=new Promise(resolve=>first=resolve);x.byText('Refresh pool').click();await settle();
+  await x.click('[data-pool=tank]');x.byText('Refresh pool').click();await settle();
+  x.state.hold=new Promise(resolve=>second=resolve);first();await settle();assert.deepEqual(x.inventory().at(-1).pools,['tank']);
+  await x.click('[data-pool=vault]');x.byText('Actions').click();await settle();const button=x.byText('Refresh inventory');assert.ok(button);x.state.broken=null;x.state.hold=null;button.click();button.click();await settle();
+  assert.equal(phase(x),'running');second();await settle();
+  assert.deepEqual(x.inventory().slice(-2).map(c=>c.pools),[['tank'],['vault']]);assert.equal(phase(x),'done');
+ }finally{x.close();}
+});
+test('a check ends with its own reads, not with automatic ones queued behind it',async()=>{
+ const x=await setup({ssd:0,query:'?pool=tank'});try{
+  let first,second;x.state.hold=new Promise(resolve=>first=resolve);x.byText('Refresh pool').click();await settle();x.app.refresh();
+  x.state.hold=new Promise(resolve=>second=resolve);first();await settle();
+  assert.equal(phase(x),'done');assert.equal(label(x),null);assert.equal(refreshButton(x).getAttribute('aria-busy'),'true','the automatic read still runs');
+  x.state.fail=true;second();await settle();assert.equal(phase(x),'done');assert.equal(refreshButton(x).getAttribute('aria-busy'),'false');
+ }finally{x.close();}
+});
+test('the error ends as soon as the pool that failed is known to be gone, also when the read then fails',async()=>{
+ const x=await overview();try{
+  x.state.broken={vault:'I/O error'};refreshButton(x).click();await settle();assert.equal(phase(x),'failed');
+  let release;const held=new Promise((_,reject)=>release=reject);held.catch(()=>{});delete x.state.ages.vault;x.state.part=()=>held;x.app.refresh();await settle();assert.equal(phase(x),'idle');
+  release(Error('simulated timeout'));await settle();assert.equal(phase(x),'idle');
  }finally{x.close();}
 });

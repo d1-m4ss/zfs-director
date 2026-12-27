@@ -947,7 +947,10 @@ html:has(#zfsm-workspace dialog[open]), html:has(#zfsm-workspace dialog[open]) b
 #zfsm-workspace button.zfsm-action-icon-button.zfsm-action-label-button {width:auto;height:auto;min-width:0;max-width:100%;padding:0 8px;gap:6px}
 /* The label of a refresh the user started grows to the left into free space: the icon and the other controls stay in place. */
 #zfsm-workspace .zfsm-refresh-button {flex:0 0 auto;flex-direction:row-reverse;flex-wrap:nowrap;gap:var(--space-3);min-width:30px;padding:var(--space-2);min-height:30px}
-#zfsm-workspace .zfsm-refresh-label {font-size:12px;white-space:nowrap;padding-left:var(--space-3)}
+#zfsm-workspace .zfsm-refresh-label {font-size:12px;white-space:nowrap;padding-left:var(--space-3);width:var(--zfsm-label);text-align:right}
+#zfsm-workspace .zfsm-header {--zfsm-label:0px}
+#zfsm-workspace .zfsm-header[data-label="checking"] {--zfsm-label:76px}
+#zfsm-workspace .zfsm-header[data-label="refreshing"] {--zfsm-label:86px}
 #zfsm-workspace .zfsm-refresh-button[aria-disabled="true"] {cursor:progress}
 #zfsm-workspace .zfsm-refresh-button[aria-disabled="true"]:not([data-manual="true"]) {opacity:.5}
 #zfsm-workspace .zfsm-refresh-button[data-manual="true"],#zfsm-workspace .zfsm-refresh-button[data-manual="true"]:hover:enabled {border-color:var(--accent);color:var(--text-primary)}
@@ -965,6 +968,12 @@ html:has(#zfsm-workspace dialog[open]), html:has(#zfsm-workspace dialog[open]) b
 #zfsm-workspace .zfsm-header[data-check="running"]::after {content:'';position:absolute;inset:auto 0 0;height:3px;pointer-events:none;background:linear-gradient(var(--accent),var(--accent)) no-repeat 0 0/30% 100%;animation:zfsm-check-run 1.6s linear infinite}
 @keyframes zfsm-check-run {from{background-position:-43% 0}to{background-position:143% 0}}
 @media(prefers-reduced-motion:reduce){#zfsm-workspace .zfsm-header[data-check="running"]::after{animation:none;background-size:100% 100%}}
+/* Beside the controls the label takes its width from this text: the copies never count on that width.
+   86px is the widest label; 2px is what the button without a label is wider than its icon. */
+@container(min-width:1100.02px){
+  #zfsm-workspace:not([data-collapsed="true"]) .zfsm-check-reserve {padding-left:calc(86px + var(--space-3) - 2px)}
+  #zfsm-workspace:not([data-collapsed="true"]) .zfsm-header:not([data-label="none"]) .zfsm-check-reserve {padding-left:calc(86px - var(--zfsm-label))}
+}
 /* No room beside the controls: a row of its own, on a phone the space beside the breadcrumb. */
 @container(max-width:1100px){
   #zfsm-workspace:not([data-collapsed="true"]) .zfsm-check {order:3;flex:1 0 100%;margin-block:0}
@@ -981,7 +990,7 @@ html:has(#zfsm-workspace dialog[open]), html:has(#zfsm-workspace dialog[open]) b
   #zfsm-workspace .zfsm-controls {flex-wrap:nowrap}
   #zfsm-workspace .zfsm-controls .zfsm-refresh-button {flex:0 0 112px;flex-direction:row;justify-content:flex-start;margin-right:auto}
   #zfsm-workspace .zfsm-collapse-button span {display:none}
-  #zfsm-workspace .zfsm-refresh-label {padding:0 var(--space-3) 0 0}
+  #zfsm-workspace .zfsm-refresh-label {width:auto;padding:0 var(--space-3) 0 0}
   #zfsm-workspace .zfsm-topbar>.zfsm-refresh-status[data-error="true"] {white-space:normal}
 }
 /* === Pilot: Datasets workspace (tree, Overview tab, Actions tab), Snapshot File Manager, Destroy dataset === */

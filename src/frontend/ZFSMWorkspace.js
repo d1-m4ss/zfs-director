@@ -159,11 +159,12 @@ function zfsmCreateWorkspace(options) {
     const checkFailed=()=>checkScope().filter(name=>!check.good.has(name));
     function startCheck(pools){
         if(stopped)return;
-        // A second press for a pool this check still reads asks for nothing new.
-        if(checking()&&pools){pools=pools.filter(name=>!check.names.includes(name)||check.good.has(name));if(!pools.length)return;}
+        // A second press for a pool this check still reads asks for nothing new, unless it already failed.
+        if(checking()&&pools){pools=pools.filter(name=>!check.pending.has(name)||check.bad.has(name));if(!pools.length)return;}
         const names=pools||Object.keys(data?.pools||{});
-        if(checking()){for(const name of names){check.good.delete(name);check.waiting.add(name);}check.names=[...new Set([...check.names,...names])];}
-        else check={phase:'running',all:!pools,names,started:Date.now(),good:new Set(),waiting:new Set(names)};
+        if(checking()){for(const name of names){check.good.delete(name);check.bad.delete(name);check.waiting.add(name);check.pending.add(name);}check.names=[...new Set([...check.names,...names])];}
+        // waiting: its read did not start; pending: it did not end; bad: it failed; lost: the list of pools was not read.
+        else check={phase:'running',all:!pools,names,started:Date.now(),good:new Set(),bad:new Set(),waiting:new Set(names),pending:new Set(names),lost:false};
         clearTimeout(checkDone);clearInterval(checkTicker);checkTicker=setInterval(renderCheck,1000);
         renderCheck();checkAnnouncer.textContent=checkTarget();
         return inventory.refresh(pools);
@@ -173,15 +174,22 @@ function zfsmCreateWorkspace(options) {
         if(!check)return;
         // A check of every pool includes the pools the page learns about from its answer.
         if(checking()&&check.all)check.names=[...new Set([...check.names,...names])];
-        for(const name of names)if(data.errors?.[name]){if(checking())check.good.delete(name);}else if(complete&&data.pools[name])check.good.add(name);
+        for(const name of names)if(data.errors?.[name]){if(checking()){check.good.delete(name);if(!check.waiting.has(name))check.bad.add(name);}}else if(complete&&data.pools[name]){check.good.add(name);check.bad.delete(name);}
         // A later automatic read of everything that failed, or its export, makes the error untrue.
-        if(complete&&check.phase==='failed'&&!checkFailed().length){check.phase='idle';checkAnnouncer.textContent='';}
+        if(names.length)check.lost=false;
+        if(check.phase==='failed'&&!check.lost&&!checkFailed().length){check.phase='idle';checkAnnouncer.textContent='';}
         renderCheck();
+    }
+    // The reads of these pools ended. The check does not wait for automatic reads queued after its own.
+    function checkSettled(names){
+        if(!checking())return;
+        for(const name of names)if(!check.waiting.has(name))check.pending.delete(name);
+        if(!check.pending.size)finishCheck();
     }
     function finishCheck(){
         clearInterval(checkTicker);
-        check.phase=!data||checkFailed().length||!check.all&&!checkScope().length?'failed':'done';
-        if(check.phase==='done')checkDone=setTimeout(()=>{check.phase='idle';renderCheck();},CHECK_DONE);
+        check.phase=!data||check.lost||checkFailed().length||!check.all&&!checkScope().length?'failed':'done';
+        if(check.phase==='done')checkDone=setTimeout(()=>{check.phase='idle';checkAnnouncer.textContent='';renderCheck();},CHECK_DONE);
         renderCheck();checkAnnouncer.textContent=check.phase==='done'?'Checked just now':checkError();
     }
     function checkTarget(){return check.names.length===1?'Checking pool '+check.names[0]:check.names.length?'Checking '+check.names.length+' pools':'Checking pools';}
@@ -193,9 +201,10 @@ function zfsmCreateWorkspace(options) {
     }
     function failedText(names){const from=oldestCheck(names);return 'Check failed'+(from?' · showing results from '+(Date.now()-from<86400000?clock:date)(new Date(from)):'');}
     // Invisible copies of the longest texts keep their space, so no state changes the height of the header.
+    // They never get shorter: the time of an older result is longer than that of the check that replaces it.
     function reserveCheck(){
         const names=Object.keys(data?.pools||{}),longest=names.reduce((a,b)=>b.length>a.length?b:a,'');
-        for(const [item,text]of [[reserveLine,'Checking pool '+longest+' · 00:00'],[reserveError,'✕ '+failedText(names)]])if(item.dataset.text!==text)item.dataset.text=text;
+        for(const [item,text]of [[reserveLine,'Checking pool '+longest+' · 00:00'],[reserveError,'✕ '+failedText(names)]])if(text.length>(item.dataset.text||'').length)item.dataset.text=text;
     }
     function renderCheck(){
         const phase=check?.phase,running=phase==='running',elapsed=running?Math.max(0,Math.floor((Date.now()-check.started)/1000)):0;
@@ -212,7 +221,7 @@ function zfsmCreateWorkspace(options) {
         header.dataset.check=phase||'none';
         if(checkLine.textContent!==text)checkLine.textContent=text;checkLine.title=title;checkHint.textContent=hint;
         const refreshed=sectionRefresh?.section===section,label=running?'Checking…':refreshed?'Refreshing…':'';
-        refreshLabel.textContent=label;refreshLabel.hidden=!label;refreshButton.setAttribute('aria-label',label||'Refresh');
+        header.dataset.label=running?'checking':refreshed?'refreshing':'none';refreshLabel.textContent=label;refreshLabel.hidden=!label;refreshButton.setAttribute('aria-label',label||'Refresh');
         refreshButton.dataset.manual=String(Boolean(label));refreshButton.title=label||(refreshBusy?'Refreshing…':'Refresh');
         // Not disabled: the button would lose keyboard focus.
         const busy=refreshBusy||refreshed||running;refreshButton.setAttribute('aria-busy',String(busy));refreshButton.setAttribute('aria-disabled',String(busy));
@@ -1125,7 +1134,7 @@ function zfsmCreateWorkspace(options) {
         // A stored record shown in place of the tree of this page is older than a failed read: its error goes.
         else for(const [name,info] of Object.entries(data.pools))if(info.CheckedAt&&!livePools.has(name))poolErrors.delete(name);
         checkRead(info.stored?[]:info.pools,complete);
-        if(complete){progressMessage='';for(const name of lastChecked.keys())if(!info.checked.has(name))lastChecked.delete(name);for(const [name,time] of info.checked)lastChecked.set(name,time);}
+        if(complete){progressMessage='';for(const name of lastChecked.keys())if(!info.checked.has(name))lastChecked.delete(name);for(const [name,time] of info.checked)lastChecked.set(name,time);if(!info.stored)checkSettled(info.pools);}
         if(!data.pools[pool]){pool=Object.keys(data.pools)[0]||'';selection=pool;}
         // A link or a saved selection in a pool not read yet waits for its datasets.
         if(pool&&!selected()&&!(unchecked(pool)&&!selectionIdentity&&selection.startsWith(pool+'/')))selection=pool;
@@ -1180,13 +1189,15 @@ function zfsmCreateWorkspace(options) {
         const current=names.includes(pool);updateViews(current);if(current)updateStatus();
     }
     function inventoryFailed(names,message){
-        progressMessage='';if(!names.length)globalError=message;if(checking())for(const name of names)check.good.delete(name);
+        progressMessage='';if(!names.length)globalError=message;if(checking())for(const name of names){check.good.delete(name);if(!check.waiting.has(name))check.bad.add(name);}
         for(const name of names){refreshing.delete(name);livePools.delete(name);poolErrors.set(name,message);}
         for(const name of names.length?names:Object.keys(data&&data.pools||{})){const previous=diagnostics.get(name)||{};diagnostics.set(name,Object.assign({},previous,{pool:name,severity:knownDiagnosticError(previous)?'error':'unknown',stale:true,reasons:[...new Set([...(previous.reasons||[]),'Inventory refresh failed; retained diagnostics may be stale.'])]}));}
         updateViews(!names.length||names.includes(pool));updateStatus();
         if(names.length&&!names.includes(pool))setStatus(names.join(', ')+': '+message,true);
+        if(checking()&&!names.length&&!check.pending.size)check.lost=true;
+        checkSettled(names);
     }
-    const inventory=createZFSMInventoryController({url:options.url,csrf:options.csrf,config,request,isPaused:isCollapsed,wanted:pools=>checking()&&(!pools||!check.names.length||pools.some(name=>check.names.includes(name)&&!check.waiting.has(name))),spinner:active=>{refreshBusy=Boolean(active);if(!active){for(const name of refreshing){livePools.delete(name);inventory.forget(name);}refreshing.clear();if(checking()){finishCheck();return;}}renderCheck();},configChanged:next=>{config=next;},started:inventoryStarted,queued:inventoryQueued,failed:inventoryFailed,progress:message=>{progressMessage=message;updateStatus();},render:applyInventory});
+    const inventory=createZFSMInventoryController({url:options.url,csrf:options.csrf,config,request,isPaused:isCollapsed,wanted:pools=>checking()&&(!pools?.length||pools.some(name=>check.names.includes(name)&&!check.waiting.has(name))),spinner:active=>{refreshBusy=Boolean(active);if(!active){for(const name of refreshing){livePools.delete(name);inventory.forget(name);}refreshing.clear();if(checking()){finishCheck();return;}}renderCheck();},configChanged:next=>{config=next;},started:inventoryStarted,queued:inventoryQueued,failed:inventoryFailed,progress:message=>{progressMessage=message;updateStatus();},render:applyInventory});
     function setMainCollapsed(next,persist=true){
         if(!collapsible)return;
         const wasCollapsed=mainCollapsed;
