@@ -46,7 +46,7 @@ function zfsmCreateWorkspace(options) {
     const inventoryJobs=new Map();
     let stopped=false,config=Object.assign({},options.config),data=null,lastInventory=null,section='datasets',tab='overview',pool='',selection='';
     let layout='tree',theme='auto',viewGeneration=0,activeForm=null,snapshotHost=null,snapshotFocus=null,detailBody=null,browserHost=null,detailHeading=null;
-    let jobsPage=1,jobsPageSize=10,jobsFilter='all',jobsType='all',jobsSort='newest',jobsView='all',jobsEverything=false,jobsNotice='',jobsDeleteError='',jobsVisibilityBusy=false;const jobsExpanded=new Set(),jobsDiagnosticsExpanded=new Set();let jobs={jobs:[],worker_running:false},jobsError='',jobsBusy=false,jobsPending=false,jobsScope='',jobsTimer=null,jobsHost=null;
+    let jobsPage=1,jobsPageSize=10,jobsFilter='all',jobsType='all',jobsSort='newest',jobsView='all',jobsEverything=false,jobsNotice='',jobsDeleteError='',jobsVisibilityBusy=false;const jobsExpanded=new Set(),jobsDiagnosticsExpanded=new Set();let jobs={jobs:[],worker_running:false},jobsError='',jobsBusy=false,jobsPending=false,jobsWaiting=[],jobsScope='',jobsTimer=null,jobsHost=null;
     let diagnosticBusy=false,diagnosticPending=false,datasetTab='overview',showRecoveryFiles=false,explorer=null,explorerDialog=null,actionDialog=null;
     // Freshness is per pool: only a complete live result read in this page allows changes.
     const livePools=new Set(),refreshing=new Set(),poolErrors=new Map(),lastSuccess=new Map(),lastChecked=new Map(),generations=new Map(),metadata=new Map();
@@ -151,29 +151,36 @@ function zfsmCreateWorkspace(options) {
     // A check the user started (Refresh, Refresh pool, Refresh inventory) is reported in the header, which
     // no redraw, section or collapse replaces. Automatic reads only spin the icon.
     // phase: running → done (five seconds) → idle, or failed until a later read covers what failed.
-    const CHECK_DONE=5000,SPIN_UP=5000;let check=null,checkTicker=null,checkDone=null,sectionRefresh=false;
+    const CHECK_DONE=5000,SPIN_UP=5000;let check=null,checkTicker=null,checkDone=null,sectionRefresh=null;
+    const HINT='A sleeping hard disk needs up to a minute to spin up. You can keep using the page.';
     const checking=()=>check?.phase==='running';
-    // A pool that is gone was not read and did not fail. Without any inventory there are no names yet.
+    // A pool that is gone did not fail. Without any inventory there are no names yet.
     const checkScope=()=>check.names.length?check.names.filter(name=>data?.pools?.[name]):Object.keys(data?.pools||{});
     const checkFailed=()=>checkScope().filter(name=>!check.good.has(name));
     function startCheck(pools){
+        if(stopped)return;
+        // A second press for a pool this check still reads asks for nothing new.
+        if(checking()&&pools){pools=pools.filter(name=>!check.names.includes(name)||check.good.has(name));if(!pools.length)return;}
         const names=pools||Object.keys(data?.pools||{});
         if(checking()){for(const name of names){check.good.delete(name);check.waiting.add(name);}check.names=[...new Set([...check.names,...names])];}
-        else check={phase:'running',names,started:Date.now(),good:new Set(),waiting:new Set(names)};
+        else check={phase:'running',all:!pools,names,started:Date.now(),good:new Set(),waiting:new Set(names)};
         clearTimeout(checkDone);clearInterval(checkTicker);checkTicker=setInterval(renderCheck,1000);
         renderCheck();checkAnnouncer.textContent=checkTarget();
         return inventory.refresh(pools);
     }
+    // names: the pools a live answer was about, none for a stored one. After the check only good news counts.
     function checkRead(names,complete){
         if(!check)return;
-        for(const name of names)if(complete&&data.pools[name]&&!data.errors?.[name])check.good.add(name);else check.good.delete(name);
-        // A later automatic read of everything that failed makes the error untrue.
-        if(complete&&check.phase==='failed'&&!checkFailed().length)check.phase='idle';
+        // A check of every pool includes the pools the page learns about from its answer.
+        if(checking()&&check.all)check.names=[...new Set([...check.names,...names])];
+        for(const name of names)if(data.errors?.[name]){if(checking())check.good.delete(name);}else if(complete&&data.pools[name])check.good.add(name);
+        // A later automatic read of everything that failed, or its export, makes the error untrue.
+        if(complete&&check.phase==='failed'&&!checkFailed().length){check.phase='idle';checkAnnouncer.textContent='';}
         renderCheck();
     }
     function finishCheck(){
         clearInterval(checkTicker);
-        check.phase=!data||checkFailed().length?'failed':'done';
+        check.phase=!data||checkFailed().length||!check.all&&!checkScope().length?'failed':'done';
         if(check.phase==='done')checkDone=setTimeout(()=>{check.phase='idle';renderCheck();},CHECK_DONE);
         renderCheck();checkAnnouncer.textContent=check.phase==='done'?'Checked just now':checkError();
     }
@@ -182,8 +189,13 @@ function zfsmCreateWorkspace(options) {
     function checkError(){
         const all=checkScope(),failed=checkFailed();
         if(failed.length&&failed.length<all.length)return failed.length+' of '+all.length+' pools could not be checked';
-        const from=oldestCheck(failed);
-        return 'Check failed'+(from?' · showing results from '+(Date.now()-from<86400000?clock:date)(new Date(from)):'');
+        return failedText(failed);
+    }
+    function failedText(names){const from=oldestCheck(names);return 'Check failed'+(from?' · showing results from '+(Date.now()-from<86400000?clock:date)(new Date(from)):'');}
+    // Invisible copies of the longest texts keep their space, so no state changes the height of the header.
+    function reserveCheck(){
+        const names=Object.keys(data?.pools||{}),longest=names.reduce((a,b)=>b.length>a.length?b:a,'');
+        for(const [item,text]of [[reserveLine,'Checking pool '+longest+' · 00:00'],[reserveError,'✕ '+failedText(names)]])if(item.dataset.text!==text)item.dataset.text=text;
     }
     function renderCheck(){
         const phase=check?.phase,running=phase==='running',elapsed=running?Math.max(0,Math.floor((Date.now()-check.started)/1000)):0;
@@ -191,27 +203,29 @@ function zfsmCreateWorkspace(options) {
         if(running){
             text=checkTarget()+' · '+Math.floor(elapsed/60)+':'+String(elapsed%60).padStart(2,'0');
             // An unknown disk type counts as a hard disk.
-            if(elapsed*1000>=SPIN_UP&&(!check.names.length||check.names.some(name=>data?.pools?.[name]?.Media!=='ssd')))hint='A sleeping hard disk needs up to a minute to spin up. You can keep using the page.';
+            if(elapsed*1000>=SPIN_UP&&(!check.names.length||check.names.some(name=>data?.pools?.[name]?.Media!=='ssd')))hint=HINT;
         }else if(phase==='done')text='✓ Checked just now';
         else if(phase==='failed')text='✕ '+checkError();
         // Datasets has its own line with the time of the selected pool; the other sections show no pool data.
-        else if(phase==='idle'&&(section==='overview'||isCollapsed())){const from=oldestCheck(checkScope());if(from){text=checkedText(from);title='Last refresh at '+date(new Date(from));}}
+        // Overview is about every pool, so its time is that of the oldest check.
+        else if(phase==='idle'&&(section==='overview'||isCollapsed())){const names=section==='overview'?Object.keys(data?.pools||{}):checkScope(),from=names.every(name=>lastChecked.get(name))?oldestCheck(names):0;if(from){text=checkedText(from);title='Last refresh at '+date(new Date(from));}}
         header.dataset.check=phase||'none';
         if(checkLine.textContent!==text)checkLine.textContent=text;checkLine.title=title;checkHint.textContent=hint;
-        const label=running?'Checking…':sectionRefresh?'Refreshing…':'';
+        const refreshed=sectionRefresh?.section===section,label=running?'Checking…':refreshed?'Refreshing…':'';
         refreshLabel.textContent=label;refreshLabel.hidden=!label;refreshButton.setAttribute('aria-label',label||'Refresh');
         refreshButton.dataset.manual=String(Boolean(label));refreshButton.title=label||(refreshBusy?'Refreshing…':'Refresh');
         // Not disabled: the button would lose keyboard focus.
-        const busy=refreshBusy||sectionRefresh||running;refreshButton.setAttribute('aria-busy',String(busy));refreshButton.setAttribute('aria-disabled',String(busy));
+        const busy=refreshBusy||refreshed||running;refreshButton.setAttribute('aria-busy',String(busy));refreshButton.setAttribute('aria-disabled',String(busy));
+        reserveCheck();
     }
     async function refreshSection(run){
-        sectionRefresh=true;renderCheck();
-        try{await run();}finally{sectionRefresh=false;if(!stopped)renderCheck();}
+        const mine=sectionRefresh={section};renderCheck();
+        try{await run();}finally{if(sectionRefresh===mine){sectionRefresh=null;if(!stopped)renderCheck();}}
     }
     function refreshClicked(){
-        if(refreshBusy||sectionRefresh||checking())return;
+        if(stopped||refreshBusy||sectionRefresh?.section===section||checking())return;
         if(protectionSection()&&protection||section==='settings')refreshSection(()=>protection?.refresh());
-        else if(section==='jobs')refreshSection(loadJobs);
+        else if(section==='jobs')refreshSection(()=>{const done=new Promise(resolve=>jobsWaiting.push(resolve));loadJobs();return done;});
         else startCheck(section!=='overview'&&data?.pools?.[pool]?[pool]:undefined);
     }
     function renderStoredNotice(){
@@ -257,7 +271,9 @@ function zfsmCreateWorkspace(options) {
         controls.append(collapseButton);
     }
     const checkHost=node('div',undefined,'zfsm-check'),checkLine=node('span','','zfsm-check-line'),checkHint=node('span','','zfsm-check-hint'),checkAnnouncer=node('div',undefined,'zfsm-sr-only');
-    checkHost.append(checkLine,checkHint);checkAnnouncer.setAttribute('role','status');checkAnnouncer.dataset.checkAnnouncer='';
+    const reserveLine=node('span',undefined,'zfsm-check-line'),reserveHint=node('span',undefined,'zfsm-check-hint'),reserveError=node('span',undefined,'zfsm-check-line');reserveHint.dataset.text=HINT;
+    for(const [items,cls]of [[[checkLine,checkHint],'zfsm-check-text'],[[reserveLine,reserveHint],'zfsm-check-text zfsm-check-reserve'],[[reserveError],'zfsm-check-text zfsm-check-reserve']]){const box=node('div',undefined,cls);if(items[0]!==checkLine)box.setAttribute('aria-hidden','true');box.append(...items);checkHost.append(box);}
+    checkAnnouncer.setAttribute('role','status');checkAnnouncer.dataset.checkAnnouncer='';
     header.append(collapsedBrand,breadcrumb,checkHost,controls,checkAnnouncer);
     const nav=node('nav',undefined,'zfsm-global-nav');nav.setAttribute('aria-label','Plugin sections');const sectionButtons=new Map();
     for(const [key,label] of [['overview','Overview'],['datasets','Datasets'],['protection','Snapshot Policies'],['replication','Replication'],['jobs','Jobs'],['settings','Settings']]){const item=button('',()=>navigate(key),{'data-section':key});item.append(navigationIcon(key),node('span',label,'zfsm-nav-label'));sectionButtons.set(key,item);nav.append(item);}
@@ -927,7 +943,7 @@ function zfsmCreateWorkspace(options) {
         if(changed&&section==='datasets'&&!activeForm)renderSection();
     }
     async function loadJobs(){
-        if(stopped||isCollapsed())return;if(jobsBusy){jobsPending=true;return;}jobsBusy=true;clearTimeout(jobsTimer);
+        if(stopped||isCollapsed()){jobsWaiting.splice(0).forEach(done=>done());return;}if(jobsBusy){jobsPending=true;return;}jobsBusy=true;clearTimeout(jobsTimer);
         const fields=jobRequestFields(),scope=JSON.stringify(fields),tracked=[...inventoryJobs.keys()],verifying=resumeStep==='verify';
         try{
             const answer=await request(fields);if(stopped||isCollapsed())return;
@@ -953,7 +969,7 @@ function zfsmCreateWorkspace(options) {
             if(verifying)resumeStep='';if(!servicesPaused())resumeError='';
         }
         catch(error){if(scope!==JSON.stringify(jobRequestFields()))jobsPending=true;else{jobsError='Job status unavailable. Retained results may be stale: '+error.message;if(verifying)resumeStep='';}}
-        finally{jobsBusy=false;if(!stopped){if(!jobsError)renderOperation(jobs.operation);const running=Number(jobs.counts?.active)||0;sectionButtons.get('jobs').querySelector('.zfsm-nav-label').textContent='Jobs'+(running>0?' · '+running:'');const restore=keepServiceFocus();renderJobs();if(section==='overview')renderSection();restore();if(activeForm&&['cancelconversion','resumeconversion','cancelrestore'].includes(activeForm.action))forms.render(activeForm.host,activeForm.action,activeForm.context);explorer?.updateJobs?.(jobs.jobs);if(isCollapsed()){jobsPending=false;}else if(jobsPending){jobsPending=false;loadJobs();}else jobsTimer=setTimeout(loadJobs,2500);}}
+        finally{jobsBusy=false;if(!jobsPending||stopped||isCollapsed())jobsWaiting.splice(0).forEach(done=>done());if(!stopped){if(!jobsError)renderOperation(jobs.operation);const running=Number(jobs.counts?.active)||0;sectionButtons.get('jobs').querySelector('.zfsm-nav-label').textContent='Jobs'+(running>0?' · '+running:'');const restore=keepServiceFocus();renderJobs();if(section==='overview')renderSection();restore();if(activeForm&&['cancelconversion','resumeconversion','cancelrestore'].includes(activeForm.action))forms.render(activeForm.host,activeForm.action,activeForm.context);explorer?.updateJobs?.(jobs.jobs);if(isCollapsed()){jobsPending=false;}else if(jobsPending){jobsPending=false;loadJobs();}else jobsTimer=setTimeout(loadJobs,2500);}}
     }
     // JOBS-003: a card says what the process was, where it went and how it ended, in words.
     const protectionStages={queued:'Waiting',inspecting:'Checking',transferring:'Sending data',finished:'Finished',cancelled:'Cancelled'};
@@ -1108,7 +1124,7 @@ function zfsmCreateWorkspace(options) {
         }
         // A stored record shown in place of the tree of this page is older than a failed read: its error goes.
         else for(const [name,info] of Object.entries(data.pools))if(info.CheckedAt&&!livePools.has(name))poolErrors.delete(name);
-        if(!info.stored)checkRead(info.pools,complete);
+        checkRead(info.stored?[]:info.pools,complete);
         if(complete){progressMessage='';for(const name of lastChecked.keys())if(!info.checked.has(name))lastChecked.delete(name);for(const [name,time] of info.checked)lastChecked.set(name,time);}
         if(!data.pools[pool]){pool=Object.keys(data.pools)[0]||'';selection=pool;}
         // A link or a saved selection in a pool not read yet waits for its datasets.
@@ -1164,13 +1180,13 @@ function zfsmCreateWorkspace(options) {
         const current=names.includes(pool);updateViews(current);if(current)updateStatus();
     }
     function inventoryFailed(names,message){
-        progressMessage='';if(!names.length)globalError=message;for(const name of names)check?.good.delete(name);
+        progressMessage='';if(!names.length)globalError=message;if(checking())for(const name of names)check.good.delete(name);
         for(const name of names){refreshing.delete(name);livePools.delete(name);poolErrors.set(name,message);}
         for(const name of names.length?names:Object.keys(data&&data.pools||{})){const previous=diagnostics.get(name)||{};diagnostics.set(name,Object.assign({},previous,{pool:name,severity:knownDiagnosticError(previous)?'error':'unknown',stale:true,reasons:[...new Set([...(previous.reasons||[]),'Inventory refresh failed; retained diagnostics may be stale.'])]}));}
         updateViews(!names.length||names.includes(pool));updateStatus();
         if(names.length&&!names.includes(pool))setStatus(names.join(', ')+': '+message,true);
     }
-    const inventory=createZFSMInventoryController({url:options.url,csrf:options.csrf,config,request,isPaused:()=>isCollapsed()&&!checking(),spinner:active=>{refreshBusy=Boolean(active);if(!active){for(const name of refreshing){livePools.delete(name);inventory.forget(name);}refreshing.clear();if(checking()){finishCheck();return;}}renderCheck();},configChanged:next=>{config=next;},started:inventoryStarted,queued:inventoryQueued,failed:inventoryFailed,progress:message=>{progressMessage=message;updateStatus();},render:applyInventory});
+    const inventory=createZFSMInventoryController({url:options.url,csrf:options.csrf,config,request,isPaused:isCollapsed,wanted:pools=>checking()&&(!pools||!check.names.length||pools.some(name=>check.names.includes(name)&&!check.waiting.has(name))),spinner:active=>{refreshBusy=Boolean(active);if(!active){for(const name of refreshing){livePools.delete(name);inventory.forget(name);}refreshing.clear();if(checking()){finishCheck();return;}}renderCheck();},configChanged:next=>{config=next;},started:inventoryStarted,queued:inventoryQueued,failed:inventoryFailed,progress:message=>{progressMessage=message;updateStatus();},render:applyInventory});
     function setMainCollapsed(next,persist=true){
         if(!collapsible)return;
         const wasCollapsed=mainCollapsed;
@@ -1182,9 +1198,8 @@ function zfsmCreateWorkspace(options) {
             root.dataset.collapsed='true';
             clearTimeout(jobsTimer);jobsTimer=null;
             clearTimeout(diagnosticTimer);diagnosticTimer=null;
-            inventory.pause();
             // A check the user started goes on, also when it still waits for a running read.
-            if(checking()&&check.waiting.size)inventory.refresh([...check.waiting]);
+            inventory.pause(checking()?[...check.waiting]:[]);
             protection?.leave();
         }else{
             delete root.dataset.collapsed;

@@ -46,6 +46,7 @@ async function setup({hdd=0,ssd=30,ages={tank:5000,vault:7200},query='?pool=vaul
   }
   if(fields.cmd==='inventorysnapshots'&&state.part){await state.part(fields.pool);return {op:'getAll',now:NOW,data:answer([fields.pool],false)};}
   if(fields.cmd==='pooldiagnostics')throw Error('unavailable');
+  if(fields.cmd==='conversionjobs'&&state.jobsHold)await state.jobsHold;
   if(fields.cmd==='conversionjobs')return {jobs:structuredClone(jobs),worker_running:true,counts:{active:jobs.filter(j=>['queued','running'].includes(j.state)).length}};
   if(fields.cmd==='getdatasetproperties'){const pool=fields.zdataset.split('/')[0];return {...tree(pool,state.guids[pool]),_sources:{}};}
   if(answers[fields.cmd])return answers[fields.cmd](fields);
@@ -934,4 +935,70 @@ test('stopping the page during a check removes its timers',async()=>{
  const x=await overview();const release=holdReads(x);refreshButton(x).click();await settle();
  assert.ok([...x.intervals.values()].some(t=>t.ms===1000));x.app.stop();assert.equal(x.intervals.size,0);
  await release();assert.equal(x.intervals.size,0);assert.ok(![...x.timers.values()].some(t=>t.ms===5000));x.w.close();
+});
+test('a check of every pool includes a pool the page did not know yet',async()=>{
+ const x=await overview();try{
+  x.state.ages.extra=0;x.state.guids.extra='4';x.state.broken={extra:'I/O error'};refreshButton(x).click();await settle();
+  assert.equal(phase(x),'failed');assert.equal(line(x),'✕ 1 of 3 pools could not be checked');
+ }finally{x.close();}
+});
+test('the error of a check ends when the pool that failed is exported, and leaves the screen reader text',async()=>{
+ const x=await overview({collapsible:true});try{
+  x.state.broken={vault:'I/O error'};refreshButton(x).click();await settle();assert.equal(line(x),'✕ 1 of 2 pools could not be checked');assert.equal(announced(x),'1 of 2 pools could not be checked');
+  delete x.state.ages.vault;await x.click('[data-collapse-toggle]');await x.click('[data-collapse-toggle]');
+  assert.equal(phase(x),'idle');assert.match(line(x),/^Last checked/);assert.equal(announced(x),'');
+ }finally{x.close();}
+});
+test('an automatic read neither changes nor extends the error of a check while it runs or fails',async()=>{
+ const x=await overview();try{
+  x.state.broken={vault:'I/O error'};refreshButton(x).click();await settle();const text='✕ 1 of 2 pools could not be checked';assert.equal(line(x),text);
+  let release;const held=new Promise(resolve=>release=resolve);x.state.part=()=>held;x.app.refresh();await settle();assert.equal(line(x),text,'the snapshots are still being read');
+  release();await settle();assert.equal(line(x),text);x.state.part=null;x.state.fail=true;x.app.refresh();await settle();assert.equal(line(x),text);
+ }finally{x.close();}
+});
+test('a refresh that hangs in one section does not block Refresh in another',async()=>{
+ const x=await setup({ssd:0,query:'?section=jobs'});try{
+  let release;const held=new Promise(resolve=>release=resolve);x.state.jobsHold=held;refreshButton(x).click();await settle();assert.equal(label(x),'Refreshing…');
+  await x.click('[data-section=overview]');assert.equal(label(x),null);refreshButton(x).click();await settle();assert.equal(phase(x),'done');
+  await x.click('[data-section=jobs]');assert.equal(label(x),'Refreshing…');x.state.jobsHold=null;release();await settle();assert.equal(label(x),null);
+ }finally{x.close();}
+});
+test('Refresh on Jobs during a running poll says Refreshing… until the read it asked for ends',async()=>{
+ const x=await setup({ssd:0,query:'?section=jobs'});try{
+  const count=()=>x.calls.filter(c=>c.cmd==='conversionjobs').length;let release;x.state.jobsHold=new Promise(resolve=>release=resolve);
+  await fireAfter(x,2500);const before=count();refreshButton(x).click();await settle();assert.equal(label(x),'Refreshing…');assert.equal(count(),before);
+  const first=release;x.state.jobsHold=new Promise(resolve=>release=resolve);first();await settle();assert.equal(count(),before+1);assert.equal(label(x),'Refreshing…','the poll that already ran is not the answer');
+  x.state.jobsHold=null;release();await settle();assert.equal(label(x),null);
+ }finally{x.close();}
+});
+test('Overview shows the time of the pool checked longest ago',async()=>{
+ const x=await setup({ssd:0,query:'?pool=tank'});try{
+  x.byText('Refresh pool').click();await settle();assert.equal(phase(x),'done');await fireAfter(x,5000);await x.click('[data-section=overview]');
+  assert.match(line(x),/^Last checked 2 h/);
+ }finally{x.close();}
+});
+test('a second press for a pool that is being checked reads it once',async()=>{
+ const x=await setup({ssd:0,query:'?pool=vault'});try{
+  const release=holdReads(x),before=x.inventory().length,button=x.byText('Refresh pool');button.click();button.click();await settle();await release();
+  assert.equal(x.inventory().length,before+1);assert.equal(phase(x),'done');
+ }finally{x.close();}
+});
+test('a check that goes on in the collapsed panel starts no automatic read',async()=>{
+ const x=await setup({ssd:30,query:'?pool=vault',collapsible:true});try{
+  const release=holdReads(x);x.byText('Refresh pool').click();await settle();await x.click('[data-collapse-toggle]');const before=x.inventory().length;
+  await x.later(31000);await fireAfter(x,30000);await release();await fireAfter(x,30000);
+  assert.equal(phase(x),'done');assert.equal(x.inventory().length,before);
+ }finally{x.close();}
+});
+test('a check of a pool that is gone is not a success',async()=>{
+ const x=await setup({ssd:0,query:'?pool=vault'});try{
+  delete x.state.ages.vault;x.byText('Refresh pool').click();await settle();assert.equal(phase(x),'failed');assert.equal(line(x),'✕ Check failed');
+ }finally{x.close();}
+});
+test('the longest texts of the header are reserved outside the text a screen reader gets',async()=>{
+ const x=await overview();try{
+  const reserved=[...x.root.querySelectorAll('.zfsm-check-reserve')];assert.equal(reserved.length,2);
+  assert.ok(reserved.every(box=>box.getAttribute('aria-hidden')==='true'&&box.textContent===''));
+  assert.deepEqual(reserved.flatMap(box=>[...box.children].map(item=>item.dataset.text)),['Checking pool vault · 00:00','A sleeping hard disk needs up to a minute to spin up. You can keep using the page.','✕ Check failed · showing results from 20:06']);
+ }finally{x.close();}
 });

@@ -15,6 +15,8 @@ function createZFSMInventoryController(options) {
     // Browser time of the last check of each pool, of the last attempt, and pools read live in this page.
     const checked = new Map(), attempted = new Map(), live = new Set();
     const isPaused = typeof options.isPaused === 'function' ? options.isPaused : () => false;
+    // A read of these pools goes on in a paused page; without an argument: any read does.
+    const wanted = typeof options.wanted === 'function' ? options.wanted : () => false;
     const groups = ['hdd', 'ssd'];
     // An unknown disk type counts as a hard disk.
     const group = name => inventory.pools[name]?.Media === 'ssd' ? 'ssd' : 'hdd';
@@ -102,7 +104,7 @@ function createZFSMInventoryController(options) {
 
     function finish() {
         busy = false;
-        if (queue.length && !stopped && !isPaused()) { next(); return; }
+        if (queue.length && !stopped && (!isPaused() || wanted())) { next(); return; }
         queue = [];
         options.spinner(false);
         schedule();
@@ -263,7 +265,7 @@ function createZFSMInventoryController(options) {
             }
 
             function nextPool() {
-                if (isPaused()) { drop(); finish(); return; }
+                if (isPaused() && !wanted(asked)) { drop(); finish(); return; }
                 if (!pending.length) { complete(); return; }
                 const pool = pending.shift();
                 options.progress('Reading snapshots for ' + pool + '…');
@@ -293,7 +295,8 @@ function createZFSMInventoryController(options) {
         },
         // The page no longer treats what it read of this pool as current.
         forget: function(pool) { live.delete(pool); },
-        pause: function() { queue = []; pendingOpen = false; clear(); },
+        // Everything that waits is dropped, except the named pools the user is waiting for.
+        pause: function(keep) { queue = keep?.length ? [{pools: keep}] : []; pendingOpen = false; clear(); },
         updateConfig: function(update) { configGeneration++; config = Object.assign({}, config, update); if (!busy && !isPaused()) schedule(); },
         stop: function() { stopped = true; queue = []; clear(); document.removeEventListener?.('visibilitychange', shown); }
     };
