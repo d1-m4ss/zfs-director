@@ -12,6 +12,10 @@ try {
     do {
         try { zfsmMonitorPools(); }
         catch (Throwable $error) { error_log('ZFS Director monitor: '.$error->getMessage()); }
+        if (!zfsmWorkerStopRequested()) {
+            try { zfsmMonitorPolicies(); }
+            catch (Throwable $error) { error_log('ZFS Director policy monitor: '.$error->getMessage()); }
+        }
         if (($argv[1]??'')==='--once') break;
         // Independent of the browser and long-running conversion jobs.
         for ($i=0;$i<600 && !zfsmWorkerStopRequested();$i++) usleep(100000);

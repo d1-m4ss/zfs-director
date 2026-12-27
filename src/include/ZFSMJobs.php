@@ -334,10 +334,18 @@ function zfsmJobListed($job) {
     return true;
 }
 // JOBS-009: the policies whose newest scheduled check failed. A scheduled check is not listed in
-// Jobs, so the Overview and the policy row read this instead.
+// Jobs, so the Overview, the policy row and the Unraid monitor read this instead. Ignore in-flight
+// (queued/running), cancelled, reboot-interrupted and failed manual runs so they never flicker or
+// mask an active scheduled failure, while a completed manual or scheduled run still clears it.
+function zfsmJobTracksPolicyFailure(array $job): bool {
+    if(($job['schema']??null)!==4||($job['type']??null)!=='policy'||!is_string($job['definition_id']??null))return false;
+    $state=$job['state']??'';
+    if($state==='completed')return true;
+    return ($job['trigger']??'')==='schedule'&&in_array($state,['failed','recovery_required'],true)&&($job['verified_outcome']??'')!=='interrupted';
+}
 function zfsmJobPolicyFailures(array $newestPolicy): array {
     if(!function_exists('zfsmProtectionCheckFailure')||!function_exists('zfsmLastResults'))return [];
-    foreach(zfsmLastResults()as$remembered)if(($remembered['type']??null)==='policy'&&strcmp((string)$remembered['created'],(string)($newestPolicy[$remembered['definition_id']]['created']??''))>0)$newestPolicy[$remembered['definition_id']]=$remembered;
+    foreach(zfsmLastResults()as$remembered)if(zfsmJobTracksPolicyFailure($remembered)&&strcmp((string)($remembered['created']??''),(string)($newestPolicy[$remembered['definition_id']]['created']??''))>0)$newestPolicy[$remembered['definition_id']]=$remembered;
     // A paused or disabled policy is not checked, so a failure of it is not news.
     try{$policies=zfsmProtectionReadStore()['policies']??[];}catch(Throwable$error){$policies=[];}
     $out=[];foreach($newestPolicy as$id=>$job){if(empty($policies[$id]['enabled']))continue;$failure=zfsmProtectionCheckFailure($job);if($failure!==null)$out[]=['id'=>$id,'dataset'=>$job['source']??null]+$failure;}
@@ -363,7 +371,7 @@ function zfsmJobPage($page=1,$page_size=25,$options=null) {
             $job=['id'=>basename($name,'.json'),'schema'=>null,'type'=>'unknown','state'=>'recovery_required'];
             $problem=['invalid_journal','Journal cannot be read safely: '.$error->getMessage().'. Inspect retained data manually.'];
         }
-        if(!$problem&&($job['schema']??null)===4&&($job['type']??null)==='policy'&&is_string($job['definition_id']??null)&&strcmp((string)($job['created']??''),(string)($newestPolicy[$job['definition_id']]['created']??''))>0)$newestPolicy[$job['definition_id']]=$job;
+        if(!$problem&&zfsmJobTracksPolicyFailure($job)&&strcmp((string)($job['created']??''),(string)($newestPolicy[$job['definition_id']]['created']??''))>0)$newestPolicy[$job['definition_id']]=$job;
         if(!empty($options['listed'])&&!zfsmJobListed($job))continue;
         $job=zfsmJobPresentation($job,$file,$worker_running,$problem);
         // Runtime progress is disposable. Its failure must not hide a valid journal.
@@ -395,7 +403,7 @@ function zfsmJobPage($page=1,$page_size=25,$options=null) {
             $problem=['invalid_journal','Journal cannot be read safely: '.$error->getMessage().'. Inspect retained data manually.'];
         }
         if (!$problem && ($job['state']??'')==='completed' && zfsmProtectionIdleCheck($job,$job['verification']??[]) && empty($job['cancel_requested'])) continue;
-        if(!$problem&&($job['schema']??null)===4&&($job['type']??null)==='policy'&&is_string($job['definition_id']??null)&&strcmp((string)($job['created']??''),(string)($newestPolicy[$job['definition_id']]['created']??''))>0)$newestPolicy[$job['definition_id']]=$job;
+        if(!$problem&&zfsmJobTracksPolicyFailure($job)&&strcmp((string)($job['created']??''),(string)($newestPolicy[$job['definition_id']]['created']??''))>0)$newestPolicy[$job['definition_id']]=$job;
         if(!empty($options['listed'])&&!zfsmJobListed($job))continue;
         $job=zfsmJobPresentation($job,$runtimeFile,$worker_running,$problem);
         if (!$problem&&($job['schema']??null)===7&&in_array($job['state'],['queued','running'],true)) try {

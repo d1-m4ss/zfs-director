@@ -208,3 +208,74 @@ test('the Everything hint is shown only when Everything is off',async t=>{
  assert.equal(out.on,'Deleted 0 finished job record(s). Kept 1 that could not be deleted now. Try again in a moment.');
  assert.equal(out.off,'Deleted 0 finished job record(s). Kept 1 that need attention. Tick Everything to delete them too.');
 });
+test('blocked snapshot policies send one grouped Unraid notification, ignore in-flight checks and clear on recovery',async t=>{
+ const out=await run(t,`$store=zfsmProtectionReadStore();
+ foreach(['b02'=>'cache/__mock__/project','c03'=>'cache/__mock__/project'] as $pid=>$ds){
+  $p=zfsmSanoidPolicy(['id'=>$pid,'name'=>'Policy '.$pid,'dataset'=>$ds,'autosnap'=>false,'autoprune'=>false]);
+  $p['source_guid']=zfsmReadIdentity($ds)['guid'];
+  $store['policies'][$pid]=$p;
+ }
+ zfsmProtectionWriteStore($store);
+ $scriptDir='/tmp/zfsm-'.bin2hex(random_bytes(4)).'/user.scripts/scripts/syncoid-job';
+ mkdir($scriptDir,0700,true);
+ $script=$scriptDir.'/script';
+ file_put_contents($script,"#!/bin/bash\nsyncoid cache/__mock__/project backup/project\n");
+ $GLOBALS['zfsm_protection_scan_roots']=[];
+ $GLOBALS['zfsm_protection_scan_patterns']=[$scriptDir.'/script'];
+ $sent=[];
+ $send=function($items)use(&$sent){$sent[]=$items;return true;};
+ foreach(['abc','b02','c03'] as $pid)zfsmQueueProtection(['type'=>'policy','id'=>$pid],false);
+ $first=zfsmMonitorPolicies($send,1000);
+ $repeat=zfsmMonitorPolicies($send,1060);
+ // A queued in-flight check must not flicker policy_failures or clear the monitor state.
+ $queued=zfsmNewProtectionJob('policy',$store['policies']['abc']);$queued['trigger']='schedule';$queued['created']=gmdate('c',time()+5);
+ zfsmJobAtomicWrite(zfsmProtectionRuntimeJobFile($queued['id']),$queued);
+ $duringQueued=zfsmJobPage(1,50,['filter'=>'all','listed'=>true])['policy_failures'];
+ $duringPoll=zfsmMonitorPolicies($send,1120);
+ @unlink(zfsmProtectionRuntimeJobFile($queued['id']));
+ // Clearing the external script and passing checks clears the alert; blocking again notifies again.
+ @unlink($script);
+ foreach(['abc','b02','c03'] as $pid)zfsmProtectionNoteCheckOk($pid);
+ $recovered=zfsmMonitorPolicies($send,1200);
+ file_put_contents($script,"#!/bin/bash\nsyncoid cache/__mock__/project backup/project\n");
+ foreach(['abc','b02','c03'] as $pid){zfsmProtectionForgetBlocked('policy',$pid);$ok=zfsmProtectionCheckOkFile($pid);if(is_file($ok))@unlink($ok);zfsmQueueProtection(['type'=>'policy','id'=>$pid],false);}
+ $renotified=zfsmMonitorPolicies($send,1600);
+ @unlink($script);
+ echo json_encode([
+  'first'=>$first,'repeat'=>$repeat,'during_count'=>count($duringQueued),'during_poll'=>$duringPoll,
+  'recovered'=>$recovered,'renotified'=>$renotified,'sent_count'=>count($sent),
+  'first_ids'=>array_column($sent[0]??[],'id'),
+  'first_reason'=>$sent[0][0]['reason']??null,
+ ]);`);
+ assert.equal(out.first,true,'first monitor pass sends one grouped notification');
+ assert.equal(out.repeat,false,'identical blocked state does not re-notify');
+ assert.equal(out.during_count,3,'in-flight queued check does not hide active policy failures');
+ assert.equal(out.during_poll,false);
+ assert.equal(out.recovered,false,'recovery clears silently');
+ assert.equal(out.renotified,true,'a later block after recovery notifies again');
+ assert.equal(out.sent_count,2);
+ assert.deepEqual(out.first_ids,['abc','b02','c03']);
+ assert.match(out.first_reason,/External config-driven schedule requires review/);
+});
+test('recovery_required scheduled policy failure notifies, while reboot-interrupted checks do not',async t=>{
+ const out=await run(t,`$p=zfsmProtectionReadStore()['policies']['abc'];
+ $make=function($outcome,$reason,$n,$offset)use($p){
+  $j=zfsmNewProtectionJob('policy',$p);$j['id']=sprintf('20261227-10%02d00-%012x',$n,$n);
+  $j['trigger']='schedule';$j['created']=$j['updated']=gmdate('c',time()-$offset);
+  zfsmJobAtomicWrite(zfsmJobFile($j['id']),$j);
+  zfsmProtectionFinish($j['id'],['outcome'=>$outcome,'reason'=>$reason,'exit_code'=>null]);
+ };
+ $make('interrupted','Worker or boot changed before verified completion.',1,120);
+ $sent=[];$send=function($items)use(&$sent){$sent[]=$items;return true;};
+ $interruptedSent=zfsmMonitorPolicies($send,1000);
+ $interruptedFailures=zfsmJobPage(1,50,['filter'=>'all','listed'=>true])['policy_failures'];
+ $make('recovery_required','Source GUID changed; policy requires review.',2,60);
+ $recoverySent=zfsmMonitorPolicies($send,1100);
+ $recoveryFailures=zfsmJobPage(1,50,['filter'=>'all','listed'=>true])['policy_failures'];
+ // Disabling the policy clears the failure and resets the monitor state silently.
+ $store=zfsmProtectionReadStore();$store['policies']['abc']['enabled']=false;zfsmProtectionWriteStore($store);
+ $disabledSent=zfsmMonitorPolicies($send,1200);
+ $disabledFailures=zfsmJobPage(1,50,['filter'=>'all','listed'=>true])['policy_failures'];
+ echo json_encode(['interrupted_sent'=>$interruptedSent,'interrupted_count'=>count($interruptedFailures),'recovery_sent'=>$recoverySent,'recovery_reason'=>$recoveryFailures[0]['reason']??null,'disabled_sent'=>$disabledSent,'disabled_count'=>count($disabledFailures),'sent'=>count($sent)]);`);
+ assert.deepEqual(out,{interrupted_sent:false,interrupted_count:0,recovery_sent:true,recovery_reason:'Source GUID changed; policy requires review.',disabled_sent:false,disabled_count:0,sent:1});
+});

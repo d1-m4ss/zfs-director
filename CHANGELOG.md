@@ -1,5 +1,6 @@
 ### Unreleased
 
+- Blocked or failing scheduled snapshot policies now send a grouped Unraid warning notification linking directly to **Snapshot Policies** (with transition deduplication, trailing 300-second debounce, silent recovery reset, and zero boot-flash writes while healthy), and scheduled `recovery_required` policy failures (such as a changed dataset GUID) are now reported alongside blocked/failed checks.
 - Snapshot File Manager ZIP jobs whose snapshot hold release transiently failed now recover their original terminal state (`completed`, `cancelled`, or `failed`) once the hold is released, rather than always ending as `failed`.
 - When activation fails after removing the pause marker, the recreated `stop` marker is now written atomically with `0600` permissions regardless of process `umask`.
 - Clicking **Start now** when activation takes longer than 10 seconds now reaps the launcher immediately (no zombie child process in PHP-FPM), and the starting notice no longer says "after a reboot" for manual or update starts.
