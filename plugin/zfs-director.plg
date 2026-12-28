@@ -1,21 +1,25 @@
 <?xml version='1.0' encoding='utf-8'?>
-<PLUGIN name="zfs.master.ui" author="d1-m4ss" version="2026.12.27.2" min="7.3.3" icon="zfs.master.ui.png" launch="Main/ZFSDirector" pluginURL="https://raw.githubusercontent.com/d1-m4ss/zfs-director/main/plugin/zfs-director.plg" support="https://forums.unraid.net/topic/200986-plugin-zfs-director/">
-  <CHANGES>### 2026.12.27.2
+<PLUGIN name="zfs.master.ui" author="d1-m4ss" version="2026.12.28.1" min="7.3.3" icon="zfs.master.ui.png" launch="Main/ZFSDirector" pluginURL="https://raw.githubusercontent.com/d1-m4ss/zfs-director/main/plugin/zfs-director.plg" support="https://forums.unraid.net/topic/200986-plugin-zfs-director/">
+  <CHANGES>### 2026.12.28.1
 
-Fixed: **Needs attention** on the Snapshot Policies page stayed at 0 when a scheduled policy was failing. It now counts such policies.</CHANGES>
+Replication copies are now read-only. ZFS leaves a received dataset writable; Director now sets `readonly=on` on it, so files in a backup cannot be changed or deleted by accident. Snapshots on the copy can still be received and removed, so Sanoid can still prune old ones. Do not create snapshots on the copy: one that the source does not have blocks the next replication. Existing copies become read-only at their next run. To write to a copy, run `zfs set readonly=off` on it; Director leaves that setting alone. A copy that already contains datasets the job does not manage stays writable, and the job says so.
+
+Fixed: a replication could fail on every run with "Native transfer failed (exit 2)". It happened when a file was deleted but still open while the snapshot was taken: ZFS finished removing it in the mounted copy and then refused the next snapshot. Read-only copies prevent this. A copy that already has the problem is repaired at the next run, only when ZFS confirms that no file differs from its last snapshot. The copy must be mounted for this check.
+
+If files on a copy were changed, nothing is rolled back and the replication stops. If the copy is mounted and read-only, the job also names the first changed files. Other failed transfers now show the reason that ZFS gave.</CHANGES>
   <FILE Run="/bin/bash">
     <INLINE>set -euo pipefail
 # Plugin Manager displays stdout only; keep actionable errors in its dialog.
 exec 2&gt;&amp;1
 trap 'status=$?; echo "ZFS Director was NOT updated (exit $status). Nothing was changed: your settings, schedules and data are intact. The reason is shown above."; exit "$status"' ERR
 umask 077
-archive=/boot/config/plugins/zfs.master.ui/zfs-director-2026.12.27.2.tgz
+archive=/boot/config/plugins/zfs.master.ui/zfs-director-2026.12.28.1.tgz
 live=/usr/local/emhttp/plugins/zfs.master.ui
-stage=/usr/local/emhttp/plugins/.zfs-director-stage-2026.12.27.2-$$
-previous=/usr/local/emhttp/plugins/.zfs-director-previous-2026.12.27.2-$$
+stage=/usr/local/emhttp/plugins/.zfs-director-stage-2026.12.28.1-$$
+previous=/usr/local/emhttp/plugins/.zfs-director-previous-2026.12.28.1-$$
 # Legacy migration guard. Inspect now; cleanup runs after package validation.
 registration=zfs-director.plg
-legacy_backup=/boot/config/plugins-removed/zfs-director-2026.12.27.2-$(date -u +%Y%m%dT%H%M%SZ)-$$
+legacy_backup=/boot/config/plugins-removed/zfs-director-2026.12.28.1-$(date -u +%Y%m%dT%H%M%SZ)-$$
 legacy_cleanup() {
   /usr/bin/php -r '
 // Embedded in the PLG: only known plugin code/registrations are replaced.
@@ -235,7 +239,7 @@ restore_accepted=0
 hold_recovery=0
 old_receipt=
 if [[ -f "$installed" ]]; then old_receipt=$(cat "$installed"); fi
-if [[ ! -e "$live" &amp;&amp; -f "$installed" &amp;&amp; "$(cat "$installed")" == 'dd5fd398d346b91536965da84d27e7c5ce08c9f1a95ed0f7da0e18dd59907c3c' ]]; then restore_accepted=1; fi
+if [[ ! -e "$live" &amp;&amp; -f "$installed" &amp;&amp; "$(cat "$installed")" == '186e9bd0f29c290d8f65475d84e3bafd3eff85125e9e102e89e2475658f4f147' ]]; then restore_accepted=1; fi
 preflight() {
   local status=0 mode=install reason
   if [[ "$restore_accepted" == 1 ]]; then mode=accepted-boot; fi
@@ -780,9 +784,9 @@ early_failure() { local result=$?; if [[ "$result" != 0 ]]; then resume_runtime;
 trap early_failure EXIT
 </INLINE>
   </FILE>
-  <FILE Name="/boot/config/plugins/zfs.master.ui/zfs-director-2026.12.27.2.tgz">
-    <URL>https://github.com/d1-m4ss/zfs-director/releases/download/2026.12.27.2/zfs-director-2026.12.27.2.tgz</URL>
-    <MD5>23ed8771cc266313ab4bef15d1e3e681</MD5>
+  <FILE Name="/boot/config/plugins/zfs.master.ui/zfs-director-2026.12.28.1.tgz">
+    <URL>https://github.com/d1-m4ss/zfs-director/releases/download/2026.12.28.1/zfs-director-2026.12.28.1.tgz</URL>
+    <MD5>ea684098fea7a41cf7af12b66151a30a</MD5>
   </FILE>
   <FILE Run="/bin/bash">
     <INLINE>set -euo pipefail
@@ -790,14 +794,14 @@ trap early_failure EXIT
 exec 2&gt;&amp;1
 trap 'status=$?; echo "ZFS Director was NOT updated (exit $status). Nothing was changed: your settings, schedules and data are intact. The reason is shown above."; exit "$status"' ERR
 umask 077
-archive=/boot/config/plugins/zfs.master.ui/zfs-director-2026.12.27.2.tgz
+archive=/boot/config/plugins/zfs.master.ui/zfs-director-2026.12.28.1.tgz
 live=/usr/local/emhttp/plugins/zfs.master.ui
-stage=/usr/local/emhttp/plugins/.zfs-director-stage-2026.12.27.2-$$
-previous=/usr/local/emhttp/plugins/.zfs-director-previous-2026.12.27.2-$$
-printf '%s  %s\n' 'dd5fd398d346b91536965da84d27e7c5ce08c9f1a95ed0f7da0e18dd59907c3c' "$archive" | sha256sum -c --quiet -
+stage=/usr/local/emhttp/plugins/.zfs-director-stage-2026.12.28.1-$$
+previous=/usr/local/emhttp/plugins/.zfs-director-previous-2026.12.28.1-$$
+printf '%s  %s\n' '186e9bd0f29c290d8f65475d84e3bafd3eff85125e9e102e89e2475658f4f147' "$archive" | sha256sum -c --quiet -
 # Legacy migration guard. Inspect now; cleanup runs after package validation.
 registration=zfs-director.plg
-legacy_backup=/boot/config/plugins-removed/zfs-director-2026.12.27.2-$(date -u +%Y%m%dT%H%M%SZ)-$$
+legacy_backup=/boot/config/plugins-removed/zfs-director-2026.12.28.1-$(date -u +%Y%m%dT%H%M%SZ)-$$
 legacy_cleanup() {
   /usr/bin/php -r '
 // Embedded in the PLG: only known plugin code/registrations are replaced.
@@ -1017,7 +1021,7 @@ restore_accepted=0
 hold_recovery=0
 old_receipt=
 if [[ -f "$installed" ]]; then old_receipt=$(cat "$installed"); fi
-if [[ ! -e "$live" &amp;&amp; -f "$installed" &amp;&amp; "$(cat "$installed")" == 'dd5fd398d346b91536965da84d27e7c5ce08c9f1a95ed0f7da0e18dd59907c3c' ]]; then restore_accepted=1; fi
+if [[ ! -e "$live" &amp;&amp; -f "$installed" &amp;&amp; "$(cat "$installed")" == '186e9bd0f29c290d8f65475d84e3bafd3eff85125e9e102e89e2475658f4f147' ]]; then restore_accepted=1; fi
 preflight() {
   local status=0 mode=install reason
   if [[ "$restore_accepted" == 1 ]]; then mode=accepted-boot; fi
@@ -1622,7 +1626,7 @@ legacy_cleanup apply
 # Automatic installation receipt distinguishes boot from an unrelated upgrade.
 if [[ "$hold_recovery" == 0 ]]; then
   receipt=$(mktemp "$installed.XXXXXX")
-  printf '%s\n' 'dd5fd398d346b91536965da84d27e7c5ce08c9f1a95ed0f7da0e18dd59907c3c' &gt; "$receipt"
+  printf '%s\n' '186e9bd0f29c290d8f65475d84e3bafd3eff85125e9e102e89e2475658f4f147' &gt; "$receipt"
   mv -T -- "$receipt" "$installed"
 fi
 # Startup must follow Plugin Manager registration, not precede it.
@@ -1637,7 +1641,7 @@ chmod 0755 "$hook"
   $json=json_encode(["registration"=&gt;$argv[1],"sha256"=&gt;$argv[2],"hold_recovery"=&gt;$argv[3]==="1","boot"=&gt;$argv[4]==="1"],JSON_THROW_ON_ERROR);
   $temporary=tempnam(dirname($path),".install-");
   if($temporary===false||file_put_contents($temporary,$json)!==strlen($json)||!rename($temporary,$path))exit(1);
-' -- "$registration" 'dd5fd398d346b91536965da84d27e7c5ce08c9f1a95ed0f7da0e18dd59907c3c' "$hold_recovery" "$restore_accepted"
+' -- "$registration" '186e9bd0f29c290d8f65475d84e3bafd3eff85125e9e102e89e2475658f4f147' "$hold_recovery" "$restore_accepted"
 # No child service inherits the installer's operation/protection locks.
 flock -u 6
 flock -u 7
@@ -1645,7 +1649,7 @@ exec 6&gt;&amp;- 7&gt;&amp;-
 flock -u 9
 exec 9&gt;&amp;-
 trap - EXIT
-echo 'ZFS Director 2026.12.27.2 code installed; Plugin Manager will verify registration and start background services next.'
+echo 'ZFS Director 2026.12.28.1 code installed; Plugin Manager will verify registration and start background services next.'
 
 </INLINE>
   </FILE>
