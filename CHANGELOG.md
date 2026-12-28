@@ -1,10 +1,10 @@
 ### 2026.12.28.1
 
-Replication copies are now read-only. ZFS leaves a received dataset writable; Director now sets `readonly=on` on it, so files in a backup cannot be changed or deleted by accident. Snapshots on the copy can still be received, created and removed, so Sanoid keeps working. Existing copies become read-only at their next run. To write to a copy, run `zfs set readonly=off` on it; Director leaves that setting alone. A copy that already contains datasets the job does not manage stays writable, and the job says so.
+Replication copies are now read-only. ZFS leaves a received dataset writable; Director now sets `readonly=on` on it, so files in a backup cannot be changed or deleted by accident. Snapshots on the copy can still be received and removed, so Sanoid can still prune old ones. Do not create snapshots on the copy: one that the source does not have blocks the next replication. Existing copies become read-only at their next run. To write to a copy, run `zfs set readonly=off` on it; Director leaves that setting alone. A copy that already contains datasets the job does not manage stays writable, and the job says so.
 
 Fixed: a replication could fail on every run with "Native transfer failed (exit 2)". It happened when a file was deleted but still open while the snapshot was taken: ZFS finished removing it in the mounted copy and then refused the next snapshot. Read-only copies prevent this. A copy that already has the problem is repaired at the next run, only when ZFS confirms that no file differs from its last snapshot. The copy must be mounted for this check.
 
-If files on a copy were changed, nothing is rolled back: the replication stops and the job names the changed files. Other failed transfers now show the reason that ZFS gave.
+If files on a copy were changed, nothing is rolled back and the replication stops. If the copy is mounted and read-only, the job also names the first changed files. Other failed transfers now show the reason that ZFS gave.
 
 ### 2026.12.27.2
 
