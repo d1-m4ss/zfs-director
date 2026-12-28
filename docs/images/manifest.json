@@ -12,7 +12,7 @@
     "src/frontend/ZFSMOverview.js": "28f7ed9c802d0eb30e5d55395e43931a08fc73d5954ffd1fb43c38eacb394ee0",
     "src/frontend/ZFSMPoolView.js": "e5123843e07ee7c1611d430b4aeaf6056746257148cc64b51820f2e0cfb5b37f",
     "src/frontend/ZFSMProtection.css": "5497bda9ea2f9e4892df8d5f33ba5be96b9545eafbab08402bc931025d759c78",
-    "src/frontend/ZFSMProtection.js": "5b259e956056ef50ef38972bffbcf8bc997a5a52c1ccaa4cbb68781b1e7fb4da",
+    "src/frontend/ZFSMProtection.js": "aa55c477eac052bfce5c5e220df6417dbee935769a437bcf628083ab636fc4b3",
     "src/frontend/ZFSMSnapshots.js": "42d94ef5bfd2e08f2130fcc9dec933dedaa41488e0e097725d88238be086c8f9",
     "src/frontend/ZFSMWorkspace.css": "f8b6a79956c3bc7e6ed718c5203e9cb36d9abd3807c3f17443adbfd496a019c2",
     "src/frontend/ZFSMWorkspace.js": "aebb16df2c139ada10834d6ca55021c0921a60ec7042e0d7cc7a28f9ea63ceb2",
@@ -24,7 +24,7 @@
     "platform": "darwin",
     "architecture": "arm64",
     "virtualization": "none",
-    "browser": "151.0.7922.34",
+    "browser": "159.0.8154.113",
     "timezone": "UTC",
     "display_clock": "2026-01-03T12:00:00Z",
     "inside_vm": false
@@ -32,8 +32,8 @@
   "screenshots": [
     {
       "file": "overview.png",
-      "sha256": "1ab7c6d94191293bff85ba02c7774e81323a5520b0a0201efca74a439b2ed5d4",
-      "bytes": 72911,
+      "sha256": "1e9f4bdc7949b54780aa25596b0b04799d0a0c05d620c77ae289a8874599937d",
+      "bytes": 70459,
       "viewport": {
         "width": 1440,
         "height": 980
@@ -41,8 +41,8 @@
     },
     {
       "file": "hdd-last-check.png",
-      "sha256": "6ceedce22ae9d2ee0d8fe37360ca0a7885cf59818f092dcb79031e94eccfbd97",
-      "bytes": 174336,
+      "sha256": "708778d384ec31e68119ef804028b904d71725b037f330f13559f8e5fec966d6",
+      "bytes": 168439,
       "viewport": {
         "width": 1440,
         "height": 980
@@ -50,8 +50,8 @@
     },
     {
       "file": "datasets.png",
-      "sha256": "7a8cf27940a526ddd7f8faffefeee61a2a7873f25180362bc1a3197de5f26c95",
-      "bytes": 207759,
+      "sha256": "28e5dd9bc1f7670d0b3f05333d848426013a4f221b84e53c785b637745ba658f",
+      "bytes": 200769,
       "viewport": {
         "width": 1440,
         "height": 980
@@ -59,8 +59,8 @@
     },
     {
       "file": "snapshots.png",
-      "sha256": "f333dae94e4ff911d883dbc27588d332119e8c744a3506b53e47a91722cb304f",
-      "bytes": 183948,
+      "sha256": "4ff790b0c6a5288447a1cbf983a13249a1ea16a67cc3c2d933f33e5797936fc4",
+      "bytes": 178127,
       "viewport": {
         "width": 1440,
         "height": 980
@@ -68,8 +68,8 @@
     },
     {
       "file": "file-manager.png",
-      "sha256": "56fe33e2ebffc34fa7121d065439eb563e20428b992f735f1298ffea8562b5d1",
-      "bytes": 144989,
+      "sha256": "f9965552760c2aa9d1c3ece5e61dcd6375d12f340886ce8dee29d5f28b2420fa",
+      "bytes": 139862,
       "viewport": {
         "width": 1440,
         "height": 980
@@ -77,8 +77,8 @@
     },
     {
       "file": "zip-stream.png",
-      "sha256": "8ef42ca24ecbbcb44ea6fb25e0f1a5f655add96f7873af57d291c4907e56f29f",
-      "bytes": 139432,
+      "sha256": "7cbafbe7b6ec8764e315fcf4daa2bd71c5766bf4c9590595be6710a35ee8b9c9",
+      "bytes": 136706,
       "viewport": {
         "width": 1440,
         "height": 980
@@ -86,8 +86,8 @@
     },
     {
       "file": "restore-review.png",
-      "sha256": "abd9b45490bba6e529db480921e3fa0dcb4b0cdfdf45d98c40e6361981c6b07a",
-      "bytes": 130547,
+      "sha256": "5e4011f1a6f705e6ba436e27778f77ce88588cc8e40c9afc018b8548e8eef25e",
+      "bytes": 127578,
       "viewport": {
         "width": 1440,
         "height": 980
@@ -95,8 +95,8 @@
     },
     {
       "file": "actions.png",
-      "sha256": "4a43b9473caec7cc22865bcfaee8e5c49d2f0e7041b772e453c4878588e60bde",
-      "bytes": 138072,
+      "sha256": "08138602f407362e856f8461aef3447964b3c27b127fa1fc7d6d0e7fd8e0cb71",
+      "bytes": 131484,
       "viewport": {
         "width": 1440,
         "height": 980
@@ -104,8 +104,8 @@
     },
     {
       "file": "deletion-review.png",
-      "sha256": "74a09e951ef3406f916e0aea8ca879f9d7ec501c7919c8d6e0e86f6cebb6907c",
-      "bytes": 107793,
+      "sha256": "68ac89bcec140f5275265eff801384bbb3d03cb2d3535187d7ea0d7ce3238fc9",
+      "bytes": 104819,
       "viewport": {
         "width": 1440,
         "height": 980
@@ -113,8 +113,8 @@
     },
     {
       "file": "policies.png",
-      "sha256": "f9c0540be3422d15f14f1dde9556f4d78e967ad0d4329b1f5574096eda93bfbf",
-      "bytes": 172749,
+      "sha256": "6940509d40c22e2398bd9f883b5149a6452e94701ad3cc643660f21f680f7326",
+      "bytes": 169226,
       "viewport": {
         "width": 1440,
         "height": 980
@@ -122,8 +122,8 @@
     },
     {
       "file": "snapshot-policy.png",
-      "sha256": "09101d85f2c0aef112d4e95ede2cfd07fdf2b07c3fe65c0a5f9d5e353c825f96",
-      "bytes": 148374,
+      "sha256": "010aecf72a300d62af48e34862c9bec648558262b674a6c01d81c20846998a94",
+      "bytes": 146516,
       "viewport": {
         "width": 1440,
         "height": 980
@@ -131,8 +131,8 @@
     },
     {
       "file": "replication.png",
-      "sha256": "d3d1af260ec6d2cc8d2adc31f9dcfc8ecd1a8841d2e42e3035673a2353e2382c",
-      "bytes": 124382,
+      "sha256": "05291e3cbc4853b0861ce834ec375862abb2525f1b629ce80f9d6fdf12dca0e4",
+      "bytes": 128091,
       "viewport": {
         "width": 1440,
         "height": 980
@@ -140,8 +140,8 @@
     },
     {
       "file": "replication-wizard.png",
-      "sha256": "c6ee6d94fdabcf27f46bed3a286c5752ed0f1a06264486b43190ec31eecf41a9",
-      "bytes": 103974,
+      "sha256": "9c671f71846ece96d7478640776a96d8c048ec2ace567121f2023156298ff40f",
+      "bytes": 108773,
       "viewport": {
         "width": 1440,
         "height": 980
@@ -149,8 +149,8 @@
     },
     {
       "file": "jobs.png",
-      "sha256": "9db9140a513032d10432e6ccaac3b234f15cf53ee9b264d16beec370af69e0fc",
-      "bytes": 132056,
+      "sha256": "0fc523cca5a7867f8c6d37411d878156e18c1cb456fc54fc2f4a2a93afb98aee",
+      "bytes": 128740,
       "viewport": {
         "width": 1440,
         "height": 980
@@ -158,8 +158,8 @@
     },
     {
       "file": "settings.png",
-      "sha256": "9445005fb34da04a56a1a6d7949aee58af527f0d45381a5edd86ccc23c9b14d1",
-      "bytes": 127997,
+      "sha256": "4fa1ea0143927a68fdac4d86a8368138c3acb3cb7cf16459ad2173e6ee904b86",
+      "bytes": 125017,
       "viewport": {
         "width": 1440,
         "height": 980
@@ -167,8 +167,8 @@
     },
     {
       "file": "settings-refresh.png",
-      "sha256": "960e148d6afed1837cca38768804099eab1caa4db9beae66f3b2c3c78c61a5de",
-      "bytes": 122560,
+      "sha256": "bd4f14f07053704409b8235d1ae309b5c0e61a1e87ac065ddd17d10d50a259ea",
+      "bytes": 119180,
       "viewport": {
         "width": 1440,
         "height": 980
@@ -176,8 +176,8 @@
     },
     {
       "file": "pool-status.png",
-      "sha256": "556ca96d145fc9e9c526004f80ceeffe81d1d34e559ef6d9195e719826bcbd47",
-      "bytes": 96380,
+      "sha256": "4529258de6b334168371441af7ebd9b6ceaa83d5253a80b2cd4af87d3b4e6241",
+      "bytes": 92530,
       "viewport": {
         "width": 1440,
         "height": 980
@@ -185,8 +185,8 @@
     },
     {
       "file": "theme-gray.png",
-      "sha256": "3b9c1a212f87c087e5d2728ab62e075028d239d029e51d1e9aabd7e9d7878ab4",
-      "bytes": 73143,
+      "sha256": "183b7595e7a1177332ad6b4af25c4bf09a0a5393a4b56b80180c2e98cbb06242",
+      "bytes": 70635,
       "viewport": {
         "width": 1440,
         "height": 980
@@ -194,8 +194,8 @@
     },
     {
       "file": "theme-light.png",
-      "sha256": "f78d09f0ccb6e7c98f7293fc2e88ac6e5bde0aec1c0925e2c1330f5b4468a5e2",
-      "bytes": 73428,
+      "sha256": "e247206c6ab8747fe82836eb9e627743a526652b5f27df8d0128fecf9b14c901",
+      "bytes": 70550,
       "viewport": {
         "width": 1440,
         "height": 980
@@ -203,8 +203,8 @@
     },
     {
       "file": "theme-azure.png",
-      "sha256": "e584f283f814a8c21ee78bda3f0e9392ff6f297896253e9d53795be769147dbf",
-      "bytes": 75177,
+      "sha256": "ba2048c9af8217d83a64154b509123f32d866fd5ea8a45e7aa7d9ed0a495b258",
+      "bytes": 72328,
       "viewport": {
         "width": 1440,
         "height": 980
@@ -212,8 +212,8 @@
     },
     {
       "file": "mobile.png",
-      "sha256": "2c695bcde04344da27b097880ca748fba7a82b6d763bf43ae518e06fe5bd76f4",
-      "bytes": 53674,
+      "sha256": "660013a28fab44418122541a1e473618eae2cc5a2396009a4966538dc1e4b887",
+      "bytes": 51860,
       "viewport": {
         "width": 390,
         "height": 844
@@ -221,8 +221,8 @@
     },
     {
       "file": "paused.png",
-      "sha256": "45815a420a51ca1936b037db52f9163de9b7a2e0a78396c71bdf02beb158aed6",
-      "bytes": 79093,
+      "sha256": "dca318d7b756fa1482b750951fd4f6690b81899cdaaa7990c1fac3122ec09bf9",
+      "bytes": 76570,
       "viewport": {
         "width": 1440,
         "height": 980
