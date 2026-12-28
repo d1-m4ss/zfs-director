@@ -132,9 +132,12 @@ function zfsmSyncoidFailure(string $output,int $exit): array {
         'ssh_authentication'=>['/permission denied \(publickey|authentication failed|no supported authentication/i','SSH authentication failed. Inspect the configured credential reference and server authorization.'],
         'ssh_timeout'=>['/connection timed out|operation timed out|connection refused|no route to host|could not resolve hostname/i','Destination connection is unavailable or timed out. Inspect host, port and network before retrying.'],
         'destination_without_snapshots'=>['/exists but has no snapshots matching/i','A destination dataset already exists but has no snapshots, so syncoid cannot receive into it. Datasets that could be sent were processed. Remove the empty destination dataset (first check that it has no child data you need) or use a destination that does not exist yet.'],
+        'destination_modified'=>['/has been modified\s+since most recent snapshot/i','The destination was changed after its last received snapshot, so ZFS cannot add the next one. Nothing on the destination was overwritten.'],
         'resume_unavailable'=>['/cannot resume|invalid resume|resume token.*(?:invalid|unsupported)/i','Resume state could not be used safely. Partial data is retained; inspect the source checkpoint and receiver token.'],
     ]as$code=>$match)if(preg_match($match[0],$output))return ['error_code'=>$code,'reason'=>$match[1]];
-    return ['error_code'=>'native_failure','reason'=>'Native transfer failed ('.($exit>=0?'exit '.$exit:'exit unavailable').'). Inspect source, receiver and retained partial state before retrying.'];
+    // Only the line in which zfs itself names the refusal is quoted; it holds dataset names, never SSH details.
+    $said=preg_match('/^cannot (?:receive|send|open|mount|unmount|resume|restore|create|hold|destroy)\b[^\r\n]{1,300}/m',$output,$line)===1?' ZFS reported: '.rtrim(preg_replace('/[^\x20-\x7e]/','?',$line[0]),'. ').'.':'';
+    return ['error_code'=>'native_failure','reason'=>'Native transfer failed ('.($exit>=0?'exit '.$exit:'exit unavailable').').'.$said.' Inspect source, receiver and retained partial state before retrying.'];
 }
 function zfsmSyncoidVerify(array $before,array $after,int $exit): array {
     $r=['outcome'=>'unknown','exit_code'=>$exit,'verified'=>false,'checkpoints'=>[],'lag_seconds'=>null,'reason'=>'Snapshot GUID readback is unavailable.'];
@@ -217,7 +220,7 @@ function zfsmSyncoidPreview(array $input,string $secret): array {
     $d=zfsmProtectionRequire();$j=zfsmSyncoidJob($input);$inspection=zfsmSyncoidInspect($j);$j['source_guid']=$inspection['source']['']['guid'];$j['target_guid']=$inspection['target']['']['guid']??null;
     if($j['enabled'])zfsmProtectionCheckDefinitionSchedules('replication',$j,zfsmProtectionSchedules());
     $caps=zfsmSyncoidCapabilities($j,$d);$argv=zfsmSyncoidArgv($j,$caps);$store=zfsmProtectionReadStore();foreach($store['replications']as$r)if($r['id']!==$j['id']&&$r['enabled']&&($r['mode']===$j['mode'])&&($r['host']===$j['host'])&&zfsmProtectionScopeOverlap($r['target'],$j['target']))throw new RuntimeException('Destination overlaps another managed replication.');
-    $review=['type'=>'replication','value'=>$j,'inspection'=>$inspection,'capabilities'=>$caps,'argv'=>array_map(fn($a)=>str_starts_with($a,'--sshkey=')?'--sshkey=[credential reference]':$a,$argv),'warnings'=>array_merge($inspection['blockers'],$inspection['hazards'],['No rollback or automatic destination cleanup is permitted.','Remove job deletes only its definition.'])];return zfsmProtectionPreview($review,$secret,zfsmProtectionFingerprint().$d['fingerprint']);
+    $review=['type'=>'replication','value'=>$j,'inspection'=>$inspection,'capabilities'=>$caps,'argv'=>array_map(fn($a)=>str_starts_with($a,'--sshkey=')?'--sshkey=[credential reference]':$a,$argv),'warnings'=>array_merge($inspection['blockers'],$inspection['hazards'],['The destination is kept read-only (readonly=on), unless you set readonly=off on it yourself. Changed files on it are never rolled back.','Remove job deletes only its definition.'])];return zfsmProtectionPreview($review,$secret,zfsmProtectionFingerprint().$d['fingerprint']);
 }
 function zfsmSyncoidCommit(array $request,string $secret): array {
     return zfsmProtectionConfigLock(function()use($request,$secret){$d=zfsmProtectionRequire();$r=zfsmProtectionConsumePreview($request,$secret,zfsmProtectionFingerprint().$d['fingerprint']);if(($r['type']??'')!=='replication')throw new InvalidArgumentException('Replication review is required.');$j=$r['value'];zfsmProtectionRequireIdleDefinition('replication',$j['id']);$actual=zfsmSyncoidInspect($j);if($actual['source']['']['guid']!==$j['source_guid']||($actual['target']['']['guid']??null)!==$j['target_guid'])throw new RuntimeException('Dataset identity changed; review again.');$s=zfsmProtectionReadStore();if(!isset($s['replications'][$j['id']])&&$actual['hazards'])throw new RuntimeException($actual['hazards'][0]);$s['replications'][$j['id']]=$j;zfsmProtectionApplyStore($s);return ['succeeded'=>[$j['id']=>'Replication saved and read back'],'failed'=>[],'replication'=>$j];});
@@ -230,6 +233,71 @@ function zfsmSyncoidRememberTarget(array &$definition,array $target): void {
         if($guid!==null&&$definition['target_guid']===null){$next=$definition;$next['target_guid']=$guid;$s['replications'][$next['id']]=$next;zfsmProtectionWriteStore($s);$definition=$next;}
     });
 }
+// Unlike btrfs, ZFS leaves a received copy writable. Even without any user, a mounted writable copy changes
+// by itself: ZFS finishes removing files that were deleted but still open when the snapshot was taken, and
+// then refuses every later snapshot. So a copy is kept read-only. readonly=off set on the copy itself is
+// the owner's decision and stays. Never throws: a copy that cannot be protected is still replicated.
+function zfsmSyncoidProtectTarget(array $j,array $target): array {
+    $result=['notes'=>[],'changed'=>[],'unchecked'=>[]];if(!$target)return $result;
+    $remote=$j['mode']==='remote';$root=$j['target'];
+    // Changing commands run without a time budget, as everywhere in Director; SSH has its own keepalive limit.
+    $change=function(array $args)use($j,$remote):bool{if(!$remote)return (runProcess('zfs',$args)['code']??1)===0;$ssh=zfsmSyncoidSsh($j,$args);return (runProcess($ssh['binary'],$ssh['args'])['code']??1)===0;};
+    $isOn=function(string $name)use($j,$remote):bool{$now=zfsmSyncoidCall($j,$remote,['get','-H','-o','value','readonly',$name],15,'destination write protection check');return ($now['code']??1)===0&&trim($now['output'])==='on';};
+    $under=function(string $name,array $parents):bool{foreach($parents as$parent)if(str_starts_with($name,$parent.'/'))return true;return false;};
+    $protected=[];$rows=[];
+    try{
+        $r=zfsmSyncoidCall($j,$remote,['get','-H','-p','-r','-t','filesystem,volume','-o','name,property,value,source','readonly,written',$root],45,'destination write protection query');
+        if(($r['code']??1)!==0)throw new RuntimeException('its properties could not be read');
+        foreach(preg_split('/\r?\n/',trim($r['output']),-1,PREG_SPLIT_NO_EMPTY)as$line){$v=explode("\t",$line);if(count($v)!==4||($v[0]!==$root&&!str_starts_with($v[0],$root.'/')))throw new RuntimeException('its properties could not be read');$rows[$v[0]][$v[1]]=[$v[2],$v[3]];}
+        ksort($rows,SORT_STRING);$refused=false;
+        $writable=array_keys(array_filter($rows,fn($row)=>($row['readonly']??null)===['off','local']));
+        // Only these sources follow the parent; "received" and "temporary" values do not.
+        $follows=fn(string $name):bool=>preg_match('/^(?:default$|inherited from )/',$rows[$name]['readonly'][1]??'')===1;
+        // Datasets below the copy that this job does not replicate (excluded, or a non-recursive job) would inherit the property.
+        $others=array_filter(array_keys($rows),fn($name)=>!isset($target[substr($name,strlen($root))])&&$follows($name));
+        foreach($rows as$name=>$row){
+            if(!isset($target[substr($name,strlen($root))],$row['readonly']))continue;
+            if($row['readonly'][0]==='on'){$protected[]=$name;continue;}
+            if(in_array($name,$writable,true)||$under($name,$writable))continue;
+            if($follows($name)&&$under($name,$protected)){$protected[]=$name;continue;}
+            if(array_filter($others,fn($other)=>str_starts_with($other,$name.'/'))){$result['notes'][]=$name.' stays writable, because it contains datasets that this replication does not manage.';continue;}
+            if($refused)continue;
+            // Without root the property is set, but the command still fails, because only root may remount.
+            if($change(['set','readonly=on',$name])||$isOn($name))$protected[]=$name;
+            else{$refused=true;$result['notes'][]=$name.' could not be made read-only (is the readonly permission missing?). Changes in the copy stop the replication.';}
+        }
+    }catch(Throwable$e){$result['notes'][]='The destination could not be made read-only: '.rtrim($e->getMessage(),'. ').'.';}
+    foreach($protected as$name){
+        $snapshots=$target[substr($name,strlen($root))]['snapshots'];if(!$snapshots||in_array($rows[$name]['written'][0]??'0',['0','-'],true))continue;
+        $last=$name.'@'.end($snapshots)['name'];
+        // Undo changes only while the copy is really read-only and ZFS itself confirms that no file differs from the last
+        // received snapshot. An interrupted receive keeps its resume token through this rollback. One dataset that
+        // cannot be checked must not keep the others from being repaired.
+        try{
+            if(!$isOn($name)){$result['unchecked'][]=$name;continue;}
+            $diff=zfsmSyncoidCall($j,$remote,['diff','-H',$last,$name],90,'destination change check');
+            if(($diff['code']??1)!==0){$result['unchecked'][]=$name;continue;}
+            $changes=preg_split('/\r?\n/',trim($diff['output']),-1,PREG_SPLIT_NO_EMPTY);
+            if($changes){$result['changed'][$name]=['count'=>count($changes),'first'=>array_map('zfsmSyncoidDiffName',array_slice($changes,0,3))];continue;}
+            if($change(['rollback',$last]))$result['notes'][]=$name.' was returned to its last received snapshot; no file differed from it.';else $result['unchecked'][]=$name;
+        }catch(Throwable$e){$result['unchecked'][]=$name;}
+    }
+    return $result;
+}
+// "M<TAB>/path" from zfs diff; every byte outside printable ASCII arrives as a backslash and four octal digits.
+function zfsmSyncoidDiffName(string $line): string {
+    $path=explode("\t",$line)[1]??$line;$text=preg_replace_callback('/\\\\([0-7]{4})/',fn($m)=>chr(octdec($m[1])&255),$path);
+    if(preg_match('//u',$text)!==1)$text=$path;
+    $text=preg_replace('/\p{C}/u','?',$text)??'?';return preg_match('/^.{200}(?=.)/us',$text,$cut)===1?$cut[0].'…':$text;
+}
+// The file names come last, after this marker: alerts leave the server and stop before it.
+const ZFSM_SYNCOID_CHANGED_FILES=' Changed files: ';
+function zfsmSyncoidChangedReason(array $protection): string {
+    $text='';$files=[];
+    if($protection['unchecked'])$text.=' Director could not compare or restore '.implode(', ',$protection['unchecked']).'; a file system must be mounted for this, and volumes cannot be compared.';
+    foreach($protection['changed']as$name=>$change){$text.=' '.$name.': '.$change['count'].' changed.';foreach($change['first']as$file)$files[]=$file;if($change['count']>count($change['first']))$files[]='…';}
+    return $text.' Copy what you need from there, then return the destination to its last snapshot or replicate to a new one.'.($files?ZFSM_SYNCOID_CHANGED_FILES.implode('; ',$files):'');
+}
 // The identity check before a transfer failed; the job records it as error_code identity_changed.
 class ZFSMReplicationIdentityChanged extends RuntimeException {}
 // $unsent tells the caller how to record an exception: true while Syncoid has not been launched, so the
@@ -239,6 +307,7 @@ function zfsmSyncoidExecute(array $job,bool &$unsent=false): array {
     $before=zfsmSyncoidInspect($j,true);if($before['source']['']['guid']!==$j['source_guid']||(($before['target']['']['guid']??null)!==$j['target_guid'])){$unsent=false;throw new ZFSMReplicationIdentityChanged('Source or destination identity changed; fresh review required.');}if($before['blockers']){$reason=zfsmSyncoidOutsideLineageReason($before['outside_lineage']??[],(string)$j['target']);$other=[];foreach($before['blockers']as$message)if(is_string($message)&&!str_starts_with($message,'Destination has a snapshot outside source lineage:'))$other[]=$message;if($reason==='')$reason=implode(' ',$before['blockers']);elseif($other)$reason.=' '.implode(' ',$other);return ['outcome'=>'blocked','exit_code'=>null,'reason'=>$reason,'verified'=>false];}
     if(isset($job['id'])&&is_array($before['source']))zfsmJobUpdate($job['id'],['datasets_total'=>count($before['source'])]);
     $argv=zfsmSyncoidArgv($j,zfsmSyncoidCapabilities($j,$d));
+    $protection=zfsmSyncoidProtectTarget($j,$before['target']);
     $lastProbe=0;$observe=function()use(&$j,&$lastProbe){if($j['target_guid']!==null||microtime(true)-$lastProbe<2)return;$lastProbe=microtime(true);try{$target=zfsmSyncoidInventory($j,true);}catch(Throwable$e){return;}if(isset($target['']['guid']))zfsmSyncoidRememberTarget($j,$target);};
     $unsent=false;
     $result=function_exists('zfsmProtectionStream')?zfsmProtectionStream($job,$d['syncoid']['path'],$argv,$observe):runProcess($d['syncoid']['path'],$argv);
@@ -247,6 +316,8 @@ function zfsmSyncoidExecute(array $job,bool &$unsent=false): array {
     // failure. A crash before observation leaves target_guid null and a later
     // appearing receiver requires a new signed ownership review.
     zfsmSyncoidRememberTarget($j,$target);
+    // Datasets that this run created are writable until now; they were not mounted during the transfer.
+    if(array_diff_key($target,$before['target']))$protection['notes']=array_values(array_unique(array_merge($protection['notes'],zfsmSyncoidProtectTarget($j,$target)['notes'])));
     try{$after=['source'=>zfsmSyncoidInventory($j,false,true),'target'=>$target];}catch(Throwable$e){return ['outcome'=>'unknown','exit_code'=>$result['code']??1,'verified'=>false,'reason'=>'Process ended, but source readback failed. Receiver identity retained; inspect before retrying.'];}
     if(!$j['no_sync_snap']){
         // Native Syncoid creates its sync checkpoint after invocation. Select
@@ -256,6 +327,8 @@ function zfsmSyncoidExecute(array $job,bool &$unsent=false): array {
     }
     $out=zfsmSyncoidVerify($before,$after,(int)($result['code']??1));
     if(($result['code']??1)!==0)$out=array_replace($out,zfsmSyncoidFailure($result['output']??'',(int)($result['code']??1)));
+    if($protection['notes'])$out['reason'].=' '.implode(' ',$protection['notes']);
+    if(($out['error_code']??'')==='destination_modified')$out['reason'].=zfsmSyncoidChangedReason($protection);
     if(!empty($result['cancelled'])){$out['outcome']='interrupted';$out['verified']=false;$out['reason']='Owned process was cancelled; partial receiver state was retained.';}
     return $out;
 }

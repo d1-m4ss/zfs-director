@@ -117,6 +117,71 @@ check('scenario: no run argument can delete, roll back or overwrite the destinat
   same(false,in_array('--force-delete',$a,true));same(true,in_array('--no-rollback',$a,true));same(true,in_array('--recvoptions=u',$a,true));
  }
 });
+// The copy on the destination: read-only by default, and an own cleanup by ZFS must not stop the replication.
+function protectScenario($rows,$steps,$target=null,$extra=[]){
+ $j=zfsmSyncoidJob(array_merge(['name'=>'R','source'=>'cache/a','target'=>'backup/a','recursive'=>true],$extra));
+ $text='';foreach($rows as[$name,$value,$source,$written])$text.="$name\treadonly\t$value\t$source\n$name\twritten\t$written\t-\n";
+ expectProcess('zfs',['get','-H','-p','-r','-t','filesystem,volume','-o','name,property,value,source','readonly,written','backup/a'],$text);
+ foreach($steps as$step)expectProcess('zfs',$step[0],$step[1]??'',$step[2]??0);
+ return zfsmSyncoidProtectTarget($j,$target??replicationTree('200','11',true));
+}
+$set=fn($name)=>[['set','readonly=on',$name]];$diff=fn($name,$out='',$code=0)=>[['diff','-H',$name.'@snap',$name],$out,$code];$isOn=fn($name,$value='on')=>[['get','-H','-o','value','readonly',$name],$value];
+check('a writable copy becomes read-only once; its children inherit it',function()use($set){
+ $r=protectScenario([['backup/a','off','default','0'],['backup/a/child','off','default','0']],[$set('backup/a')]);same(['notes'=>[],'changed'=>[],'unchecked'=>[]],$r);
+ $r=protectScenario([['backup/a','on','local','0'],['backup/a/child','on','inherited from backup/a','0']],[]);same(['notes'=>[],'changed'=>[],'unchecked'=>[]],$r);
+});
+check('readonly=off set on the copy by its owner is respected, also below it; the same value from a parent is not a choice for this copy',function()use($set){
+ foreach(['inherited from backup/a','received']as$source)protectScenario([['backup/a','off','local','0'],['backup/a/child','off',$source,'0']],[]);
+ protectScenario([['backup/a','off','default','0'],['backup/a/child','off','local','4096']],[$set('backup/a')]);
+ protectScenario([['backup/a','off','inherited from backup','0'],['backup/a/child','off','inherited from backup','0']],[$set('backup/a')]);
+});
+check('datasets below the copy that the job does not manage never become read-only',function()use($set){
+ $r=protectScenario([['backup/a','off','default','0'],['backup/a/child','off','default','0'],['backup/a/live','off','default','0']],[$set('backup/a/child')]);
+ same(1,count($r['notes']));same(true,str_starts_with($r['notes'][0],'backup/a stays writable'));
+ $r=protectScenario([['backup/a','off','default','0'],['backup/a/live','off','default','0']],[],replicationTree('200','11'),['recursive'=>false]);same(1,count($r['notes']));
+});
+check('a copy changed only by ZFS itself returns to its last snapshot, after it became read-only',function()use($set,$diff,$isOn){
+ $r=protectScenario([['backup/a','off','default','229376'],['backup/a/child','off','default','0']],[$set('backup/a'),$isOn('backup/a'),$diff('backup/a'),[['rollback','backup/a@snap']]]);
+ same([],$r['changed']);same(true,str_contains($r['notes'][0],'no file differed'));
+});
+check('changed files on a copy are never rolled back; the job names them and an alert only counts them',function()use($diff,$isOn){
+ $r=protectScenario([['backup/a','on','local','229376'],['backup/a/child','on','inherited from backup/a','0']],[$isOn('backup/a'),$diff('backup/a',"+\t/mnt/backup/a/\\0320\\0244\\0040x\nM\t/mnt/backup/a/\nM\t/3\nM\t/4\n")]);
+ same([],$r['notes']);$reason=zfsmSyncoidChangedReason($r);same(true,str_contains($reason,'backup/a: 4 changed.'));same(true,str_ends_with($reason,' Changed files: /mnt/backup/a/Ф x; /mnt/backup/a/; /3; …'));
+ $job=['id'=>'j','schema'=>4,'type'=>'replication','definition_id'=>'abc','source'=>'cache/a','target'=>'backup/a','state'=>'failed','verified_outcome'=>'failed','verification'=>['reason'=>'Changed.'.$reason],'finished_at'=>gmdate('c'),'updated'=>gmdate('c'),'created'=>gmdate('c')];
+ $definition=zfsmSyncoidJob(['id'=>'abc','name'=>'R','source'=>'cache/a','target'=>'backup/a']);$alerts=implode(' ',zfsmProtectionLagAlerts('cache',['replications'=>['abc'=>$definition]],[$job],24));
+ same(true,str_contains($alerts,'4 changed'));same(false,str_contains($alerts,'/mnt/backup'));
+});
+check('a file name that is not UTF-8 or is very long stays readable',function(){
+ same('/a\\0377b',zfsmSyncoidDiffName("M\t/a\\0377b"));same(200,preg_match_all('/./u',zfsmSyncoidDiffName("M\t".str_repeat('\\0320\\0244',300)))-1);
+});
+check('without proof that nothing differs there is no rollback: failed diff, writable copy, no snapshot',function()use($diff,$isOn){
+ $r=protectScenario([['backup/a','on','local','229376']],[$isOn('backup/a'),$diff('backup/a','cannot diff',1)]);same(['backup/a'],$r['unchecked']);same(true,str_contains(zfsmSyncoidChangedReason($r),'must be mounted'));
+ $r=protectScenario([['backup/a','on','local','229376']],[$isOn('backup/a','off')]);same(['backup/a'],$r['unchecked']);
+ protectScenario([['backup/a','off','local','229376']],[]);
+ $t=replicationTree('200','11');$t['']['snapshots']=[];protectScenario([['backup/a','on','local','229376']],[],$t);
+});
+check('a child whose own received or temporary value ignores the parent is made read-only itself',function()use($set){
+ foreach(['received','temporary']as$source)same([],protectScenario([['backup/a','off','default','0'],['backup/a/child','off',$source,'0']],[$set('backup/a'),$set('backup/a/child')])['notes']);
+});
+check('one dataset that cannot be checked in time does not keep the next one from being repaired',function()use($diff,$isOn){
+ $j=zfsmSyncoidJob(['name'=>'R','source'=>'cache/a','target'=>'backup/a','recursive'=>true]);
+ expectProcess('zfs',['get','-H','-p','-r','-t','filesystem,volume','-o','name,property,value,source','readonly,written','backup/a'],"backup/a\treadonly\ton\tlocal\nbackup/a\twritten\t4096\t-\nbackup/a/child\treadonly\ton\tinherited from backup/a\nbackup/a/child\twritten\t4096\t-\n");
+ expectProcess('zfs',$isOn('backup/a')[0],'on');$GLOBALS['test_responses'][]=['zfs',['diff','-H','backup/a@snap','backup/a'],new RuntimeException('ZFS inventory timed out')];
+ expectProcess('zfs',$isOn('backup/a/child')[0],'on');expectProcess('zfs',['diff','-H','backup/a/child@child-snap','backup/a/child']);expectProcess('zfs',['rollback','backup/a/child@child-snap']);
+ $r=zfsmSyncoidProtectTarget($j,replicationTree('200','11',true));same(['backup/a'],$r['unchecked']);same(1,count($r['notes']));
+});
+check('a destination that refuses the property is still replicated and says so; a new destination is not queried',function()use($isOn){
+ $r=protectScenario([['backup/a','off','default','229376']],[[['set','readonly=on','backup/a'],'permission denied',1],$isOn('backup/a','off')]);same(true,str_contains($r['notes'][0],'could not be made read-only'));
+ $r=protectScenario([['backup/a','off','default','0'],['backup/a/child','off','default','0']],[[['set','readonly=on','backup/a'],'permission denied',1],$isOn('backup/a','off')]);same(1,count($r['notes']));
+ $r=protectScenario([['backup/a','off','default','0']],[[['set','readonly=on','backup/a'],'property may be set but unable to remount filesystem',1],$isOn('backup/a')]);same([],$r['notes']);
+ $GLOBALS['test_calls']=[];same(['notes'=>[],'changed'=>[],'unchecked'=>[]],zfsmSyncoidProtectTarget(zfsmSyncoidJob(['source'=>'cache/a','target'=>'backup/a']),[]));same([],$GLOBALS['test_calls']);
+});
+check('a changed destination and an unknown zfs refusal are named, other output stays private',function(){
+ $r=zfsmSyncoidFailure("INFO: Sending\ncannot receive incremental stream: destination backup/a has been modified\nsince most recent snapshot\nmbuffer: error",2);same('destination_modified',$r['error_code']);
+ $r=zfsmSyncoidFailure("ssh key SECRET\ncannot receive new filesystem stream: something odd\nroot@host SECRET",2);same('native_failure',$r['error_code']);
+ same('Native transfer failed (exit 2). ZFS reported: cannot receive new filesystem stream: something odd. Inspect source, receiver and retained partial state before retrying.',$r['reason']);
+ same('Native transfer failed (exit 2). Inspect source, receiver and retained partial state before retrying.',zfsmSyncoidFailure('ssh key SECRET',2)['reason']);
+});
 check('blocked replication reasons group destination snapshots and normalize older raw reasons',function(){
  $outside=[['dataset'=>'backup/a','snapshot'=>'2026-12-19-161012'],['dataset'=>'backup/a/child','snapshot'=>'2026-12-19-161012']];
  same('Destination has snapshots outside the source lineage: 2026-12-19-161012 — backup/a and 1 child dataset (child).',zfsmSyncoidOutsideLineageReason($outside,'backup/a'));

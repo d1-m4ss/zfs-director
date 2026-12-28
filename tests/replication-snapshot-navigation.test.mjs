@@ -158,7 +158,7 @@ async function setup(options = {}) {
               type: "run",
               value: { type: "replication", id: "r1" },
               warnings: [
-                "No automatic rollback, foreign snapshot cleanup or destination deletion.",
+                "No rollback of changed files, foreign snapshot cleanup or destination deletion.",
               ],
               inspection: {
                 source: {

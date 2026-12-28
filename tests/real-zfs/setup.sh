@@ -28,6 +28,8 @@ chmod 600 /root/.ssh/authorized_keys
 (systemctl start ssh 2>/dev/null || systemctl start sshd 2>/dev/null || service ssh start) >/dev/null 2>&1 || true
 : > /root/.ssh/known_hosts; ssh-keyscan -T 5 127.0.0.1 >> /root/.ssh/known_hosts 2>/dev/null
 ssh -o BatchMode=yes -o ConnectTimeout=5 root@127.0.0.1 true || { echo "loopback SSH is not usable" >&2; exit 2; }
+# pv 1.10 of Ubuntu 26.04 never exits when zfs receive refuses a stream; syncoid works without it.
+[ ! -x /usr/bin/pv ] || mv /usr/bin/pv /usr/bin/pv.off
 status=0
 run() { name=$1; shift; echo "== $name"; "$@" > "$out/$name.log" 2>&1 || { echo "FAILED: $name (see $out/$name.log)"; status=1; }; }
 run capture sh -c "php '$root/tests/native-linux/real-zfs-capture.php' > '$out/capture.json'"

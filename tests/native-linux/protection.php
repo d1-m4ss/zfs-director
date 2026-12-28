@@ -26,6 +26,40 @@ nativeCheck('foreign receiver snapshot blocks without rollback or deletion',func
 nativeCheck('recursive delivery verifies root and child GUIDs',function()use($src,$dst){
  $r=zfsmSyncoidJob(['id'=>'a3','source'=>$src.'/tree','target'=>$dst.'/tree','source_guid'=>zfsmReadIdentity($src.'/tree')['guid'],'recursive'=>true]);$s=zfsmProtectionReadStore();$s['replications']['a3']=$r;zfsmProtectionWriteStore($s);$j=nativeJob('replication','a3');nativeExpect($j['verified_outcome']==='completed',json_encode($j['verification']));nativeExpect(count($j['verification']['checkpoints'])===2,'Child checkpoint was not verified');return $j['verification'];
 });
+// A file that is deleted but still open while the snapshot is taken: ZFS finishes the removal in a mounted
+// writable copy and then refuses every later snapshot.
+function nativeOpenDeleted(string $dataset,string $snapshot): void {
+ $path=nativeCommand(['get','-H','-o','value','mountpoint',$dataset]).'/open-'.$snapshot;$f=fopen($path,'w+b');fwrite($f,random_bytes(300000));fflush($f);fsync($f);unlink($path);nativeCommand(['snapshot',$dataset.'@'.$snapshot]);fclose($f);
+}
+function nativeWritten(string $dataset): int { nativeCommand(['list',$dataset]);runProcess('zpool',['sync',explode('/',$dataset)[0]]);return (int)nativeCommand(['get','-H','-p','-o','value','written',$dataset]); }
+function nativeReadonly(string $dataset): string { return nativeCommand(['get','-H','-o','value','readonly',$dataset]); }
+nativeCheck('a copy is read-only after its first replication and stays usable with open deleted files at the source',function()use($src,$dst){
+ nativeCommand(['create',$src.'/ro']);nativeCommand(['create',$src.'/ro/child']);$r=zfsmSyncoidJob(['id'=>'a4','source'=>$src.'/ro','target'=>$dst.'/ro','source_guid'=>zfsmReadIdentity($src.'/ro')['guid'],'recursive'=>true]);$s=zfsmProtectionReadStore();$s['replications']['a4']=$r;zfsmProtectionWriteStore($s);
+ $j=nativeJob('replication','a4');nativeExpect($j['verified_outcome']==='completed',json_encode($j['verification']));foreach(['','/child']as$c)nativeExpect(nativeReadonly($dst.'/ro'.$c)==='on','Copy is writable: '.$c);
+ foreach(['','/child']as$c)nativeCommand(['mount',$dst.'/ro'.$c]);$mount=nativeCommand(['get','-H','-o','value','mountpoint',$dst.'/ro']);nativeExpect(@file_put_contents($mount.'/mine','x')===false,'A file was written into the copy');
+ foreach(['one','two']as$n){nativeOpenDeleted($src.'/ro',$n);nativeOpenDeleted($src.'/ro/child',$n);sleep(1);$j=nativeJob('replication','a4');nativeExpect($j['verified_outcome']==='completed',$n.': '.json_encode($j['verification']));}
+ return $j['verification'];
+});
+nativeCheck('a writable copy that ZFS changed by itself is repaired by the next run',function()use($src,$dst){
+ // The state older versions left behind: writable, mounted, and cleaned up by ZFS after the last receive.
+ nativeCommand(['set','readonly=off',$dst.'/ro']);nativeOpenDeleted($src.'/ro','three');$from=zfsmSyncoidInspect(zfsmProtectionReadStore()['replications']['a4']);$last=end($from['target']['']['snapshots'])['name'];
+ $send=proc_open('zfs send -I '.escapeshellarg($src.'/ro@'.$last).' '.escapeshellarg($src.'/ro@three').' | zfs receive -u '.escapeshellarg($dst.'/ro'),[],$pipes);nativeExpect(proc_close($send)===0,'Preparation failed');sleep(2);
+ $written=nativeWritten($dst.'/ro');nativeExpect($written>0,'The fixture did not reproduce the self-made change');
+ nativeCommand(['inherit','readonly',$dst.'/ro']);$j=nativeJob('replication','a4');nativeExpect($j['verified_outcome']==='completed',json_encode($j['verification']));nativeExpect(str_contains($j['verification']['reason'],'no file differed'),$j['verification']['reason']);nativeExpect(nativeReadonly($dst.'/ro')==='on','Copy is writable');return ['written'=>$written]+$j['verification'];
+});
+nativeCheck('Sanoid-style retention still works on a read-only copy',function()use($dst){
+ $r=runProcess('zfs',['snapshot',$dst.'/ro@retention-probe']);nativeExpect($r['code']===0,$r['output']);$r=runProcess('zfs',['destroy',$dst.'/ro@retention-probe']);nativeExpect($r['code']===0,$r['output']);$r=runProcess('zfs',['destroy',$dst.'/ro@one']);nativeExpect($r['code']===0,$r['output']);sleep(1);$j=nativeJob('replication','a4');nativeExpect($j['verified_outcome']==='completed',json_encode($j['verification']));return $j['verification'];
+});
+nativeCheck('files changed on the copy are kept, named, and never rolled back; readonly=off set by the owner stays',function()use($src,$dst){
+ nativeCommand(['set','readonly=off',$dst.'/ro']);$mount=nativeCommand(['get','-H','-o','value','mountpoint',$dst.'/ro']);file_put_contents($mount.'/mine','keep me');nativeWritten($dst.'/ro');sleep(1);
+ $j=nativeJob('replication','a4');nativeExpect($j['verified_outcome']==='failed'&&($j['verification']['error_code']??'')==='destination_modified',json_encode($j['verification']));nativeExpect(nativeReadonly($dst.'/ro')==='off','The owner setting was changed');nativeExpect(file_get_contents($mount.'/mine')==='keep me','The file was lost');
+ nativeCommand(['inherit','readonly',$dst.'/ro']);sleep(1);$j=nativeJob('replication','a4');nativeExpect(($j['verification']['error_code']??'')==='destination_modified'&&str_contains($j['verification']['reason'],'/mine'),json_encode($j['verification']));nativeExpect(file_get_contents($mount.'/mine')==='keep me','The file was lost');return $j['verification'];
+});
+nativeCheck('an unmounted changed copy is reported as not comparable; a new child of a read-only copy still replicates and mounts',function()use($src,$dst){
+ $mount=nativeCommand(['get','-H','-o','value','mountpoint',$dst.'/ro']);nativeCommand(['unmount','-f',$dst.'/ro']);sleep(1);$j=nativeJob('replication','a4');nativeExpect(str_contains($j['verification']['reason'],'must be mounted'),json_encode($j['verification']));
+ nativeCommand(['mount',$dst.'/ro']);nativeExpect(file_get_contents($mount.'/mine')==='keep me','The file was lost');$t=zfsmSyncoidInspect(zfsmProtectionReadStore()['replications']['a4'])['target']['']['snapshots'];nativeCommand(['rollback',$dst.'/ro@'.end($t)['name']]);
+ nativeCommand(['create',$src.'/ro/late']);sleep(1);$j=nativeJob('replication','a4');nativeExpect($j['verified_outcome']==='completed',json_encode($j['verification']));nativeExpect(nativeReadonly($dst.'/ro/late')==='on','New child is writable');nativeCommand(['mount',$dst.'/ro/late']);return $j['verification'];
+});
 nativeCheck('retention prunes owned GUIDs while preserving manual Sanoid-looking snapshot',function()use($src){
  $name=$src.'/policy@autosnap_2000-01-01_00:00:00_hourly';$probe=runProcess('zfs',['list','-H','-o','name',$name]);if($probe['code']!==0)nativeCommand(['snapshot',$name]);$guid=zfsmReadIdentity($name)['guid'];
  $s=zfsmProtectionReadStore();$original=$s['policies']['a1'];$p=$original;$p['autosnap']=false;$p['autoprune']=true;foreach(zfsmSanoidTiers()as$t)$p[$t]=0;$s['policies']['a1']=$p;zfsmProtectionWriteStore($s);

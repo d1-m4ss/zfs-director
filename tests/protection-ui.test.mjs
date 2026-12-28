@@ -342,7 +342,7 @@ test('policy and protection run show completed-with-warnings counts without an e
 
 const realReplicationReview=()=>{
  const snap=(name,txg)=>({name,creation:1766949364,txg});
- return {type:'run',value:{type:'replication',id:'r1'},warnings:['No automatic rollback, foreign snapshot cleanup or destination deletion.'],inspection:{
+ return {type:'run',value:{type:'replication',id:'r1'},warnings:['No rollback of changed files, foreign snapshot cleanup or destination deletion.'],inspection:{
   source:{'':{guid:'1',snapshots:{111:snap('2025-12-28-211604','1'),222:snap('autosnap_daily','2')},resume:false},'/library':{guid:'2',snapshots:{333:snap('2025-12-28-211604','1'),444:snap('autosnap_daily','2')},resume:false}},
   target:{'':{guid:'9',snapshots:[],resume:false}},expected:{'':'222','/library':'444'},blockers:[]}};
 };
