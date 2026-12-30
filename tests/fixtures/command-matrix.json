@@ -29,6 +29,12 @@
   "destructive": false,
   "observed": false
  },
+ "cancelsnapshotdiff": {
+  "kind": "admin",
+  "lock": "none",
+  "destructive": false,
+  "observed": false
+ },
  "cleanupmutation": {
   "kind": "admin",
   "lock": "operation",
@@ -72,6 +78,12 @@
   "observed": false
  },
  "deletefinishedjobs": {
+  "kind": "admin",
+  "lock": "config",
+  "destructive": false,
+  "observed": false
+ },
+ "deletesnapshotdiff": {
   "kind": "admin",
   "lock": "config",
   "destructive": false,
@@ -443,6 +455,18 @@
   "destructive": false,
   "observed": false
  },
+ "snapshotdiffinfo": {
+  "kind": "read",
+  "lock": "none",
+  "destructive": false,
+  "observed": false
+ },
+ "snapshotdiffpage": {
+  "kind": "read",
+  "lock": "none",
+  "destructive": false,
+  "observed": false
+ },
  "snapshotfileinfo": {
   "kind": "read",
   "lock": "none",
@@ -451,6 +475,12 @@
  },
  "snapshotfiles": {
   "kind": "read",
+  "lock": "none",
+  "destructive": false,
+  "observed": false
+ },
+ "startsnapshotdiff": {
+  "kind": "admin",
   "lock": "none",
   "destructive": false,
   "observed": false

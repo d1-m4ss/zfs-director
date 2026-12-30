@@ -14,7 +14,7 @@ test('the job type filter offers only the kinds of work the list shows, and a da
  const x=await workspace();try{
   const j=x.jobs[0];Object.assign(j,{schema:7,type:'operation',label:'Create snapshots',command:'snapshotdataset',state:'recovery_required',stage:'invalid_journal',source:'cache/data',diagnostics:{issue:'invalid_journal',detail:'Invalid request journal fields'}});delete j.error;await x.poll();const row=x.root.querySelector('[data-job-id]');
   assert.equal(row.querySelector('summary strong').textContent,'Unreadable job · cache/data');assert.equal(row.querySelector('[role=status]').textContent,'Needs inspection: the job record cannot be read');
-  const choices=[...x.root.querySelector('[aria-label="Job type"]').options].map(o=>o.value);assert.deepEqual(choices,['all','restore','archive','conversion','deletion','policy','replication']);
+  const choices=[...x.root.querySelector('[aria-label="Job type"]').options].map(o=>o.value);assert.deepEqual(choices,['all','restore','archive','diff','conversion','deletion','policy','replication']);
  }finally{x.close();}
 });
 test('deletion Jobs show real directory counters, indeterminate ZFS stages and verified outcomes without opening technical details',async()=>{

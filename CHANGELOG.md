@@ -1,3 +1,14 @@
+### 2026.12.30.1
+
+Unified **Snapshot File Manager / Diff**: compare any two snapshots of the same dataset — or compare a snapshot against Current data natively via `zfs diff -FH` without creating a temporary snapshot — directly inside the Snapshot File Manager. Diff starts Off by default so normal browsing stays instant and never wakes sleeping HDDs.
+
+- **Older (From) → Newer (To) ordering:** snapshots are always ordered chronologically (by `creation` / `createtxg`, with a notice if sides were swapped), with an instant `written@from` pre-check before starting.
+- **Filters, views & labels:** switch between **Folders** and **All changes**, filter by `Added`, `Modified`, `Deleted` and `Renamed`, search by name, and see lazy visible-page `Attributes only`, `and modified` and `Replaced` indicators.
+- **Huge datasets (>100,000 changes):** switches automatically to a Top-level folders breakdown with multi-level `Compare folder` drill-down.
+- **Non-blocking background worker & Jobs:** keep browsing below while a comparison runs (with elapsed timer and Cancel); runs taking 30 seconds or longer send a single Unraid notification. Results are cached in RAM (24 hours for snapshot diffs, up to 20 cached; 1 hour for live diffs), reopen from **Jobs → Open Diff** without waking sleeping HDDs, can be deleted manually from Jobs, and are automatically invalidated when compared snapshots or datasets are destroyed or rolled back.
+- **Direct Download & Restore from Diff:** restore single or bulk selections with a **Version** chooser (`Older (From)` / `Newer (To)`), GUID verification, conflict preview and non-following symlink safety. Temporary snapshot holds are released by immutable GUID across the pool even after a snapshot or dataset rename.
+- **Fixed:** periodic 30-second background refreshes and `Running now` updates no longer close an open Snapshot File Manager window; added dedicated responsive 6-column mobile layout for Diff tables and controls.
+
 ### 2026.12.28.1
 
 Replication copies are now read-only. ZFS leaves a received dataset writable; Director now sets `readonly=on` on it, so files in a backup cannot be changed or deleted by accident. Snapshots on the copy can still be received and removed, so Sanoid can still prune old ones. Do not create snapshots on the copy: one that the source does not have blocks the next replication. Existing copies become read-only at their next run. To write to a copy, run `zfs set readonly=off` on it; Director leaves that setting alone. A copy that already contains datasets the job does not manage stays writable, and the job says so.

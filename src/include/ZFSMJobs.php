@@ -169,7 +169,7 @@ function zfsmPendingJobs(?string $lane=null) {
     $jobs=[];$seen=[];
     foreach (glob(zfsmJobDirectory($GLOBALS['plugin_state']).'/*.json')?:[] as $file) {
         $seen[basename($file,'.json')]=true;
-        try { $job=zfsmReadJobForQueue($file); if (zfsmJobProblem($job)) continue; if (in_array($job['state']??'',['queued','running'],true) || ((in_array($job['type']??'',['restore','archive'],true)&&!empty($job['hold_owned']) || (function_exists('zfsmArchiveNeedsCleanup')&&zfsmArchiveNeedsCleanup($job)))&&($job['cleanup_retry_after']??0)<=time())) $jobs[]=$job; }
+        try { $job=zfsmReadJobForQueue($file); if (zfsmJobProblem($job)) continue; if (in_array($job['state']??'',['queued','running'],true) || ((in_array($job['type']??'',['restore','archive','diff'],true)&&!empty($job['hold_owned']) || (function_exists('zfsmArchiveNeedsCleanup')&&zfsmArchiveNeedsCleanup($job)))&&($job['cleanup_retry_after']??0)<=time())) $jobs[]=$job; }
         catch (Throwable $error) { /* Invalid journals remain visible for manual recovery. */ }
     }
     // A scheduled policy check (REL-002) starts in the tmpfs runtime queue; the worker, dedup
@@ -256,7 +256,7 @@ function zfsmRecordRejectedConversion($source,$failed,$audit_id) {
     zfsmJobAtomicWrite(zfsmJobFile($id),$job);return $job;
 }
 function zfsmJobProblem($job) {
-    if (!in_array($job['schema']??null,[1,2,4,5,6,7],true)) return ['unsupported_schema','Unsupported journal schema; automatic actions are disabled. Inspect the journal and retained data manually.'];
+    if (!in_array($job['schema']??null,[1,2,4,5,6,7,8],true)) return ['unsupported_schema','Unsupported journal schema; automatic actions are disabled. Inspect the journal and retained data manually.'];
     if (!in_array($job['state']??null,['queued','running','completed','failed','cancelled','recovery_required'],true)) return ['invalid_journal','Unknown job state; manual inspection is required.'];
     if($job['schema']===5){
         $allowed=['schema','type','id','state','stage','source','created','updated','started_at','finished_at','error_code','error','audit_id','stage_history','stage_history_complete','stage_history_dropped'];
@@ -265,6 +265,7 @@ function zfsmJobProblem($job) {
     if ($job['schema']===4) return zfsmProtectionJobProblem($job);
     if ($job['schema']===7) {try{zfsmValidateRequestJob($job);return null;}catch(Throwable$error){return ['invalid_journal',$error->getMessage()];}}
     if ($job['schema']===6) {try{zfsmValidateDeletionJob($job);return null;}catch(Throwable$error){return ['invalid_journal',$error->getMessage()];}}
+    if ($job['schema']===8) {try{zfsmValidateDiffJobShape($job);return null;}catch(Throwable$error){return ['invalid_journal',$error->getMessage()];}}
     if (($job['schema']===1 && !in_array($job['type']??'conversion',['conversion'],true)) || ($job['schema']===2 && !in_array($job['type']??'',['restore','archive'],true))) return ['invalid_journal','Journal type does not match its schema; manual inspection is required.'];
     if ($job['schema']===1) {
         if (!is_string($job['owner_guid']??null) || !preg_match('/^[0-9]+$/D',$job['owner_guid']) || !is_string($job['source_identity']['ino']??null) || !preg_match('/^[0-9]+$/D',$job['source_identity']['ino'])) return ['invalid_journal','Conversion ownership evidence is missing; manual inspection is required.'];
@@ -320,6 +321,7 @@ function zfsmJobPresentation($job,$file,$worker_running,$problem=null) {
     if(!$problem&&($job['schema']??null)===5){$job['actions']=['cancel'=>false,'resume'=>false,'download'=>false,'inspect'=>true];$job['retained_data']=['source'=>$job['source'],'message'=>'Conversion was rejected before it started. No data was copied or moved; no recovery directory was created by this attempt. Review the cause, then submit a new request.'];}
     if(!$problem&&($job['schema']??null)===6){$job['actions']=['cancel'=>false,'resume'=>false,'download'=>false,'inspect'=>true];$job['retained_data']=['source'=>$job['source'],'recovery'=>$job['recovery']??null,'message'=>!empty($job['rejected'])?'Deletion was rejected before it started. No deletion was attempted.':'Deletion cannot be undone or resumed automatically. After a failure, inspect remaining objects and recovery data, refresh the inventory and submit a fresh reviewed request.'];}
     if(!$problem&&($job['schema']??null)===7){$job['actions']=['cancel'=>false,'resume'=>false,'download'=>false,'inspect'=>true];$job['execution_active']=in_array($job['state'],['queued','running'],true)&&zfsmRequestJobActive($job);$job['retained_data']=['source'=>$job['source'],'message'=>'Recorded operation; it is never replayed by the worker. Inspect actual state before any new request.'];}
+    if(!$problem&&($job['schema']??null)===8){$cacheReady=($job['state']??'')==='completed'&&empty($job['cache_removed'])&&(int)($job['expires']??0)>time()&&function_exists('zfsmDiffCacheFile')&&is_file(zfsmDiffCacheFile($job['id']));$job['cache_status']=!empty($job['cache_removed'])?'removed':(($job['state']??'')==='completed'?($cacheReady?'ready':'expired'):'unavailable');$job['actions']=['cancel'=>$active,'resume'=>false,'download'=>false,'open_diff'=>$cacheReady,'delete'=>!$active&&empty($job['hold_owned']),'inspect'=>true];$job['retained_data']=['source'=>$job['source']??null,'target'=>$job['target']??null,'hold_owned'=>!empty($job['hold_owned']),'message'=>'Read-only comparison cache in RAM. Deleting this job removes its cached diff list only; snapshots and files are never modified.'];}
     return zfsmRedactJobData($job);
 }
 // Jobs lists only functional work: conversion, restore and ZIP preparation, deletion, requests
@@ -328,7 +330,7 @@ function zfsmJobPresentation($job,$file,$worker_running,$problem=null) {
 // An unreadable journal stays listed so that it can be inspected.
 function zfsmJobListed($job) {
     $schema=$job['schema']??null;
-    if(!in_array($schema,[1,2,4,5,6,7],true)||zfsmJobProblem($job))return true;
+    if(!in_array($schema,[1,2,4,5,6,7,8],true)||zfsmJobProblem($job))return true;
     if($schema===7)return false;
     if($schema===4)return ($job['type']??'')==='replication'||($job['trigger']??'')==='manual';
     return true;
@@ -357,8 +359,8 @@ function zfsmJobPage($page=1,$page_size=25,$options=null) {
     $filterOptions=is_array($options)?array_diff_key($options,['listed'=>1]):[];
     if ($options!==null) {
         if(!is_array($options))throw new InvalidArgumentException('Invalid jobs options');
-        $types=['all','restore','archive','conversion','deletion','policy','replication'];
-        foreach(['filter'=>['all','active','needs_attention','completed','recovery','restore','archive','conversion','deletion','policy','replication'],'type'=>$types,'sort'=>['newest','oldest','attention']]as$key=>$allowed)if(isset($options[$key])&&(!is_string($options[$key])||!in_array($options[$key],$allowed,true)))throw new InvalidArgumentException('Invalid jobs '.$key);
+        $types=['all','restore','archive','diff','conversion','deletion','policy','replication'];
+        foreach(['filter'=>['all','active','needs_attention','completed','recovery','restore','archive','diff','conversion','deletion','policy','replication'],'type'=>$types,'sort'=>['newest','oldest','attention']]as$key=>$allowed)if(isset($options[$key])&&(!is_string($options[$key])||!in_array($options[$key],$allowed,true)))throw new InvalidArgumentException('Invalid jobs '.$key);
     }
     $directory=zfsmJobDirectory($GLOBALS['plugin_state']); $files=@scandir($directory);
     if ($files===false) throw new RuntimeException('Job storage is unavailable');

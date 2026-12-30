@@ -84,7 +84,7 @@ function zfsmCreateWorkspace(options) {
         function append(key,value){if(value&&typeof value==='object'){for(const [child,item] of Object.entries(value))append(key+'['+child+']',item);}else body.append(key,value===null||value===undefined?'':String(value));}
         append('csrf_token',options.csrf||'');for(const [key,value] of Object.entries(fields))append(key,value);
         const controller=new AbortController();controllers.add(controller);
-        const timeout=setTimeout(()=>controller.abort(),fields.cmd.startsWith('protection')?130000:['snapshotfiles','snapshotarchiveestimate','previewrestore','restoresnapshotfiles','snapshotfileinfo','previewdestroy','previewrollback'].includes(fields.cmd)?130000:['inventory','inventorysnapshots','pooldiagnostics'].includes(fields.cmd)?60000:fields.cmd==='scrubpool'?30000:15000);
+        const timeout=setTimeout(()=>controller.abort(),fields.cmd.startsWith('protection')?130000:['snapshotfiles','snapshotarchiveestimate','previewrestore','restoresnapshotfiles','snapshotfileinfo','previewdestroy','previewrollback','snapshotdiffinfo','snapshotdiffpage','startsnapshotdiff','cancelsnapshotdiff','deletesnapshotdiff'].includes(fields.cmd)?130000:['inventory','inventorysnapshots','pooldiagnostics'].includes(fields.cmd)?60000:fields.cmd==='scrubpool'?30000:15000);
         try{
             const response=await fetch(options.url,{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/x-www-form-urlencoded;charset=UTF-8','X-CSRF-Token':options.csrf||''},body,signal:controller.signal});
             if(!response.ok)throw new Error('HTTP '+response.status);
@@ -408,7 +408,7 @@ function zfsmCreateWorkspace(options) {
             if(!showRecoveryFiles&&selected()?.kind==='directory'&&servicePath(selection)){selection=selected().node.name;selectionIdentity=selectionFingerprint();}
             const area=node('div',undefined,'zfsm-workarea');browserHost=node('div',undefined,'zfsm-browser');const detail=node('section',undefined,'zfsm-detail');detailHeading=node('div',undefined,'zfsm-detail-heading');const tabs=node('nav',undefined,'zfsm-tabs');tabs.setAttribute('aria-label','Workspace tabs');
             const item=selected();if(!poolTabs.has(tab)&&!unchecked(pool))tab=compatibleTab(item,tab);
-            for(const [key,label] of [['overview','Overview'],['properties','Properties'],['snapshots','Snapshots'],['files','File Manager'],['actions','Actions']]){const control=button(label,()=>chooseTab(key),{'data-tab':key});control.prepend(navigationIcon(key));control.disabled=Boolean(item&&compatibleTab(item,key)!==key);if(key==='files'&&control.disabled)control.title='Choose a filesystem dataset, then a snapshot to browse.';if(key==='actions')control.title='Dataset and folder actions';tabs.append(control);}
+            for(const [key,label] of [['overview','Overview'],['properties','Properties'],['snapshots','Snapshots'],['files','File Manager / Diff'],['actions','Actions']]){const control=button(label,()=>chooseTab(key),{'data-tab':key});control.prepend(navigationIcon(key));control.disabled=Boolean(item&&compatibleTab(item,key)!==key);if(key==='files'&&control.disabled)control.title='Choose a filesystem dataset, then a snapshot to browse or compare.';if(key==='actions')control.title='Dataset and folder actions';tabs.append(control);}
             // The tabs describe the detail pane (the selected dataset), so they live inside it.
             detailBody=node('div');detail.append(detailHeading,tabs,detailBody);area.append(browserHost,detail);content.append(area);renderBrowser();renderTab();return;
         }
@@ -439,7 +439,7 @@ function zfsmCreateWorkspace(options) {
         const held=document.activeElement;if(!held?.matches?.('[data-service-action]'))return ()=>{};
         return ()=>{const now=document.activeElement;if(now&&now!==document.body&&(now!==held||held.isConnected))return;(content.querySelector('[data-service-action]')||content.querySelector('button'))?.focus({preventScroll:true});};
     }
-    function redrawServices(){const restore=keepServiceFocus();renderJobs();if(section==='overview')renderSection();restore();}
+    function redrawServices(){const restore=keepServiceFocus();renderJobs();if(section==='overview'&&!explorer)renderSection();restore();}
     // Starting the services reads no pool. After a success only a new Jobs answer ends the busy state.
     async function resumeServices(){
         if(resumeStep)return;resumeStep='request';resumeError='';serviceAnnouncer.textContent='';redrawServices();
@@ -689,9 +689,21 @@ function zfsmCreateWorkspace(options) {
         if(failure(pool))host.append(node('p','Cached inventory is stale. Refresh before acting on current state.','zfsm-notice'));
         host.append(node('pre',data.devices[pool]||'No device list available.'));
     }
+    function syncExplorerAvailability(){
+        if(!explorer)return;
+        const item=selected();
+        if(!item||!data?.pools?.[pool]){explorer.setAvailable(false);return;}
+        // Planned periodic refresh (e.g. every 30s on SSD pools) must not close the open File Manager
+        // or flash "snapshot disappeared" while the pool is simply being re-read.
+        if(refreshing.has(pool)&&!failure(pool)&&!snapshotError(item.node))return;
+        const snaps=subtreeSnapshots(item.node);
+        const match=snaps.find(s=>s.name===explorer.snapshot&&String(s.guid)===explorer.snapshotGuid);
+        explorer.setAvailable(snapshotsLoaded(item.node)&&Boolean(match));
+        explorer.updateSnapshots?.(snaps);
+    }
     function renderSnapshots(){
         if(!snapshotHost)return;const item=selected();if(!item)return;
-        if(explorer){explorer.setAvailable(snapshotsLoaded(item.node)&&subtreeSnapshots(item.node).some(s=>s.name===explorer.snapshot));return;}
+        if(explorer){syncExplorerAvailability();return;}
         const host=snapshotHost,selectedPool=pool,datasets=flatten(pool,false).filter(row=>row.kind==='dataset'&&(row.name===pool||row.name.startsWith(pool+'/')));
         const focus=snapshotFocus&&snapshotFocus.dataset===item.node.name?snapshotFocus:null;if(focus)snapshotFocus=null;
         zfsmRenderSnapshots(host,{node:item.node,pool,config,highlight:focus?{names:focus.names,note:'Highlighted snapshots are outside the replication source lineage. Destroy them here, then inspect the replication again.'}:null,loaded:snapshotsLoaded(item.node),stored:storedOnly(pool),snapshotError:snapshotError(item.node),datasets:datasets.map(row=>row.name),onDataset:name=>{
@@ -702,12 +714,12 @@ function zfsmCreateWorkspace(options) {
     }
     function renderFiles(host,item){
         if(!item)return;
-        if(explorer){explorer.setAvailable(snapshotsLoaded(item.node)&&subtreeSnapshots(item.node).some(s=>s.name===explorer.snapshot&&String(s.guid)===explorer.snapshotGuid));return;}
-        host.replaceChildren(node('h3','Snapshot File Manager'),node('p','Choose a snapshot to browse files, prepare a ZIP or review a restore.','zfsm-muted'));
+        if(explorer){syncExplorerAvailability();return;}
+        host.replaceChildren(node('h3','Snapshot File Manager / Diff'),node('p','Choose a snapshot to browse files, compare snapshots, prepare a ZIP or review a restore.','zfsm-muted'));
         const entry=node('div',undefined,'zfsm-file-entry'),label=node('label'),select=node('select'),empty=node('option','Choose snapshot');empty.value='';select.setAttribute('aria-label','Snapshot to browse');select.append(empty);
         const choices=subtreeSnapshots(item.node).filter(s=>/^[1-9][0-9]*$/.test(String(s.guid||'')));
         for(const snap of choices){const option=node('option',snap.name);option.value=snap.name;select.append(option);}
-        label.append(node('span','Snapshot'),select);const open=button('Open File Manager',()=>{const snap=choices.find(s=>s.name===select.value);if(snap&&snapshotsLoaded(item.node))openAction('browsesnapshot',{...context(item),snapshot:snap.name});},{'data-open-file-manager':''});open.disabled=true;
+        label.append(node('span','Snapshot'),select);const open=button('Open File Manager / Diff',()=>{const snap=choices.find(s=>s.name===select.value);if(snap&&snapshotsLoaded(item.node))openAction('browsesnapshot',{...context(item),snapshot:snap.name});},{'data-open-file-manager':''});open.disabled=true;
         select.disabled=!snapshotsLoaded(item.node);select.addEventListener('change',()=>{open.disabled=!select.value||!snapshotsLoaded(item.node);});entry.append(label,open);host.append(entry);
         if(!snapshotsLoaded(item.node)){if(!storedOnly(pool))host.append(node('p',snapshotError(item.node)||'Refresh snapshot inventory before browsing.','zfsm-notice'));}else if(!choices.length)host.append(node('p','No snapshots are available for this dataset. Create one from Snapshots or Actions.','zfsm-notice'));
     }
@@ -815,19 +827,37 @@ function zfsmCreateWorkspace(options) {
         openForm(host,action,ctx);title.textContent=host.querySelector('form')?.getAttribute('aria-label')||'Operation';dialog.setAttribute('aria-label',title.textContent);
         dialog.showModal();title.tabIndex=-1;title.focus({preventScroll:true});
     }
+    function datasetSnapshotsFor(snapshotName){
+        const ds=String(snapshotName||'').split('@')[0];
+        if(!ds||!data?.datasets)return [];
+        const p=ds.split('/')[0],rootNode=data.datasets[p];
+        if(!rootNode)return [];
+        const find=n=>{if(!n)return null;if(n.name===ds)return n;for(const c of Object.values(n.child||{})){const found=find(c);if(found)return found;}return null;};
+        const target=find(rootNode);
+        return Array.isArray(target?.snapshots)?target.snapshots.slice():[];
+    }
+    function openDiffJob(job){
+        if(!job||!job.from_snapshot)return;
+        const ds=String(job.dataset||job.from_snapshot.split('@')[0]),targetPool=ds.split('/')[0];
+        if(data?.pools?.[targetPool]){pool=targetPool;selection=ds;selectionChanged=false;selectionIdentity=selectionFingerprint();section='datasets';tab='snapshots';renderSection();}
+        openAction('browsesnapshot',{snapshot:job.from_snapshot,snapshotGuid:String(job.from_guid||''),diffJob:job});
+    }
     function openAction(action,ctx){
-        if(!detailBody||justExpired())return;
+        if(!detailBody&&!ctx?.diffJob)return;
+        if(justExpired()&&!ctx?.diffJob)return;
         const currentItem=selected();if(currentItem)ctx={...context(currentItem),...ctx};
         if(action==='browsesnapshot'){
-            const snapshotGuid=currentItem?subtreeSnapshots(currentItem.node).find(snapshot=>snapshot.name===ctx.snapshot)?.guid:null;
+            const dsSnaps=datasetSnapshotsFor(ctx.snapshot);
+            const foundSnap=(currentItem?subtreeSnapshots(currentItem.node):dsSnaps).find(snapshot=>snapshot.name===ctx.snapshot);
+            const snapshotGuid=ctx.snapshotGuid||foundSnap?.guid||null;
             if(!/^[1-9][0-9]*$/.test(String(snapshotGuid||'')))return;
-            invalidateForm();disposeSnapshots();disposeExplorer();detailBody.querySelector('.zfsm-form-host')?.remove();
+            invalidateForm();disposeSnapshots();disposeExplorer();detailBody?.querySelector('.zfsm-form-host')?.remove();
             const host=node('dialog',undefined,'zfsm-file-dialog');host.setAttribute('aria-label','Snapshot File Manager');root.append(host);explorerDialog=host;
-            const close=()=>{disposeExplorer();if(tab==='files'){renderFiles(detailBody,selected());detailBody.querySelector('[aria-label="Snapshot to browse"]')?.focus({preventScroll:true});}else{renderSnapshots();[...snapshotHost.querySelectorAll('[data-file-manager]')].find(control=>control.dataset.fileManager===ctx.snapshot)?.focus({preventScroll:true});}};
+            const close=()=>{disposeExplorer();if(tab==='files'&&detailBody){renderFiles(detailBody,selected());detailBody.querySelector('[aria-label="Snapshot to browse"]')?.focus({preventScroll:true});}else if(snapshotHost){renderSnapshots();[...snapshotHost.querySelectorAll('[data-file-manager]')].find(control=>control.dataset.fileManager===ctx.snapshot)?.focus({preventScroll:true});}};
             host.addEventListener('cancel',event=>{event.preventDefault();close();});
-            explorer=zfsmCreateSnapshotExplorer({host,snapshot:ctx.snapshot,snapshotGuid:String(snapshotGuid),request,getConfig:()=>config,onClose:close,onJobs:()=>navigate('jobs'),download:downloadSnapshot,
+            explorer=zfsmCreateSnapshotExplorer({host,snapshot:ctx.snapshot,snapshotGuid:String(snapshotGuid),snapshots:dsSnaps,initialDiffJob:ctx.diffJob||null,request,getConfig:()=>config,onClose:close,onJobs:()=>{close();navigate('jobs');},onRefreshJobs:()=>loadJobs(),download:downloadSnapshot,
                 // Without automatic refresh nothing may spin up disks unasked. An inventory cached without Media is unknown.
-                askBeforeRead:Number(config.refresh_hdd)===0&&data?.pools?.[ctx.snapshot.split('@')[0].split('/')[0]]?.Media!=='ssd'});explorer.snapshot=ctx.snapshot;explorer.snapshotGuid=String(snapshotGuid);explorer.updateJobs(jobs.jobs);host.showModal();(host.querySelector('[data-spin-up]')||host.querySelector('input[type=search]'))?.focus({preventScroll:true});return;
+                askBeforeRead:Number(config.refresh_hdd)===0&&data?.pools?.[ctx.snapshot.split('@')[0].split('/')[0]]?.Media!=='ssd'});explorer.snapshot=ctx.snapshot;explorer.snapshotGuid=String(snapshotGuid);explorer.updateJobs(jobs.jobs);host.showModal();(host.querySelector('[data-spin-up]')||host.querySelector('[aria-label="Filter names"]')||host.querySelector('[data-diff-toggle]'))?.focus({preventScroll:true});return;
         }
         openActionForm(action,ctx);
     }
@@ -931,7 +961,7 @@ function zfsmCreateWorkspace(options) {
                     diagnostics.set(name,answer);
                 }
             }catch(error){if(stopped)break;const previous=diagnostics.get(name)||{};diagnostics.set(name,Object.assign({},previous,{pool:name,health:previous.health||data.pools[name]&&data.pools[name].Health||'UNKNOWN',severity:knownDiagnosticError(previous)?'error':'unknown',stale:true,reasons:[...new Set([...(previous.reasons||[]),'Unable to refresh diagnostics: '+error.message])]}));}
-            renderPools();if(section==='overview')renderSection();else if(section==='datasets'&&pool===name&&['status','information'].includes(tab)&&detailBody)renderCurrentPoolTab();
+            renderPools();if(section==='overview'&&!explorer)renderSection();else if(section==='datasets'&&pool===name&&['status','information'].includes(tab)&&detailBody)renderCurrentPoolTab();
         }
         diagnosticBusy=false;if(diagnosticPending&&!stopped&&!isCollapsed()){diagnosticPending=false;loadDiagnostics();}else{diagnosticPending=false;scheduleDiagnostics();}
     }
@@ -939,17 +969,27 @@ function zfsmCreateWorkspace(options) {
     function operationText(op){return (op.label||'Another operation')+(op.subject?' · '+op.subject:'')+(Number.isInteger(op.minutes)?' · '+(op.minutes<1?'under 1 min':op.minutes+' min'):'');}
     // A hold must be seen on two polls in a row (about 2.5 s) before the bar appears, so the
     // second-long lock of a scheduled snapshot check does not flash the bar or redraw actions.
-    let operationSeen='';
+    let operationSeen='',readyDiffNotice=null;
+    const seenDiffStates=new Map();
     function renderOperation(op){
         const reported=op&&typeof op==='object'&&!Array.isArray(op)?op:null,key=reported?JSON.stringify([reported.label,reported.subject,reported.job]):'';
         const next=reported&&(key===operationSeen||operationNow)?reported:null;operationSeen=key;
         const changed=Boolean(next)!==Boolean(operationNow);operationNow=next;
-        if(!next){operationNotice.hidden=true;operationNotice.replaceChildren();}
-        else{const parts=[node('span','',"zfsm-operation-pulse"),node('strong','Running now:'),node('span',operationText(next),'zfsm-operation-text'),node('span','Other changes wait until it finishes.','zfsm-muted')];
+        if(!next){
+            if(readyDiffNotice){
+                const d=readyDiffNotice,sum=d.summary||{},cnt=sum.truncated?'More than '+(sum.limit||100000).toLocaleString()+' changes':Number(sum.total||0).toLocaleString()+' changes';
+                operationNotice.replaceChildren(node('strong','Diff ready:'),node('span',d.dataset+' · '+cnt,'zfsm-operation-text'),button('Open Diff',()=>{readyDiffNotice=null;renderOperation(operationNow);openDiffJob(d);}),button('Dismiss',()=>{readyDiffNotice=null;renderOperation(operationNow);}));
+                operationNotice.hidden=false;
+            }else{operationNotice.hidden=true;operationNotice.replaceChildren();}
+        }else{
+            const parts=[node('span','',"zfsm-operation-pulse"),node('strong','Running now:'),node('span',operationText(next),'zfsm-operation-text'),node('span','Other changes wait until it finishes.','zfsm-muted')];
+            const runningDiff=next.job?jobs.jobs.find(j=>j.id===next.job&&j.type==='diff'):null;
+            if(runningDiff)parts.push(button('Open Diff',()=>openDiffJob(runningDiff)));
             if(next.job)parts.push(button('Open in Jobs',()=>{jobsExpanded.add(next.job);navigate('jobs');}));
-            operationNotice.replaceChildren(...parts);operationNotice.hidden=false;}
-        // Re-render dataset actions only when the bar appears or disappears.
-        if(changed&&section==='datasets'&&!activeForm)renderSection();
+            operationNotice.replaceChildren(...parts);operationNotice.hidden=false;
+        }
+        // Re-render dataset actions only when the bar appears or disappears and no modal explorer or form is open.
+        if(changed&&section==='datasets'&&!activeForm&&!explorer)renderSection();
     }
     async function loadJobs(){
         if(stopped||isCollapsed()){jobsWaiting.splice(0).forEach(done=>done());return;}if(jobsBusy){jobsPending=true;return;}jobsBusy=true;clearTimeout(jobsTimer);
@@ -978,7 +1018,7 @@ function zfsmCreateWorkspace(options) {
             if(verifying)resumeStep='';if(!servicesPaused())resumeError='';
         }
         catch(error){if(scope!==JSON.stringify(jobRequestFields()))jobsPending=true;else{jobsError='Job status unavailable. Retained results may be stale: '+error.message;if(verifying)resumeStep='';}}
-        finally{jobsBusy=false;if(!jobsPending||stopped||isCollapsed())jobsWaiting.splice(0).forEach(done=>done());if(!stopped){if(!jobsError)renderOperation(jobs.operation);const running=Number(jobs.counts?.active)||0;sectionButtons.get('jobs').querySelector('.zfsm-nav-label').textContent='Jobs'+(running>0?' · '+running:'');const restore=keepServiceFocus();renderJobs();if(section==='overview')renderSection();restore();if(activeForm&&['cancelconversion','resumeconversion','cancelrestore'].includes(activeForm.action))forms.render(activeForm.host,activeForm.action,activeForm.context);explorer?.updateJobs?.(jobs.jobs);if(isCollapsed()){jobsPending=false;}else if(jobsPending){jobsPending=false;loadJobs();}else jobsTimer=setTimeout(loadJobs,2500);}}
+        finally{jobsBusy=false;if(!jobsPending||stopped||isCollapsed())jobsWaiting.splice(0).forEach(done=>done());if(!stopped){for(const j of jobs.jobs){if(j.type==='diff'){const prev=seenDiffStates.get(j.id);if((prev==='queued'||prev==='running')&&j.state==='completed'&&!explorer){readyDiffNotice=j;}seenDiffStates.set(j.id,j.state);}}if(!jobsError)renderOperation(jobs.operation);const running=Number(jobs.counts?.active)||0;sectionButtons.get('jobs').querySelector('.zfsm-nav-label').textContent='Jobs'+(running>0?' · '+running:'');const restore=keepServiceFocus();renderJobs();if(section==='overview'&&!explorer)renderSection();restore();if(activeForm&&['cancelconversion','resumeconversion','cancelrestore'].includes(activeForm.action))forms.render(activeForm.host,activeForm.action,activeForm.context);explorer?.updateJobs?.(jobs.jobs);if(isCollapsed()){jobsPending=false;}else if(jobsPending){jobsPending=false;loadJobs();}else jobsTimer=setTimeout(loadJobs,2500);}}
     }
     // JOBS-003: a card says what the process was, where it went and how it ended, in words.
     const protectionStages={queued:'Waiting',inspecting:'Checking',transferring:'Sending data',finished:'Finished',cancelled:'Cancelled'};
@@ -994,14 +1034,17 @@ function zfsmCreateWorkspace(options) {
         if(job.state==='recovery_required')return 'Interrupted: check the '+(job.type==='replication'?'destination':'snapshots');
         return String(job.state);
     }
-    const fileStages={queued:'waiting',planned:'getting ready',preparing:'preparing',validating:'checking the request',validating_request:'checking the request',preflight:'checking',acquiring_lock:'getting ready',awaiting_scan:'waiting for the scan',executing_operation:'working',copying:'copying files',verifying:'verifying files',compressing:'making the ZIP',moving:'moving files',target_created:'preparing the new dataset',source_moved:'moving the original aside',creating:'creating the dataset',dataset_created:'creating the dataset',copy_verified:'copy verified',claiming:'keeping the original',source_retained:'keeping the original',reserving:'preparing the mount location',reserved:'mount location ready',mountpoint_pending:'updating the mount point',publishing:'mounting the dataset',published:'checking the mounted dataset'};
+    const fileStages={queued:'waiting',planned:'getting ready',preparing:'preparing',validating:'checking the request',validating_request:'checking the request',preflight:'checking',acquiring_lock:'getting ready',awaiting_scan:'waiting for the scan',executing_operation:'working',comparing:'comparing snapshots',copying:'copying files',verifying:'verifying files',compressing:'making the ZIP',moving:'moving files',target_created:'preparing the new dataset',source_moved:'moving the original aside',creating:'creating the dataset',dataset_created:'creating the dataset',copy_verified:'copy verified',claiming:'keeping the original',source_retained:'keeping the original',reserving:'preparing the mount location',reserved:'mount location ready',mountpoint_pending:'updating the mount point',publishing:'mounting the dataset',published:'checking the mounted dataset'};
     const publishingWords={archive:'finishing the ZIP',restore:'putting files in place'};
     function fileStageWords(job){return job.stage==='publishing'&&publishingWords[job.type]||fileStages[job.stage]||String(job.stage||'').replace(/_/g,' ');}
     function fileJobStatusText(job,phase){
         if(job.diagnostics?.issue)return 'Needs inspection: the job record cannot be read';
         if(job.state==='queued')return 'Waiting';
         if(job.state==='running'){const stage=phase?phase.toLowerCase():fileStageWords(job);return stage?'Running: '+stage:'Running';}
-        if(job.state==='completed')return '✓ Completed';
+        if(job.state==='completed'){
+            if(job.type==='diff'&&job.summary)return '✓ Completed · '+(job.summary.truncated?'More than '+(job.summary.limit||100000).toLocaleString()+' changes':Number(job.summary.total||0).toLocaleString()+' changes');
+            return '✓ Completed';
+        }
         if(job.state==='failed'){const reason=String(job.error||'').split('\n')[0].trim();return 'Failed'+(reason?': '+(reason.length>80?reason.slice(0,77)+'...':reason):'');}
         if(job.state==='cancelled')return 'Cancelled';
         if(job.state==='recovery_required')return 'Needs attention: open the job to see what to check';
@@ -1015,6 +1058,7 @@ function zfsmCreateWorkspace(options) {
             else if(job.schema===4){kind=job.type==='replication'?'Replication':job.type==='policy'?'Snapshot policy':'Protection job';if(job.type==='replication'&&job.destination)subject=job.source+' → '+job.destination;}
             else if(job.schema===5)kind='Refused: conversion';
             else if(job.schema===6)kind=job.rejected?'Refused: deletion':job.kind==='directory'?'Delete directory':'Delete dataset';
+            else if(job.type==='diff'){kind='Snapshot Diff';subject=(job.from_snapshot||job.source||job.id)+' → '+(job.is_live?'Current data':(job.to_snapshot||job.target||''));}
             else if(job.type==='restore'){kind='Restore';subject=(job.snapshot||job.source||job.id)+(job.target?' → '+job.target:'');}
             else if(job.type==='archive'){kind='ZIP';subject=job.snapshot||job.source||job.id;}
             else if(job.type==='conversion'){kind='Conversion';if(job.dataset&&job.source)subject=job.source+' → '+job.dataset;}
@@ -1038,7 +1082,7 @@ function zfsmCreateWorkspace(options) {
         function choice(label,values,current,change){const wrap=node('label'),select=node('select');select.setAttribute('aria-label',label);for(const [value,caption]of values){const option=node('option',caption);option.value=value;select.append(option);}select.value=current;select.addEventListener('change',()=>{change(select.value);jobsPage=1;loadJobs();});wrap.append(node('span',label+' '),select);toolbar.append(wrap);}
         // UX-003: status and type are separate; together they reach every former category.
         choice('Job status',[['all','All'],['active','Active'],['needs_attention','Needs attention'],['completed','Completed']],['all','active','needs_attention','completed'].includes(jobsFilter)?jobsFilter:'all',value=>{jobsFilter=value;resetJobsDelete();});
-        choice('Job type',[['all','All types'],['restore','Restore'],['archive','ZIP'],['conversion','Conversion'],['deletion','Deletion'],['policy','Snapshot policies'],['replication','Replication']],jobsType,value=>{jobsType=value;resetJobsDelete();});
+        choice('Job type',[['all','All types'],['restore','Restore'],['archive','ZIP'],['diff','Snapshot Diff'],['conversion','Conversion'],['deletion','Deletion'],['policy','Snapshot policies'],['replication','Replication']],jobsType,value=>{jobsType=value;resetJobsDelete();});
         choice('Sort jobs',[['newest','Newest first'],['oldest','Oldest first'],['attention','Attention first']],jobsSort,value=>jobsSort=value);
         choice('Jobs per page',[[10,'10'],[25,'25'],[50,'50'],[100,'100']],jobsPageSize,value=>{jobsPageSize=Number(value);savePreferences();});
         {const wrap=node('label',undefined,'zfsm-jobs-archive-toggle'),box=node('input');box.type='checkbox';box.checked=jobsEverything;box.setAttribute('aria-label','Everything, ignore the filters');box.addEventListener('change',()=>{jobsEverything=box.checked;renderJobs();});wrap.append(box,node('span','Everything, ignore the filters'));toolbar.append(wrap);}
@@ -1054,7 +1098,7 @@ function zfsmCreateWorkspace(options) {
             const group=job.group||(['queued','running'].includes(job.state)?'active':job.state==='completed'?'completed':'needs_attention');if(group!==previousGroup){jobsHost.append(node('h3',{active:'Active',needs_attention:'Needs Attention',completed:'Completed'}[group]));previousGroup=group;}
             const warning=typeof zfsmProtectionJobWarning==='function'?zfsmProtectionJobWarning(job):null;
             const copiedPhase=job.type==='conversion'&&job.state==='running'&&!jobsError?(job.stage==='copying'&&job.progress?.stage==='verifying'?'Verifying files':({copy_verified:'Copy verified',claiming:'Retaining original',source_retained:'Verifying retained original',reserving:'Preparing mount location',reserved:'Mount location ready',mountpoint_pending:'Updating dataset mountpoint',publishing:'Mounting dataset',published:'Checking mounted dataset'}[job.stage]||'')):'';
-            const isRestore=job.type==='restore',isArchive=job.type==='archive',isDeletion=job.type==='deletion',deletionStage=({planned:'Waiting to start',validating:'Checking target and protection',scanning:'Counting selected objects',deleting:job.kind==='directory'?'Deleting directory contents':'Deleting reviewed ZFS objects',verifying:'Verifying deletion',completed:'Completed',interrupted:'Inspection required',preflight_rejected:'Request refused',preflight_failed:'Safety check failed'})[(job.state==='running'?job.progress?.stage:null)||job.stage]||job.stage,row=node('div',undefined,'zfsm-job');row.dataset.jobId=job.id;row.append(jobTitleNode(job),node('div',warning?'⚠ '+warning.title:job.schema===4?protectionStatusText(job):!isDeletion?fileJobStatusText(job,job.stage==='copying'?copiedPhase:''):job.state==='recovery_required'?'Needs attention: deletion was interrupted':(job.state==='completed'?'✓ ':'')+({queued:'Queued',running:'In progress',completed:'Completed',failed:'Failed',recovery_required:'Inspection required',cancelled:'Cancelled'})[job.state]+(job.state==='completed'?'':' · '+deletionStage),job.state==='completed'&&!warning?'zfsm-success':'zfsm-job-status'));
+            const isRestore=job.type==='restore',isArchive=job.type==='archive',isDiff=job.type==='diff',isDeletion=job.type==='deletion',deletionStage=({planned:'Waiting to start',validating:'Checking target and protection',scanning:'Counting selected objects',deleting:job.kind==='directory'?'Deleting directory contents':'Deleting reviewed ZFS objects',verifying:'Verifying deletion',completed:'Completed',interrupted:'Inspection required',preflight_rejected:'Request refused',preflight_failed:'Safety check failed'})[(job.state==='running'?job.progress?.stage:null)||job.stage]||job.stage,row=node('div',undefined,'zfsm-job');row.dataset.jobId=job.id;row.append(jobTitleNode(job),node('div',warning?'⚠ '+warning.title:job.schema===4?protectionStatusText(job):!isDeletion?fileJobStatusText(job,job.stage==='copying'?copiedPhase:''):job.state==='recovery_required'?'Needs attention: deletion was interrupted':(job.state==='completed'?'✓ ':'')+({queued:'Queued',running:'In progress',completed:'Completed',failed:'Failed',recovery_required:'Inspection required',cancelled:'Cancelled'})[job.state]+(job.state==='completed'?'':' · '+deletionStage),job.state==='completed'&&!warning?'zfsm-success':'zfsm-job-status'));
             row.lastElementChild.setAttribute('role','status');row.lastElementChild.setAttribute('aria-label','Job '+job.id+' status');
             if(warning)row.lastElementChild.dataset.severity='warning';
             if(job.created)row.append(node('p','Queued: '+date(job.created),'zfsm-muted'));
@@ -1083,9 +1127,12 @@ function zfsmCreateWorkspace(options) {
             const technical=node('details');technical.dataset.jobDiagnostics='';technical.open=jobsDiagnosticsExpanded.has(job.id);technical.append(node('summary','Technical diagnostics'),node('pre',JSON.stringify({id:job.id,type:job.type,schema:job.schema,stage:job.stage,recovery:job.recovery,diagnostics:job.diagnostics,retained_data:job.retained_data,...(job.schema===4?{verified_outcome:job.verified_outcome,verification:job.verification}: {})},null,2)));details.append(timeline,technical);if(job.schema===4)details.prepend(node('p','Verified outcome: '+String(job.verified_outcome||'unknown')+' · Exit code: '+String(job.verification?.exit_code??'Unknown')));row.append(details);
             const controls=node('div',undefined,'zfsm-buttons');controls.append(button('Copy',()=>copyActivity(row,job),{'aria-label':'Copy job '+job.id}));
             function control(label,action){controls.append(button(label,()=>openActionForm(action,{job}),{'data-job-action':action}));}
-            if(job.schema===4&&!jobsError&&job.actions?.cancel)controls.append(button('Cancel protection run',async()=>{try{const answer=await request({cmd:'protectioncancel',job_id:job.id});if(Object.keys(answer.failed||{}).length)throw new Error(Object.values(answer.failed).join('; '));await loadJobs();}catch(error){jobsError=error.message;renderJobs();}}));else if(!jobsError&&(job.actions?job.actions.cancel:job.schema===1&&['queued','running'].includes(job.state)))control('Cancel',isRestore||isArchive?'cancelrestore':'cancelconversion');
-            if(!jobsError&&(job.actions?job.actions.resume:job.schema===1&&!isRestore&&!isArchive&&(['cancelled','failed','recovery_required'].includes(job.state)||(['queued','running'].includes(job.state)&&!jobs.worker_running))))control('Resume','resumeconversion');
+            if(job.schema===4&&!jobsError&&job.actions?.cancel)controls.append(button('Cancel protection run',async()=>{try{const answer=await request({cmd:'protectioncancel',job_id:job.id});if(Object.keys(answer.failed||{}).length)throw new Error(Object.values(answer.failed).join('; '));await loadJobs();}catch(error){jobsError=error.message;renderJobs();}}));else if(isDiff&&!jobsError&&job.actions?.cancel)controls.append(button('Cancel',async()=>{try{const answer=await request({cmd:'cancelsnapshotdiff',job_id:job.id});if(Object.keys(answer.failed||{}).length)throw new Error(Object.values(answer.failed).join('; '));await loadJobs();}catch(error){jobsError=error.message;renderJobs();}},{'data-job-action':'cancelsnapshotdiff'}));else if(!jobsError&&(job.actions?job.actions.cancel:job.schema===1&&['queued','running'].includes(job.state)))control('Cancel',isRestore||isArchive?'cancelrestore':'cancelconversion');
+            if(!jobsError&&(job.actions?job.actions.resume:job.schema===1&&!isRestore&&!isArchive&&!isDiff&&(['cancelled','failed','recovery_required'].includes(job.state)||(['queued','running'].includes(job.state)&&!jobs.worker_running))))control('Resume','resumeconversion');
             if(!jobsError&&job.actions?.publish===true)control('Publish verified copy','publishconversion');
+            if(isDiff&&(job.actions?.open_diff||['queued','running'].includes(job.state)))controls.append(button('Open Diff',()=>openDiffJob(job),{'data-open-diff':job.id}));
+            if(isDiff&&!jobsError&&job.actions?.delete){const del=button('Delete',async()=>{try{const answer=await request({cmd:'deletesnapshotdiff',job_id:job.id});if(Object.keys(answer.failed||{}).length)throw new Error(Object.values(answer.failed).join('; '));jobsNotice=answer.succeeded?.jobs||'Deleted comparison result.';await loadJobs();}catch(error){jobsDeleteError='Unable to delete comparison: '+error.message;renderJobs();}},{'data-delete-diff':job.id});del.classList.add('zfsm-danger');controls.append(del);}
+            if(isDiff&&job.state==='completed')row.append(node('p',job.cache_status==='ready'?'Cached in RAM · expires: '+date(Number(job.expires))+(job.notify_sent?' · Unraid notify sent':''):'Diff cache expired or removed. Compare again to reload.','zfsm-muted'));
             if(isArchive&&job.state==='completed'&&!job.archive_removed&&Number(job.expires)*1000>Date.now())controls.append(button('↓ Download ZIP',()=>downloadSnapshot({cmd:'downloadsnapshotarchive',job_id:job.id},message=>{row.append(node('p',message,'zfsm-error'));})));
             if(isArchive&&job.state==='completed')row.append(node('p',job.archive_removed?'ZIP expired. Prepare a new archive.':'ZIP expires: '+date(Number(job.expires)), 'zfsm-muted'));
             row.append(controls,...(copyNodes.get(job.id)||[]));summary.classList.add('zfsm-job-summary');summary.replaceChildren(row.children[0],row.children[1],node('span',job.created?date(job.created):'Unknown','zfsm-muted'));const visible=[...row.children].filter(child=>(['queued','running'].includes(job.state)&&(child.tagName==='PROGRESS'||child.previousElementSibling?.tagName==='PROGRESS'))||child.getAttribute('role')==='alert'||child.dataset.jobKept!==undefined);const extra=[...row.children].filter(child=>child!==details&&!visible.includes(child));if(visible.length){const feedback=node('span',undefined,'zfsm-job-feedback');feedback.append(...visible);summary.append(feedback);}for(const child of extra)details.append(child);row.replaceChildren(details);if(isDeletion){const result=details.querySelector('[data-deletion-result]');if(result)row.append(result);}if(warning){const notice=node('p',warning.summary,'zfsm-notice');notice.dataset.severity='warning';notice.setAttribute('role','status');summary.after(notice);}jobsHost.append(row);
@@ -1145,9 +1192,10 @@ function zfsmCreateWorkspace(options) {
         const affected=changedTarget||info.stored||info.pools.includes(pool);
         if(section==='datasets'){
             const blank=Boolean(detailBody?.querySelector(':scope > .zfsm-unchecked'));
-            if(changedTarget||!pool||!browserHost||affected&&(blank||!poolTabs.has(tab)&&unchecked(pool)))renderSection();
+            if(explorer){renderBrowser();updateHeading();renderStoredNotice();syncExplorerAvailability();}
+            else if(changedTarget||!pool||!browserHost||affected&&(blank||!poolTabs.has(tab)&&unchecked(pool)))renderSection();
             else if(affected){renderBrowser();updateHeading();renderStoredNotice();if(tab==='snapshots')renderSnapshots();else if(tab==='files'){renderFiles(detailBody,selected());}else if(tab==='devices'){renderCurrentPoolTab();}else if(tab==='properties'){if(!activeForm)renderTab();}else if(!activeForm&&['overview','details'].includes(tab)){detailBody.replaceChildren();const item=selected();if(item)(tab==='details'?renderDatasetInformation:renderOverview)(detailBody,item);}else if((!activeForm||actionDialog)&&tab==='actions'){detailBody.replaceChildren();renderActions(detailBody,selected());}}
-        }else if(section==='overview')renderSection();else if(section==='create'&&(!activeForm||previousPool!==pool))renderSection();
+        }else if(section==='overview'&&!explorer)renderSection();else if(section==='create'&&(!activeForm||previousPool!==pool)&&!explorer)renderSection();
         if(activeForm&&affected)forms.render(activeForm.host,activeForm.action,activeForm.context);
         if(collapsible)updateCollapseUI();
         if(newCycle&&!isCollapsed())loadDiagnostics();
@@ -1170,11 +1218,12 @@ function zfsmCreateWorkspace(options) {
     }
     // Redraws what depends on freshness; selected is false when only another pool changed.
     function updateViews(current){
-        const restore=keepFocus();renderPools();if(section==='overview')renderSection();
+        const restore=keepFocus();renderPools();if(section==='overview'&&!explorer)renderSection();
         if(!current){restore();return;}
         renderBrowser();
         if(section==='datasets'&&detailBody){
-            if(!poolTabs.has(tab)&&unchecked(pool))renderTab();
+            if(explorer){renderStoredNotice();syncExplorerAvailability();}
+            else if(!poolTabs.has(tab)&&unchecked(pool))renderTab();
             else{renderStoredNotice();if(tab==='snapshots')renderSnapshots();else if(tab==='files'){renderFiles(detailBody,selected());}else if(['status','information','devices'].includes(tab))renderCurrentPoolTab();else if(['overview','details','actions'].includes(tab)&&(!activeForm||actionDialog&&tab==='actions')){detailBody.replaceChildren();const item=selected();if(item)(tab==='details'?renderDatasetInformation:tab==='actions'?renderActions:renderOverview)(detailBody,item);}}
         }
         if(activeForm)forms.render(activeForm.host,activeForm.action,activeForm.context);

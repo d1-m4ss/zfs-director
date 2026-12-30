@@ -286,7 +286,7 @@ function zfsmSyncoidProtectTarget(array $j,array $target): array {
 }
 // "M<TAB>/path" from zfs diff; every byte outside printable ASCII arrives as a backslash and four octal digits.
 function zfsmSyncoidDiffName(string $line): string {
-    $path=explode("\t",$line)[1]??$line;$text=preg_replace_callback('/\\\\([0-7]{4})/',fn($m)=>chr(octdec($m[1])&255),$path);
+    $path=explode("\t",$line)[1]??$line;$text=function_exists('zfsmDiffUnescapePath')?zfsmDiffUnescapePath($path):preg_replace_callback('/\\\\([0-7]{4})/',fn($m)=>chr(octdec($m[1])&255),$path);
     if(preg_match('//u',$text)!==1)$text=$path;
     $text=preg_replace('/\p{C}/u','?',$text)??'?';return preg_match('/^.{200}(?=.)/us',$text,$cut)===1?$cut[0].'…':$text;
 }

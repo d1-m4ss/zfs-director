@@ -73,7 +73,7 @@ try {
             // a crash, and a cooperative stop uses the same stop marker.
             $monitor=proc_open([PHP_BINARY,__DIR__.'/zfsm-monitor.php'],[0=>['file','/dev/null','r'],1=>['file',$runtime.'/monitor.log','a'],2=>['redirect',1]],$monitor_pipes,null,null,['bypass_shell'=>true]);
         }
-        if($lane==='files'&&time()>=$historyCheckAt){$historyCheckAt=time()+60;try{zfsmJobHistoryCleanup();}catch(Throwable$error){error_log('ZFS Director: job history maintenance unavailable');}try{zfsmRequestRuntimeSweep();}catch(Throwable$error){error_log('ZFS Director: request journal maintenance unavailable');}try{zfsmProtectionSweepRuntimeQueue();}catch(Throwable$error){error_log('ZFS Director: protection queue maintenance unavailable');}try{zfsmAuditRetentionRun();}catch(Throwable$error){error_log('ZFS Director: audit retention maintenance unavailable');}}
+        if($lane==='files'&&time()>=$historyCheckAt){$historyCheckAt=time()+60;try{zfsmJobHistoryCleanup();}catch(Throwable$error){error_log('ZFS Director: job history maintenance unavailable');}try{if(function_exists('zfsmDiffCleanupExpired'))zfsmDiffCleanupExpired();}catch(Throwable$error){error_log('ZFS Director: diff cache maintenance unavailable');}try{zfsmRequestRuntimeSweep();}catch(Throwable$error){error_log('ZFS Director: request journal maintenance unavailable');}try{zfsmProtectionSweepRuntimeQueue();}catch(Throwable$error){error_log('ZFS Director: protection queue maintenance unavailable');}try{zfsmAuditRetentionRun();}catch(Throwable$error){error_log('ZFS Director: audit retention maintenance unavailable');}}
         foreach (zfsmPendingJobs($lane) as $job) {
             if (zfsmWorkerStopRequested()) break;
             if(($job['schema']??null)===7){try{zfsmObserveRequestJob($job['id']);}catch(Throwable$error){error_log('ZFS Director: request job requires inspection');}continue;}
@@ -85,9 +85,10 @@ try {
                 // its dataset scope; recovery of an interrupted job still runs immediately.
                 if(($job['state']??'')==='queued'&&zfsmProtectionJobConflict($job)!==null)continue;
                 $GLOBALS['zfsm_operation_lock_handle']=$lock;
-                $label=($job['schema']??null)===6?(($job['kind']??null)==='dataset'?'Delete dataset':'Delete directory'):(($job['type']??'')==='archive'?'Prepare ZIP':(($job['type']??'')==='restore'?'Restore files':'Convert directory'));
+                $label=($job['schema']??null)===6?(($job['kind']??null)==='dataset'?'Delete dataset':'Delete directory'):(($job['schema']??null)===8?'Compare snapshots':(($job['type']??'')==='archive'?'Prepare ZIP':(($job['type']??'')==='restore'?'Restore files':'Convert directory')));
                 zfsmOperationLockDescribe($label,is_string($job['source']??null)?$job['source']:null,$job['id']);
                 if(($job['schema']??null)===6){zfsmRunDeletionJob($job['id']);continue;}
+                if(($job['schema']??null)===8){zfsmRunDiffJob($job['id']);continue;}
                 // Recovery only releases our protection and records retained
                 // data. It must run even if destructive actions were disabled.
                 if(($job['type']??'')==='archive'||(($job['type']??'')==='restore'&&$job['state']!=='queued')){zfsmRunRestoreJob($job['id']);continue;}

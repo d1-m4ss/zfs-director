@@ -203,6 +203,24 @@ try {
 		case 'snapshotfiles':
             echo json_encode(zfsmExplorerList(zfsmPostString('snapshot'),zfsmPostString('path'),zfsmPostString('filter'),zfsmPostString('sort','name'),zfsmPostString('direction','asc'),zfsmPostString('offset','0'),zfsmPostString('hidden','0'),zfsmPostString('snapshot_guid'),zfsmPostString('kind','all')),JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE|JSON_THROW_ON_ERROR);
 			break;
+		case 'snapshotdiffinfo':
+			echo json_encode(zfsmDiffInfo(zfsmPostString('snapshot'),zfsmPostString('snapshot_guid'),zfsmPostString('compare_with'),zfsmPostString('compare_guid'),zfsmPostString('prefix')),JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE|JSON_THROW_ON_ERROR);
+			break;
+		case 'snapshotdiffpage':
+			echo json_encode(zfsmDiffReadPage(zfsmPostString('job_id'),zfsmPostString('path'),zfsmPostString('view','folders'),zfsmPostString('kinds'),zfsmPostString('filter'),(int)zfsmPostString('offset','0'),(int)zfsmPostString('limit','200'),zfsmPostString('enrich','1')!=='0'),JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE|JSON_THROW_ON_ERROR);
+			break;
+		case 'startsnapshotdiff':
+			$job=zfsmQueueDiff(zfsmPostString('snapshot'),zfsmPostString('snapshot_guid'),zfsmPostString('compare_with'),zfsmPostString('compare_guid'),zfsmPostString('prefix'),zfsmPostString('force')==='1');
+			$warning=null;if(in_array($job['state']??'',['queued','running'],true)){try{zfsmStartWorker();}catch(Throwable$error){$warning='Worker did not start; comparison remains queued';}}
+			zfsmReturnAnswer(['succeeded'=>[$job['id']=>'Snapshot comparison queued'],'failed'=>[],'job'=>$job,'worker_warning'=>$warning]);
+			break;
+		case 'cancelsnapshotdiff':
+			$job=zfsmCancelDiff(zfsmPostString('job_id'));
+			zfsmReturnAnswer(['succeeded'=>[$job['id']=>'Cancellation requested'],'failed'=>[],'job'=>$job]);
+			break;
+		case 'deletesnapshotdiff':
+			zfsmReturnAnswer(zfsmDeleteDiffJob(zfsmPostString('job_id')));
+			break;
 		case 'downloadsnapshotfile':
 			zfsmExplorerDownload(zfsmPostString('snapshot'),zfsmPostString('path'),zfsmPostString('snapshot_guid'));
 			break;

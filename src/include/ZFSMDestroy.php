@@ -90,7 +90,14 @@ function zfsmDestroyCommandResult($target,$result,$scope=null) {
     $code=(int)($result['code']??1);
     $answer=['succeeded'=>[],'failed'=>[],'destruction'=>['exit_code'=>$code,'errors'=>$errors,'plan_output'=>$plan,'state_verified'=>false,'removed'=>[],'remaining'=>[],'changed'=>[]]];
     if($code!==0)$answer['failed'][$target]=$errors?implode("\n",$errors):'ZFS destroy failed (exit '.$code.'). Inspect current state and load a fresh preview; no automatic retry was performed.';
-    if($scope===null){if($code===0)$answer['succeeded'][$target]=0;return $answer;}
+    if($scope===null){
+        if($code===0){
+            $answer['succeeded'][$target]=0;
+            if(function_exists('zfsmDiffInvalidateForSnapshots')&&str_contains((string)$target,'@')){try{zfsmDiffInvalidateForSnapshots([(string)$target]);}catch(Throwable $e){}}
+            elseif(function_exists('zfsmDiffInvalidateForDataset')&&is_string($target)&&$target!==''){try{zfsmDiffInvalidateForDataset($target,false);}catch(Throwable $e){}}
+        }
+        return $answer;
+    }
     try {
         $pool=explode('/',explode('@',$target,2)[0],2)[0];
         $read=runProcess('zfs',['list','-H','-p','-r','-t','filesystem,volume,snapshot','-o','name,guid',$pool]);
@@ -98,7 +105,10 @@ function zfsmDestroyCommandResult($target,$result,$scope=null) {
         $live=[];
         foreach(preg_split('/\r\n|\r|\n/',trim($read['output']??''),-1,PREG_SPLIT_NO_EMPTY)?:[]as$line){$p=explode("\t",$line);if(count($p)!==2||(!zfsmValidDatasetName($p[0])&&!zfsmValidSnapshotName($p[0]))||preg_match('/^[1-9][0-9]*$/D',$p[1])!==1||isset($live[$p[0]]))throw new RuntimeException('malformed readback');$live[$p[0]]=$p[1];}
         if(!isset($live[$pool]))throw new RuntimeException('incomplete readback');
-        foreach($scope['objects']as$row){$name=$row['name'];if(!isset($live[$name])&&!in_array($row['guid'],$live,true)){$answer['destruction']['removed'][]=$name;$answer['succeeded'][$name]='Destroyed; absence verified';}elseif(!isset($live[$name])||$live[$name]!==$row['guid']){$answer['destruction']['changed'][]=$name;$answer['failed'][$name]='Object identity changed after the attempt. Inspect manually; do not retry using this preview.';}else $answer['destruction']['remaining'][]=$name;}
+        $removedNames=[];$removedGuids=[];$removedDatasets=[];
+        foreach($scope['objects']as$row){$name=$row['name'];if(!isset($live[$name])&&!in_array($row['guid'],$live,true)){$answer['destruction']['removed'][]=$name;$answer['succeeded'][$name]='Destroyed; absence verified';$removedNames[]=$name;if(is_string($row['guid']??null)&&$row['guid']!=='')$removedGuids[]=$row['guid'];if(!str_contains((string)$name,'@'))$removedDatasets[]=$name;}elseif(!isset($live[$name])||$live[$name]!==$row['guid']){$answer['destruction']['changed'][]=$name;$answer['failed'][$name]='Object identity changed after the attempt. Inspect manually; do not retry using this preview.';}else $answer['destruction']['remaining'][]=$name;}
+        if($removedNames&&function_exists('zfsmDiffInvalidateForSnapshots')){try{zfsmDiffInvalidateForSnapshots($removedNames,$removedGuids);}catch(Throwable $e){}}
+        if($removedDatasets&&function_exists('zfsmDiffInvalidateForDataset')){foreach($removedDatasets as$ds){try{zfsmDiffInvalidateForDataset($ds,false);}catch(Throwable $e){}}}
         $answer['destruction']['state_verified']=true;
         if($answer['destruction']['remaining']&&$code===0)$answer['failed'][$target]='ZFS reported success but reviewed objects remain. Inspect actual state and load a fresh preview.';
     }catch(Throwable$error){$answer['failed']['readback']='The deletion result could not be verified. Inspect actual state before retrying; some objects may already have been removed.';}

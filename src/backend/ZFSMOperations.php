@@ -33,6 +33,7 @@ require_once __ROOT__."/include/ZFSMScrub.php";
 require_once __ROOT__."/include/ZFSMMonitor.php";
 require_once __ROOT__."/include/ZFSMMaintenance.php";
 require_once __ROOT__."/include/ZFSMExplorer.php";
+require_once __ROOT__."/include/ZFSMDiff.php";
 require_once __ROOT__."/include/ZFSMRestore.php";
 require_once __ROOT__."/include/ZFSMUsage.php";
 require_once __ROOT__."/include/ZFSMDependencies.php";
@@ -782,7 +783,12 @@ function rollbackDatasetSnapshot($snapshot, $destroy_newer = 0) {
 	$args = array('rollback');
 	if ((string)$destroy_newer === '1') $args[] = '-r';
 	$args[] = $snapshot;
-	return commandAnswer($snapshot, runProcess('zfs', $args));
+	$answer = commandAnswer($snapshot, runProcess('zfs', $args));
+	if (empty($answer['failed']) && function_exists('zfsmDiffInvalidateForDataset')) {
+		$ds = explode('@', $snapshot, 2)[0];
+		try { zfsmDiffInvalidateForDataset($ds, (string)$destroy_newer !== '1'); } catch (Throwable $e) {}
+	}
+	return $answer;
 }
 
 function renameDatasetSnapshot($zpool, $snapshot, $new_name) {

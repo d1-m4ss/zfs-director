@@ -397,7 +397,7 @@
             }
             const actionsCell = element('td');
             actionsCell.dataset.label = 'Actions';
-            const fileManager = actionButton('File Manager', 'browsesnapshot', { snapshot: snapshot.name }, fresh && context.type === 'filesystem');
+            const fileManager = actionButton('File Manager / Diff', 'browsesnapshot', { snapshot: snapshot.name }, fresh && context.type === 'filesystem');
             fileManager.dataset.fileManager = snapshot.name;
             actionsCell.appendChild(fileManager);
             const operations = element('details', undefined, 'zfsm-operations');

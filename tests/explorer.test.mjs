@@ -500,7 +500,7 @@ for(const [name,settings,pool,asks]of [
 });
 test('File Manager opened from the Files tab asks too',async()=>{
  const f=await workspace({refresh_hdd:0,refresh_ssd:0},{Media:'hdd'});try{
-  await f.wait();f.click('cache/data');f.root.querySelector('[data-tab="files"]').click();await f.wait();const choice=f.root.querySelector('[aria-label="Snapshot to browse"]');choice.value='cache/data@selected';choice.dispatchEvent(new f.w.Event('change'));f.click('Open File Manager');await f.wait();
+  await f.wait();f.click('cache/data');f.root.querySelector('[data-tab="files"]').click();await f.wait();const choice=f.root.querySelector('[aria-label="Snapshot to browse"]');choice.value='cache/data@selected';choice.dispatchEvent(new f.w.Event('change'));f.click('Open File Manager / Diff');await f.wait();
   assert.ok(f.root.querySelector('.zfsm-explorer-sleeping'));assert.equal(f.calls.filter(c=>c.cmd==='snapshotfiles').length,0);
  }finally{f.close();}
 });
