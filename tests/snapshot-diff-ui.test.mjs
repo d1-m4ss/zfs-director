@@ -380,3 +380,119 @@ test('ZFS Diff preserves drilled prefix on initial open, async completion, and n
         w.close();
     }
 });
+
+test('Modified file inside renamed folder sends old_path for Older restore/download, and switching Compare with / Show diff clears selection', async () => {
+    const previewCalls = [];
+    const archiveCalls = [];
+    const downloadCalls = [];
+    let currentJob = {
+        id: '20261230-150000-112233445566', schema: 8, type: 'diff', state: 'completed', stage: 'completed',
+        dataset: 'tank/projects', from_snapshot: 'tank/projects@s1', from_guid: '2001',
+        to_snapshot: 'tank/projects@s2', to_guid: '2002', is_live: false, prefix: '',
+        from_creation: 1700001000, to_creation: 1700002000, written: 4096,
+        summary: { total: 1, added: 0, modified: 1, deleted: 0, renamed: 0, truncated: false, limit: 100000 },
+        cache_status: 'ready', actions: { cancel: false, open_diff: true, delete: true },
+    };
+    const dom = new JSDOM('<main id="zfsm-workspace"></main>', { url: 'http://fixture.local/', runScripts: 'outside-only', pretendToBeVisual: true });
+    const w = dom.window;
+    w.zfsmDateTimeSettings = { timeZone: 'UTC', dateFormat: '%Y-%m-%d', timeFormat: '%T' };
+    for (const file of ['ZFSMDateTime.js', 'ZFSMExplorer.js']) {
+        w.eval(readFileSync('src/frontend/' + file, 'utf8'));
+    }
+    const request = async body => {
+        if (body.cmd === 'listsnapshotfiles') return { path: '', entries: [], total: 0, offset: 0, limit: 200 };
+        if (body.cmd === 'snapshotdiffinfo') {
+            return { dataset: 'tank/projects', dataset_guid: '1001', from: 'tank/projects@s1', to: 'tank/projects@s2', is_live: false, written: 1024, zero_written: false, child_datasets: [] };
+        }
+        if (body.cmd === 'snapshotdiffpage') {
+            return {
+                job: currentJob, ready: true, cache_missing: false, truncated: false, limit: 100000,
+                counts: currentJob.summary, path: '', view: 'flat', total: 1,
+                entries: [{ kind: 'modified', entry_type: 'file', path: 'dir2/child.txt', old_path: 'dir/child.txt', name: 'child.txt', size: 17, mtime: 1700001000, available: true }],
+            };
+        }
+        if (body.cmd === 'previewrestore') {
+            previewCalls.push(body);
+            return { id: 'p1', token: 'tok', files: 1, bytes: 17, target: '/mnt/tank/projects/restored', selection: [body.selection], conflicts: [], links: [] };
+        }
+        if (body.cmd === 'snapshotarchiveestimate') {
+            archiveCalls.push(body);
+            return { delivery: 'job', files: 1, bytes: 17 };
+        }
+        if (body.cmd === 'archivesnapshotfiles') {
+            return { job: { id: 'arch-1', state: 'queued', type: 'archive' } };
+        }
+        throw new Error('Unexpected cmd: ' + body.cmd);
+    };
+    try {
+        const host = w.document.createElement('div');
+        w.document.body.append(host);
+        const ctrl = w.zfsmCreateSnapshotExplorer({
+            host,
+            snapshot: 'tank/projects@s1', snapshotGuid: '2001',
+            snapshots: [{ name: 'tank/projects@s1', guid: '2001', creation: 1700001000 }, { name: 'tank/projects@s2', guid: '2002', creation: 1700002000 }],
+            initialDiffJob: currentJob,
+            request,
+            download: (fields) => downloadCalls.push(fields),
+            getConfig: () => ({ destructive_mode: 1 }),
+            onClose: () => {},
+            onJobs: () => {},
+        });
+        await flush();
+
+        // 1. Open Restore on modified file inside renamed folder -> Version dropdown shows Old path & sends old_path
+        host.querySelector('[aria-label="Restore child.txt"]').click();
+        await flush();
+        const verSel = host.querySelector('[aria-label="Version"]');
+        assert.ok(verSel, 'Version dropdown shown for modified file');
+        assert.match(verSel.options[0].textContent, /Old path \(dir\/child\.txt\)/, 'Older option must show old_path for modified file in renamed folder');
+        assert.match(verSel.options[1].textContent, /New path \(dir2\/child\.txt\)/, 'Newer option must show new path');
+        [...host.querySelectorAll('button')].find(b => b.textContent === 'Review restore').click();
+        await flush();
+        assert.equal(previewCalls[0]?.snapshot, 'tank/projects@s1');
+        assert.deepEqual(Array.from(previewCalls[0]?.selection || []), ['dir/child.txt'], 'Older restore must send old_path');
+        [...host.querySelectorAll('button')].find(b => b.textContent === 'Close restore form').click();
+        await flush();
+
+        // 2. Bulk ZIP for Older side sends old_path
+        host.querySelector('[aria-label="Select dir2/child.txt"]').click();
+        await flush();
+        assert.match(host.textContent, /1 selected/);
+        host.querySelector('[aria-label="Download selected diff files as ZIP"]').click();
+        await flush();
+        assert.equal(archiveCalls[0]?.snapshot, 'tank/projects@s1');
+        assert.deepEqual(Array.from(archiveCalls[0]?.selection || []), ['dir/child.txt'], 'Older ZIP must send old_path');
+
+        // 3. Changing Compare with clears diffSelected
+        const cmpSel = host.querySelector('[aria-label="Compare with"]');
+        cmpSel.value = '__live__';
+        cmpSel.dispatchEvent(new w.Event('change', { bubbles: true }));
+        await flush();
+        assert.match(host.textContent, /0 selected/, 'Changing Compare with must clear diffSelected');
+
+        // 4. Live diff Download sends old_path
+        const liveJob = { ...currentJob, id: '20261230-150500-aabbccddeeff', is_live: true, to_snapshot: null, to_guid: null, state: 'completed', stage: 'completed' };
+        currentJob = liveJob;
+        ctrl.dispose();
+        const host2 = w.document.createElement('div');
+        w.document.body.append(host2);
+        const ctrl2 = w.zfsmCreateSnapshotExplorer({
+            host: host2,
+            snapshot: 'tank/projects@s1', snapshotGuid: '2001',
+            snapshots: [{ name: 'tank/projects@s1', guid: '2001', creation: 1700001000 }],
+            initialDiffJob: liveJob,
+            request,
+            download: (fields) => downloadCalls.push(fields),
+            getConfig: () => ({ destructive_mode: 1 }),
+            onClose: () => {},
+            onJobs: () => {},
+        });
+        await flush();
+        host2.querySelector('[aria-label="Download child.txt"]').click();
+        await flush();
+        assert.equal(downloadCalls[0]?.path, 'dir/child.txt', 'Live diff download must send old_path');
+        ctrl2.dispose();
+    } finally {
+        w.close();
+    }
+});

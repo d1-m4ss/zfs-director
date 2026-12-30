@@ -191,10 +191,12 @@ function zfsmPendingJobs(?string $lane=null) {
     return $jobs;
 }
 // REL-001: the worker runs one daemon per lane, so a long replication never delays a snapshot
-// policy or a restore. Each lane keeps FIFO order. Files jobs (conversion, restore, ZIP,
-// deletion, request observation) stay serialized by the operation lock as before.
-function zfsmWorkerLanes(): array { return ['files','policy','replication']; }
+// policy, a diff, or a restore. Each lane keeps FIFO order. Files jobs (conversion, restore, ZIP,
+// deletion, request observation) stay serialized by the operation lock as before. Read-only diff
+// jobs run in their own lane without acquiring the global operation lock.
+function zfsmWorkerLanes(): array { return ['files','policy','replication','diff']; }
 function zfsmJobLane(array $job): string {
+    if (($job['schema']??null)===8) return 'diff';
     if (($job['schema']??null)!==4) return 'files';
     return ($job['type']??'')==='policy'?'policy':'replication';
 }

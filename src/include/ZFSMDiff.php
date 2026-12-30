@@ -69,6 +69,7 @@ function zfsmDiffParserInit(string $mountpoint, string $prefix = '', int $limit 
         'limit' => max(1, $limit),
         'truncated' => false,
         'by_path' => [],
+        'renamed_dirs' => [],
         'entries' => [],
         'top_folders' => [],
         'counts' => ['total' => 0, 'added' => 0, 'modified' => 0, 'deleted' => 0, 'renamed' => 0],
@@ -103,6 +104,11 @@ function zfsmDiffParserFeed(array &$state, string $line): void {
     }
 
     $prefix = $state['prefix'];
+    if ($change === 'R' && $entryType === 'directory' && $oldRel !== null && !$state['truncated']) {
+        if ($prefix === '' || zfsmDiffMatchesPrefix($rel, $prefix) || str_starts_with($prefix, $rel.'/')) {
+            $state['renamed_dirs'][$rel] = $oldRel;
+        }
+    }
     if ($prefix !== '' && !zfsmDiffMatchesPrefix($rel, $prefix) && ($oldRel === null || !zfsmDiffMatchesPrefix($oldRel, $prefix))) {
         return;
     }
@@ -147,6 +153,7 @@ function zfsmDiffParserFeed(array &$state, string $line): void {
         $state['truncated'] = true;
         $state['entries'] = [];
         $state['by_path'] = [];
+        $state['renamed_dirs'] = [];
         return;
     }
 
@@ -165,6 +172,39 @@ function zfsmDiffParserFeed(array &$state, string $line): void {
 }
 
 function zfsmDiffParserFinish(array $state): array {
+    unset($state['by_path']);
+    $renamedDirs = $state['renamed_dirs'] ?? [];
+    unset($state['renamed_dirs']);
+    $entries = $state['truncated'] ? [] : $state['entries'];
+    unset($state['entries']);
+
+    // Resolve `old_path` for modified files/symlinks inside renamed folders.
+    // `zfs diff -FH` may emit the parent directory `R` line either before or after child `M` lines,
+    // so prefix resolution runs here after all lines are collected.
+    if (!$state['truncated'] && $renamedDirs) {
+        foreach ($entries as &$entry) {
+            if (($entry['kind'] ?? '') !== 'modified' || isset($entry['old_path'])) continue;
+            $p = $entry['path'];
+            $pos = strrpos($p, '/');
+            while ($pos !== false) {
+                $dir = substr($p, 0, $pos);
+                if (isset($renamedDirs[$dir])) {
+                    $oldPath = $renamedDirs[$dir].'/'.substr($p, $pos + 1);
+                    if (preg_match('//u', $oldPath) === 1) {
+                        $entry['old_path'] = $oldPath;
+                    } else {
+                        $entry['old_path'] = mb_convert_encoding($oldPath, 'UTF-8', 'UTF-8');
+                        $entry['non_utf8'] = true;
+                        $entry['available'] = false;
+                    }
+                    break;
+                }
+                $pos = $pos > 0 ? strrpos($dir, '/') : false;
+            }
+        }
+        unset($entry);
+    }
+
     arsort($state['top_folders'], SORT_NUMERIC);
     $topFolders = [];
     foreach ($state['top_folders'] as $folder => $count) {
@@ -176,7 +216,7 @@ function zfsmDiffParserFinish(array $state): array {
         'prefix' => $state['prefix'],
         'counts' => $state['counts'],
         'top_folders' => $topFolders,
-        'entries' => $state['truncated'] ? [] : $state['entries'],
+        'entries' => $entries,
     ];
 }
 
@@ -267,17 +307,31 @@ function zfsmDiffCacheFile(string $id): string {
 function zfsmDiffWriteCache(string $file, array $data): void {
     $dir = dirname($file);
     $tmp = $dir.'/.'.basename($file).'.'.bin2hex(random_bytes(6)).'.tmp';
-    try {
-        $bytes = json_encode($data, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR);
-    } catch (Throwable $e) {
-        throw new RuntimeException('Unable to encode diff cache: '.$e->getMessage());
+    $entries = isset($data['entries']) && is_array($data['entries']) ? $data['entries'] : [];
+    unset($data['entries']);
+    $data['version'] = 2;
+    if (count($entries) > 1) {
+        usort($entries, static fn($a, $b) => strcmp((string)($a['path'] ?? ''), (string)($b['path'] ?? '')));
     }
+    $flags = JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR;
     $fh = @fopen($tmp, 'xb');
     if ($fh === false) throw new RuntimeException('Unable to create temporary diff cache file');
     try {
-        if (@chmod($tmp, 0600) === false || fwrite($fh, $bytes) !== strlen($bytes) || !fflush($fh)) {
-            throw new RuntimeException('Unable to write diff cache');
+        if (@chmod($tmp, 0600) === false) {
+            throw new RuntimeException('Unable to secure temporary diff cache file');
         }
+        $header = json_encode($data, $flags)."\n";
+        if (fwrite($fh, $header) !== strlen($header)) {
+            throw new RuntimeException('Unable to write diff cache header');
+        }
+        foreach ($entries as $entry) {
+            $line = json_encode($entry, $flags)."\n";
+            if (fwrite($fh, $line) !== strlen($line)) {
+                throw new RuntimeException('Unable to write diff cache entry');
+            }
+        }
+        unset($entries);
+        if (!fflush($fh)) throw new RuntimeException('Unable to flush diff cache');
         fclose($fh);
         $fh = null;
         if (!@rename($tmp, $file)) throw new RuntimeException('Unable to publish diff cache');
@@ -785,6 +839,7 @@ function zfsmRunDiffJob(string $id): void {
         }
 
         $parsed = zfsmDiffParserFinish($parser);
+        unset($parser);
         $ttl = $job['is_live'] ? ZFSM_DIFF_TTL_LIVE : ZFSM_DIFF_TTL_SNAP;
         $expires = time() + $ttl;
         $cacheDoc = [
@@ -806,7 +861,9 @@ function zfsmRunDiffJob(string $id): void {
             'created_at' => time(),
             'expires' => $expires,
         ];
+        unset($parsed['entries']);
         zfsmDiffWriteCache(zfsmDiffCacheFile($id), $cacheDoc);
+        unset($cacheDoc);
         $summary = $parsed['counts'] + ['truncated' => $parsed['truncated'], 'limit' => $parsed['limit']];
         zfsmJobUpdate($id, [
             'summary' => $summary,
@@ -975,81 +1032,174 @@ function zfsmDiffReadPage(
         ];
     }
 
-    $doc = json_decode((string)file_get_contents($cacheFile), true, 64, JSON_THROW_ON_ERROR);
-    if (!is_array($doc)) throw new RuntimeException('Diff cache is unreadable');
-
-    if (!empty($doc['truncated'])) {
-        return [
-            'job' => $job,
-            'ready' => true,
-            'cache_missing' => false,
-            'truncated' => true,
-            'limit' => (int)($doc['limit'] ?? ZFSM_DIFF_ENTRY_LIMIT),
-            'counts' => $doc['counts'] ?? [],
-            'top_folders' => $doc['top_folders'] ?? [],
-            'entries' => [],
-            'total' => 0,
-            'path' => $path,
-            'view' => $view,
-        ];
-    }
-
-    $allowedKinds = ['added' => true, 'modified' => true, 'deleted' => true, 'renamed' => true];
-    if ($kindsCsv === 'none') {
-        $allowedKinds = [];
-    } elseif ($kindsCsv !== '') {
-        $selected = array_filter(array_map('trim', explode(',', $kindsCsv)), static fn($k) => isset($allowedKinds[$k]));
-        $allowedKinds = array_fill_keys($selected, true);
-    }
-
-    $q = mb_strtolower($filter, 'UTF-8');
-    $matched = [];
-    foreach ($doc['entries'] ?? [] as $entry) {
-        if (!isset($allowedKinds[$entry['kind'] ?? ''])) continue;
-        if ($q !== '') {
-            $hay = mb_strtolower((string)($entry['path'] ?? '').' '.(string)($entry['old_path'] ?? ''), 'UTF-8');
-            if (!str_contains($hay, $q)) continue;
+    $fh = @fopen($cacheFile, 'rb');
+    if ($fh === false) throw new RuntimeException('Diff cache is unreadable');
+    try {
+        $firstLine = fgets($fh);
+        if ($firstLine === false) throw new RuntimeException('Diff cache is unreadable');
+        $doc = json_decode($firstLine, true, 64);
+        $isNdjson = is_array($doc) && (($doc['version'] ?? 1) === 2);
+        $legacyEntries = null;
+        if (!$isNdjson) {
+            // Legacy v1 single-JSON cache fallback
+            $rest = stream_get_contents($fh);
+            fclose($fh);
+            $fh = null;
+            $doc = json_decode($firstLine.($rest === false ? '' : $rest), true, 64, JSON_THROW_ON_ERROR);
+            if (!is_array($doc)) throw new RuntimeException('Diff cache is unreadable');
+            $legacyEntries = is_array($doc['entries'] ?? null) ? $doc['entries'] : [];
+            unset($doc['entries']);
         }
-        $matched[] = $entry;
-    }
 
-    $rows = [];
-    if ($view === 'flat') {
-        $rows = $matched;
-    } else {
-        // Variant 2: inside current folder $path, aggregate direct child folders with change counts + direct items.
-        $prefix = $path === '' ? '' : $path.'/';
-        $subfolders = [];
-        $direct = [];
-        foreach ($matched as $entry) {
-            $rel = $entry['path'];
-            if ($prefix !== '' && !str_starts_with($rel, $prefix)) continue;
-            $rest = $prefix === '' ? $rel : substr($rel, strlen($prefix));
-            $slash = strpos($rest, '/');
-            if ($slash === false) {
-                $direct[] = $entry + ['name' => $rest];
-            } else {
-                $folderName = substr($rest, 0, $slash);
-                $subfolders[$folderName] = ($subfolders[$folderName] ?? 0) + 1;
-            }
-        }
-        ksort($subfolders, SORT_NATURAL | SORT_FLAG_CASE);
-        foreach ($subfolders as $folderName => $cnt) {
-            $rows[] = [
-                'name' => $folderName,
-                'path' => $prefix.$folderName,
-                'entry_type' => 'directory',
-                'is_nav_folder' => true,
-                'change_count' => $cnt,
+        if (!empty($doc['truncated'])) {
+            return [
+                'job' => $job,
+                'ready' => true,
+                'cache_missing' => false,
+                'truncated' => true,
+                'limit' => (int)($doc['limit'] ?? ZFSM_DIFF_ENTRY_LIMIT),
+                'counts' => $doc['counts'] ?? [],
+                'top_folders' => $doc['top_folders'] ?? [],
+                'entries' => [],
+                'total' => 0,
+                'path' => $path,
+                'view' => $view,
             ];
         }
-        usort($direct, static fn($a, $b) => strnatcasecmp($a['name'], $b['name']));
-        foreach ($direct as $d) $rows[] = $d;
-    }
 
-    $total = count($rows);
-    if ($offset > 0 && $offset >= $total) $offset = 0;
-    $pageRows = array_slice($rows, $offset, $limit);
+        $allowedKinds = ['added' => true, 'modified' => true, 'deleted' => true, 'renamed' => true];
+        if ($kindsCsv === 'none') {
+            $allowedKinds = [];
+        } elseif ($kindsCsv !== '') {
+            $selected = array_filter(array_map('trim', explode(',', $kindsCsv)), static fn($k) => isset($allowedKinds[$k]));
+            $allowedKinds = array_fill_keys($selected, true);
+        }
+
+        $q = $filter === '' ? '' : mb_strtolower($filter, 'UTF-8');
+        $matchesEntry = static function (array $entry) use ($allowedKinds, $q): bool {
+            if (!isset($allowedKinds[$entry['kind'] ?? ''])) return false;
+            if ($q === '') return true;
+            $hay = (string)($entry['path'] ?? '').' '.(string)($entry['old_path'] ?? '');
+            return str_contains(mb_strtolower($hay, 'UTF-8'), $q);
+        };
+
+        $prefix = $path === '' ? '' : $path.'/';
+        $pageRows = [];
+        $total = 0;
+
+        if ($isNdjson) {
+            $dataStart = ftell($fh);
+            if ($view === 'flat') {
+                $matchedIdx = 0;
+                while (($line = fgets($fh)) !== false) {
+                    $line = trim($line);
+                    if ($line === '') continue;
+                    $entry = json_decode($line, true, 16, JSON_THROW_ON_ERROR);
+                    if (!is_array($entry) || !$matchesEntry($entry)) continue;
+                    if ($matchedIdx >= $offset && count($pageRows) < $limit) $pageRows[] = $entry;
+                    $matchedIdx++;
+                }
+                $total = $matchedIdx;
+                if ($offset > 0 && $offset >= $total && $total > 0 && $dataStart !== false) {
+                    $offset = 0;
+                    $pageRows = [];
+                    fseek($fh, $dataStart);
+                    while (($line = fgets($fh)) !== false && count($pageRows) < $limit) {
+                        $line = trim($line);
+                        if ($line === '') continue;
+                        $entry = json_decode($line, true, 16, JSON_THROW_ON_ERROR);
+                        if (!is_array($entry) || !$matchesEntry($entry)) continue;
+                        $pageRows[] = $entry;
+                    }
+                }
+            } else {
+                $subfolders = [];
+                $direct = [];
+                while (($line = fgets($fh)) !== false) {
+                    $line = trim($line);
+                    if ($line === '') continue;
+                    $entry = json_decode($line, true, 16, JSON_THROW_ON_ERROR);
+                    if (!is_array($entry) || !$matchesEntry($entry)) continue;
+                    $rel = (string)($entry['path'] ?? '');
+                    if ($prefix !== '' && !str_starts_with($rel, $prefix)) continue;
+                    $rest = $prefix === '' ? $rel : substr($rel, strlen($prefix));
+                    $slash = strpos($rest, '/');
+                    if ($slash === false) {
+                        $entry['name'] = $rest;
+                        $direct[] = $entry;
+                    } else {
+                        $folderName = substr($rest, 0, $slash);
+                        $subfolders[$folderName] = ($subfolders[$folderName] ?? 0) + 1;
+                    }
+                }
+                ksort($subfolders, SORT_NATURAL | SORT_FLAG_CASE);
+                usort($direct, static fn($a, $b) => strnatcasecmp($a['name'], $b['name']));
+                $folderCount = count($subfolders);
+                $total = $folderCount + count($direct);
+                if ($offset > 0 && $offset >= $total) $offset = 0;
+                $end = min($total, $offset + $limit);
+                if ($offset < $folderCount) {
+                    $sliceFolders = array_slice($subfolders, $offset, min($limit, $folderCount - $offset), true);
+                    foreach ($sliceFolders as $folderName => $cnt) {
+                        $pageRows[] = [
+                            'name' => $folderName,
+                            'path' => $prefix.$folderName,
+                            'entry_type' => 'directory',
+                            'is_nav_folder' => true,
+                            'change_count' => $cnt,
+                        ];
+                    }
+                }
+                if ($end > $folderCount) {
+                    $directOffset = max(0, $offset - $folderCount);
+                    $directLen = $limit - count($pageRows);
+                    foreach (array_slice($direct, $directOffset, $directLen) as $d) $pageRows[] = $d;
+                }
+            }
+        } else {
+            $matched = [];
+            foreach ($legacyEntries as $entry) {
+                if (is_array($entry) && $matchesEntry($entry)) $matched[] = $entry;
+            }
+            unset($legacyEntries);
+            $rows = [];
+            if ($view === 'flat') {
+                $rows = $matched;
+            } else {
+                $subfolders = [];
+                $direct = [];
+                foreach ($matched as $entry) {
+                    $rel = (string)($entry['path'] ?? '');
+                    if ($prefix !== '' && !str_starts_with($rel, $prefix)) continue;
+                    $rest = $prefix === '' ? $rel : substr($rel, strlen($prefix));
+                    $slash = strpos($rest, '/');
+                    if ($slash === false) {
+                        $direct[] = $entry + ['name' => $rest];
+                    } else {
+                        $folderName = substr($rest, 0, $slash);
+                        $subfolders[$folderName] = ($subfolders[$folderName] ?? 0) + 1;
+                    }
+                }
+                ksort($subfolders, SORT_NATURAL | SORT_FLAG_CASE);
+                foreach ($subfolders as $folderName => $cnt) {
+                    $rows[] = [
+                        'name' => $folderName,
+                        'path' => $prefix.$folderName,
+                        'entry_type' => 'directory',
+                        'is_nav_folder' => true,
+                        'change_count' => $cnt,
+                    ];
+                }
+                usort($direct, static fn($a, $b) => strnatcasecmp($a['name'], $b['name']));
+                foreach ($direct as $d) $rows[] = $d;
+            }
+            $total = count($rows);
+            if ($offset > 0 && $offset >= $total) $offset = 0;
+            $pageRows = array_slice($rows, $offset, $limit);
+        }
+    } finally {
+        if (is_resource($fh)) fclose($fh);
+    }
 
     if ($enrich && $pageRows && !empty($doc['mountpoint'])) {
         $mp = (string)$doc['mountpoint'];

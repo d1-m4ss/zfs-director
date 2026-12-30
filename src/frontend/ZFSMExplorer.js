@@ -290,7 +290,7 @@
       if(job.state==='completed'){
        stopDiffElapsedTimer();
        if(form.childElementCount){diffReadyPending=true;renderDiffRunning();}
-       else{diffReadyPending=false;diffShowing=true;diffOffset=0;diffPath=job.prefix||'';diffSelected.clear();loadDiffPage();}
+       else{diffReadyPending=false;diffShowing=true;diffOffset=0;diffPath=job.prefix||'';diffSelected.clear();syncDiffSelection();loadDiffPage();}
       }else if(['failed','cancelled'].includes(job.state)){
        stopDiffElapsedTimer();renderDiffRunning();renderDiffBanner();
       }else renderDiffRunning();
@@ -343,8 +343,8 @@
      ctxBox.textContent='Selected: '+single.path+' ('+single.kind+(single.old_path?' ← '+single.old_path:'')+')';
      if((single.kind==='modified'||single.kind==='renamed')&&!isLive&&toSnap){
       const vLabel=el('label','Version');versionSelect=el('select');versionSelect.setAttribute('aria-label','Version');
-      const o1=el('option',fromLabel+(single.kind==='renamed'?' · Old path ('+single.old_path+')':''));o1.value='from';
-      const o2=el('option',toLabel+(single.kind==='renamed'?' · New path ('+single.path+')':''));o2.value='to';
+      const o1=el('option',fromLabel+(single.old_path?' · Old path ('+single.old_path+')':''));o1.value='from';
+      const o2=el('option',toLabel+(single.old_path?' · New path ('+single.path+')':''));o2.value='to';
       versionSelect.append(o1,o2);vLabel.append(versionSelect);form.append(vLabel);
       versionSelect.addEventListener('change',()=>{invalidatePreview();});
      }else{
@@ -359,7 +359,7 @@
     form.append(ctxBox);
     diffPaths=()=>items.map(i=>{
      const pickTo=versionSelect?versionSelect.value==='to':pickToDefault;
-     return !pickTo&&i.kind==='renamed'&&i.old_path?i.old_path:i.path;
+     return !pickTo&&i.old_path?i.old_path:i.path;
     });
    }
    mode.setAttribute('aria-label','Restore destination');for(const [value,label]of[['new','New folder (recommended)'],['overwrite','Original location / existing folder']]){const o=el('option',label);o.value=value;mode.append(o);}
@@ -441,7 +441,7 @@
    if(!shouldShowDiffRunning()){syncContent();return;}
    if(diffReadyPending&&diffJob?.state==='completed'){
     const sum=diffJob.summary||{},cnt=sum.truncated?'More than '+(sum.limit||100000).toLocaleString()+' changes':Number(sum.total||0).toLocaleString()+' changes';
-    const showBtn=button('Show diff',()=>{diffReadyPending=false;closeRestore();diffShowing=true;diffOffset=0;diffPath=diffJob.prefix||'';loadDiffPage();});showBtn.className='zfsm-primary';
+    const showBtn=button('Show diff',()=>{diffReadyPending=false;closeRestore();diffShowing=true;diffOffset=0;diffPath=diffJob.prefix||'';diffSelected.clear();syncDiffSelection();loadDiffPage();});showBtn.className='zfsm-primary';
     diffRunningBar.append(el('strong','Diff ready · '+cnt),showBtn);syncContent();return;
    }
    const queued=diffJob.state==='queued';
@@ -449,7 +449,7 @@
    const elapsedSec=Number.isFinite(diffJob.progress?.elapsed)?diffJob.progress.elapsed:(Number.isFinite(startedMs)?Math.max(0,Math.floor((Date.now()-startedMs)/1000)):0);
    const barEl=el('span',undefined,'zfsm-diff-running-bar');barEl.setAttribute('aria-hidden','true');
    const cancelBtn=button('Cancel',async()=>{try{cancelBtn.disabled=true;await checked({cmd:'cancelsnapshotdiff',job_id:diffJob.id});options.onRefreshJobs?.();}catch(e){status(e.message,true);}finally{cancelBtn.disabled=false;}});cancelBtn.style.marginLeft='auto';
-   diffRunningBar.append(el('strong',queued?'Waiting in file queue…':'Comparing…'),el('span',formatElapsed(elapsedSec),'zfsm-mono'),barEl,el('span','ZFS reports no progress · You can keep browsing this snapshot below.','zfsm-muted'),cancelBtn);
+   diffRunningBar.append(el('strong',queued?'Waiting to start…':'Comparing…'),el('span',formatElapsed(elapsedSec),'zfsm-mono'),barEl,el('span','ZFS reports no progress · You can keep browsing this snapshot below.','zfsm-muted'),cancelBtn);
    syncContent();
   }
   function renderDiffBanner(){
@@ -515,7 +515,7 @@
     diffJob=ans.job;
     options.onRefreshJobs?.();
     if(diffJob.state==='completed'){
-     diffShowing=true;diffPath=prefix;diffOffset=0;diffSelected.clear();await loadDiffPage();
+     diffShowing=true;diffPath=prefix;diffOffset=0;diffSelected.clear();syncDiffSelection();await loadDiffPage();
     }else{
      renderDiffRunning();startDiffElapsedTimer();
     }
@@ -536,8 +536,8 @@
    for(const chk of diffWrap.querySelectorAll('input[type=checkbox][data-diff-path]'))chk.checked=diffSelected.has(chk.dataset.diffPath);
   }
   function diffRowSnapshot(row){
-   if(row.kind==='deleted')return {snap:diffJob.from_snapshot,snapGuid:diffJob.from_guid,path:row.path};
-   if(diffJob.is_live)return {snap:diffJob.from_snapshot,snapGuid:diffJob.from_guid,path:row.kind==='renamed'&&row.old_path?row.old_path:row.path};
+   if(row.kind==='deleted')return {snap:diffJob.from_snapshot,snapGuid:diffJob.from_guid,path:row.old_path||row.path};
+   if(diffJob.is_live)return {snap:diffJob.from_snapshot,snapGuid:diffJob.from_guid,path:row.old_path||row.path};
    return {snap:diffJob.to_snapshot,snapGuid:diffJob.to_guid,path:row.path};
   }
   function openDiffRestore(items){if(!items.length)return;openRestore({diffItems:items});}
@@ -548,7 +548,7 @@
    }
    const useTo=!diffJob.is_live&&items.some(i=>i.kind==='added');
    const useSnap=useTo?diffJob.to_snapshot:diffJob.from_snapshot,useGuid=useTo?diffJob.to_guid:diffJob.from_guid;
-   const paths=items.map(i=>!useTo&&i.kind==='renamed'&&i.old_path?i.old_path:i.path);
+   const paths=items.map(i=>!useTo&&i.old_path?i.old_path:i.path);
    if(archiveBusy||!available)return;archiveBusy=true;syncDiffSelection();
    try{
     const fields={snapshot:useSnap,snapshot_guid:useGuid,selection_count:paths.length,selection:paths};
@@ -659,7 +659,7 @@
    else{diffGeneration++;diffShowing=false;}
    syncContent();
   });
-  diffSelect.addEventListener('change',()=>{diffGeneration++;diffShowing=false;diffJob=null;diffPage=null;diffStaleLive=false;diffReadyPending=false;stopDiffElapsedTimer();fetchDiffInfo();syncContent();});
+  diffSelect.addEventListener('change',()=>{diffGeneration++;diffShowing=false;diffJob=null;diffPage=null;diffStaleLive=false;diffReadyPending=false;diffSelected.clear();syncDiffSelection();stopDiffElapsedTimer();fetchDiffInfo();syncContent();});
   diffCompareBtn.addEventListener('click',()=>startDiff(false,''));
   segFolders.addEventListener('click',()=>{if(diffView==='folders')return;diffView='folders';diffOffset=0;loadDiffPage();});
   segFlat.addEventListener('click',()=>{if(diffView==='flat')return;diffView='flat';diffOffset=0;loadDiffPage();});

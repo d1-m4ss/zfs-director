@@ -318,4 +318,95 @@ expectProcess('zfs', ['release', $heldJob['hold_tag'], 'tank/renamed@s2'], '');
 zfsmReleaseDiffHold($heldJob);
 assert(zfsmReadJob($job2['id'])['hold_owned'] === false);
 
+// 10. Diff runs in its own lane without acquiring global plugin_lock
+assert(zfsmJobLane(['schema' => 8, 'type' => 'diff']) === 'diff', 'Diff jobs must use dedicated diff lane');
+$workerSrc = file_get_contents('/app/src/scripts/zfsm-worker.php');
+$diffPos = strpos($workerSrc, "if((\$job['schema']??null)===8)");
+$lockPos = strpos($workerSrc, "zfsmAcquireOperationLock(\$GLOBALS['plugin_lock']");
+assert($diffPos !== false && $lockPos !== false && $diffPos < $lockPos, 'Worker must dispatch schema===8 before acquiring plugin_lock');
+
+// 11. Modified file inside renamed folder: both R-before-M and M-before-R resolve old_path + enrich from older side
+$rmBefore = implode("\n", [
+    "R\t/\t/mnt/tank/projects/dir\t/mnt/tank/projects/dir2",
+    "M\tF\t/mnt/tank/projects/dir2/child.txt",
+    "R\t/\t/mnt/tank/projects/dir2/sub\t/mnt/tank/projects/dir2/sub2",
+    "M\tF\t/mnt/tank/projects/dir2/sub2/deep.txt",
+]);
+$rmAfter = implode("\n", [
+    "M\tF\t/mnt/tank/projects/dir2/child.txt",
+    "R\t/\t/mnt/tank/projects/dir\t/mnt/tank/projects/dir2",
+]);
+$pBefore = zfsmDiffParseOutput($rmBefore, '/mnt/tank/projects');
+$byBefore = [];
+foreach ($pBefore['entries'] as $e) $byBefore[$e['path']] = $e;
+assert(($byBefore['dir2/child.txt']['old_path'] ?? null) === 'dir/child.txt', 'R before M must set old_path');
+assert(($byBefore['dir2/sub2/deep.txt']['old_path'] ?? null) === 'dir2/sub/deep.txt', 'Longest renamed dir prefix must win');
+
+$pAfter = zfsmDiffParseOutput($rmAfter, '/mnt/tank/projects');
+$byAfter = [];
+foreach ($pAfter['entries'] as $e) $byAfter[$e['path']] = $e;
+assert(($byAfter['dir2/child.txt']['old_path'] ?? null) === 'dir/child.txt', 'M before R must set old_path');
+
+// Drilled prefix inside a renamed folder still resolves parent rename
+$pDrilled = zfsmDiffParseOutput($rmBefore, '/mnt/tank/projects', 'dir2');
+$byDrilled = [];
+foreach ($pDrilled['entries'] as $e) $byDrilled[$e['path']] = $e;
+assert(($byDrilled['dir2/child.txt']['old_path'] ?? null) === 'dir/child.txt', 'Prefix inside renamed dir must still set old_path');
+
+// Enrich live modified file inside renamed folder reads immutable older snapshot at old_path
+@mkdir('/mnt/tank/projects/.zfs/snapshot/s1/dir', 0755, true);
+file_put_contents('/mnt/tank/projects/.zfs/snapshot/s1/dir/child.txt', 'older-content-123');
+$enrichedRenamed = zfsmDiffEnrichRow($byBefore['dir2/child.txt'], '/mnt/tank/projects', 's1', null, true);
+assert($enrichedRenamed['size'] === 17 && $enrichedRenamed['available'] === true, 'Older snapshot lstat must use old_path');
+
+// 12. NDJSON v2 streaming format: header version=2, entries sorted by path, offset>=total wraps to 0, legacy v1 fallback
+$ndjsonId = '20261230-140000-0000000000ab';
+$ndjsonJob = [
+    'schema' => 8, 'type' => 'diff', 'id' => $ndjsonId, 'state' => 'completed', 'stage' => 'completed',
+    'dataset' => 'tank/projects', 'dataset_guid' => '1001',
+    'from_snapshot' => 'tank/projects@s1', 'from_guid' => '2001',
+    'to_snapshot' => 'tank/projects@s2', 'to_guid' => '2002', 'is_live' => false,
+    'hold_tag' => 'zfsm_diff_'.$ndjsonId, 'hold_owned' => false, 'cancel_requested' => false,
+    'cache_removed' => false, 'expires' => time() + ZFSM_DIFF_TTL_SNAP,
+];
+zfsmJobAtomicWrite(zfsmJobFile($ndjsonId), $ndjsonJob);
+$unsortedEntries = [
+    ['path' => 'z/last.txt', 'kind' => 'added', 'entry_type' => 'file', 'replaced' => false, 'available' => true],
+    ['path' => 'a/first.txt', 'kind' => 'modified', 'entry_type' => 'file', 'replaced' => false, 'available' => true],
+    ['path' => 'm/mid.txt', 'kind' => 'deleted', 'entry_type' => 'file', 'replaced' => false, 'available' => true],
+];
+zfsmDiffWriteCache(zfsmDiffCacheFile($ndjsonId), [
+    'id' => $ndjsonId, 'dataset' => 'tank/projects', 'dataset_guid' => '1001', 'mountpoint' => '/mnt/tank/projects',
+    'from_snapshot' => 'tank/projects@s1', 'from_guid' => '2001', 'to_snapshot' => 'tank/projects@s2', 'to_guid' => '2002',
+    'is_live' => false, 'prefix' => '', 'truncated' => false, 'limit' => ZFSM_DIFF_ENTRY_LIMIT,
+    'counts' => ['total' => 3, 'added' => 1, 'modified' => 1, 'deleted' => 1, 'renamed' => 0],
+    'top_folders' => [['name' => 'a', 'count' => 1], ['name' => 'm', 'count' => 1], ['name' => 'z', 'count' => 1]],
+    'entries' => $unsortedEntries, 'created_at' => time(), 'expires' => time() + ZFSM_DIFF_TTL_SNAP,
+]);
+$rawLines = file(zfsmDiffCacheFile($ndjsonId), FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+assert(count($rawLines) === 4, 'NDJSON v2 cache must have 1 header + 3 entry lines');
+$hdr = json_decode($rawLines[0], true);
+assert(($hdr['version'] ?? null) === 2 && !isset($hdr['entries']), 'NDJSON header must have version=2 and no entries array');
+assert(json_decode($rawLines[1], true)['path'] === 'a/first.txt');
+assert(json_decode($rawLines[2], true)['path'] === 'm/mid.txt');
+assert(json_decode($rawLines[3], true)['path'] === 'z/last.txt');
+
+$wrapPage = zfsmDiffReadPage($ndjsonId, '', 'flat', '', '', 999, 2, false);
+assert($wrapPage['total'] === 3 && $wrapPage['offset'] === 0 && count($wrapPage['entries']) === 2 && $wrapPage['entries'][0]['path'] === 'a/first.txt');
+$folderPage = zfsmDiffReadPage($ndjsonId, '', 'folders', '', '', 0, 2, false);
+assert($folderPage['total'] === 3 && count($folderPage['entries']) === 2 && $folderPage['entries'][0]['name'] === 'a' && $folderPage['entries'][1]['name'] === 'm');
+
+// Legacy v1 single-JSON cache compatibility
+$legacyDoc = [
+    'id' => $ndjsonId, 'dataset' => 'tank/projects', 'dataset_guid' => '1001', 'mountpoint' => '/mnt/tank/projects',
+    'from_snapshot' => 'tank/projects@s1', 'from_guid' => '2001', 'to_snapshot' => 'tank/projects@s2', 'to_guid' => '2002',
+    'is_live' => false, 'prefix' => '', 'truncated' => false, 'limit' => ZFSM_DIFF_ENTRY_LIMIT,
+    'counts' => ['total' => 3, 'added' => 1, 'modified' => 1, 'deleted' => 1, 'renamed' => 0],
+    'top_folders' => [], 'entries' => $unsortedEntries, 'created_at' => time(), 'expires' => time() + ZFSM_DIFF_TTL_SNAP,
+];
+file_put_contents(zfsmDiffCacheFile($ndjsonId), json_encode($legacyDoc, JSON_UNESCAPED_SLASHES));
+$legacyFlat = zfsmDiffReadPage($ndjsonId, '', 'flat', '', '', 0, 200, false);
+$legacyFolders = zfsmDiffReadPage($ndjsonId, '', 'folders', '', '', 0, 200, false);
+assert($legacyFlat['total'] === 3 && $legacyFolders['total'] === 3 && $legacyFolders['entries'][0]['name'] === 'a');
+
 echo "DIFF_BACKEND_TESTS_OK\n";

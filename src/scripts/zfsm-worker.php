@@ -53,7 +53,7 @@ if (($argv[1]??'')==='--service') {
     }
     exit(0);
 }
-if (($argv[1]??'')!=='--daemon') { fwrite(STDERR,"Use --daemon [files|policy|replication] or --stop\n"); exit(2); }
+if (($argv[1]??'')!=='--daemon') { fwrite(STDERR,"Use --daemon [files|policy|replication|diff] or --stop\n"); exit(2); }
 $lane=$argv[2]??'files';
 if (!in_array($lane,zfsmWorkerLanes(),true)) { fwrite(STDERR,"Unknown worker lane\n"); exit(2); }
 if (function_exists('cli_set_process_title')) @cli_set_process_title($lane==='files'?'zfs-director worker':'zfs-director worker '.$lane);
@@ -78,6 +78,7 @@ try {
             if (zfsmWorkerStopRequested()) break;
             if(($job['schema']??null)===7){try{zfsmObserveRequestJob($job['id']);}catch(Throwable$error){error_log('ZFS Director: request job requires inspection');}continue;}
             if(($job['schema']??null)===4){try{zfsmRunProtectionJob($job);}catch(Throwable$error){error_log('ZFS Director worker: protection job requires inspection');}continue;}
+            if(($job['schema']??null)===8){try{zfsmRunDiffJob($job['id']);}catch(Throwable$error){error_log('ZFS Director worker: diff job requires inspection');}continue;}
             try{$lock=zfsmAcquireOperationLock($GLOBALS['plugin_lock'],true);}catch(Throwable$error){error_log('ZFS Director worker: operation lock unavailable');break;}
             if($lock===null)break;
             try {
@@ -85,10 +86,9 @@ try {
                 // its dataset scope; recovery of an interrupted job still runs immediately.
                 if(($job['state']??'')==='queued'&&zfsmProtectionJobConflict($job)!==null)continue;
                 $GLOBALS['zfsm_operation_lock_handle']=$lock;
-                $label=($job['schema']??null)===6?(($job['kind']??null)==='dataset'?'Delete dataset':'Delete directory'):(($job['schema']??null)===8?'Compare snapshots':(($job['type']??'')==='archive'?'Prepare ZIP':(($job['type']??'')==='restore'?'Restore files':'Convert directory')));
+                $label=($job['schema']??null)===6?(($job['kind']??null)==='dataset'?'Delete dataset':'Delete directory'):(($job['type']??'')==='archive'?'Prepare ZIP':(($job['type']??'')==='restore'?'Restore files':'Convert directory'));
                 zfsmOperationLockDescribe($label,is_string($job['source']??null)?$job['source']:null,$job['id']);
                 if(($job['schema']??null)===6){zfsmRunDeletionJob($job['id']);continue;}
-                if(($job['schema']??null)===8){zfsmRunDiffJob($job['id']);continue;}
                 // Recovery only releases our protection and records retained
                 // data. It must run even if destructive actions were disabled.
                 if(($job['type']??'')==='archive'||(($job['type']??'')==='restore'&&$job['state']!=='queued')){zfsmRunRestoreJob($job['id']);continue;}

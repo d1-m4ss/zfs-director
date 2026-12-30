@@ -14,11 +14,11 @@ test('every job belongs to exactly one lane and each lane has its own worker loc
  const out=await run(t,`echo json_encode([
   'lanes'=>zfsmWorkerLanes(),
   'policy'=>zfsmJobLane(['schema'=>4,'type'=>'policy']),'replication'=>zfsmJobLane(['schema'=>4,'type'=>'replication']),
-  'conversion'=>zfsmJobLane(['schema'=>1,'type'=>'conversion']),'restore'=>zfsmJobLane(['schema'=>2,'type'=>'restore']),'deletion'=>zfsmJobLane(['schema'=>6]),'request'=>zfsmJobLane(['schema'=>7]),
+  'conversion'=>zfsmJobLane(['schema'=>1,'type'=>'conversion']),'restore'=>zfsmJobLane(['schema'=>2,'type'=>'restore']),'deletion'=>zfsmJobLane(['schema'=>6]),'request'=>zfsmJobLane(['schema'=>7]),'diff'=>zfsmJobLane(['schema'=>8,'type'=>'diff']),
   'locks'=>array_map('basename',array_map('zfsmWorkerLaneLock',zfsmWorkerLanes())),'files_lock_is_legacy'=>zfsmWorkerLaneLock('files')===$GLOBALS['plugin_worker_lock']]);`);
- assert.deepEqual(out.lanes,['files','policy','replication']);
- assert.deepEqual([out.policy,out.replication,out.conversion,out.restore,out.deletion,out.request],['policy','replication','files','files','files','files']);
- assert.equal(new Set(out.locks).size,3,'lanes must not share a worker lock');
+ assert.deepEqual(out.lanes,['files','policy','replication','diff']);
+ assert.deepEqual([out.policy,out.replication,out.conversion,out.restore,out.deletion,out.request,out.diff],['policy','replication','files','files','files','files','diff']);
+ assert.equal(new Set(out.locks).size,4,'lanes must not share a worker lock');
  assert.equal(out.files_lock_is_legacy,true,'the files lane keeps the installed worker lock path');
 });
 test('a queued conversion, restore or deletion waits while a replication owns its scope',async t=>{

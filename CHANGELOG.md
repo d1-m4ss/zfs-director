@@ -1,3 +1,12 @@
+### 2026.12.30.2
+
+Fixes and performance improvements for **Snapshot File Manager / Diff**:
+
+- **Dedicated non-blocking Diff worker lane:** read-only snapshot comparisons now run on their own `diff` worker lane without acquiring the global operation lock, so scheduled snapshot policies, replications, and manual snapshot or dataset operations are never delayed while a diff runs.
+- **Restore & download modified files inside renamed folders:** when a directory is renamed and a file inside it is modified, selecting the `Older (From)` version now resolves the file's original pre-rename path for both restore and ZIP download.
+- **Streaming NDJSON diff cache:** Diff results are now written and paged as line-delimited JSON so reading pages of up to 100,000 changes stays within a few megabytes of PHP memory.
+- **Fixed:** switching the **Compare with** target or opening a newly completed comparison via **Show diff** now clears any stale row selection from the previous diff.
+
 ### 2026.12.30.1
 
 Unified **Snapshot File Manager / Diff**: compare any two snapshots of the same dataset — or compare a snapshot against Current data natively via `zfs diff -FH` without creating a temporary snapshot — directly inside the Snapshot File Manager. Diff starts Off by default so normal browsing stays instant and never wakes sleeping HDDs.
