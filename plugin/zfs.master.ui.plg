@@ -1,28 +1,26 @@
 <?xml version='1.0' encoding='utf-8'?>
-<PLUGIN name="zfs.master.ui" author="d1-m4ss" version="2026.12.30.1" min="7.3.3" icon="zfs.master.ui.png" launch="Main/ZFSDirector" pluginURL="https://raw.githubusercontent.com/d1-m4ss/zfs-director/main/plugin/zfs.master.ui.plg" support="https://forums.unraid.net/topic/200986-plugin-zfs-director/">
-  <CHANGES>### 2026.12.30.1
+<PLUGIN name="zfs.master.ui" author="d1-m4ss" version="2026.12.30.2" min="7.3.3" icon="zfs.master.ui.png" launch="Main/ZFSDirector" pluginURL="https://raw.githubusercontent.com/d1-m4ss/zfs-director/main/plugin/zfs.master.ui.plg" support="https://forums.unraid.net/topic/200986-plugin-zfs-director/">
+  <CHANGES>### 2026.12.30.2
 
-Unified **Snapshot File Manager / Diff**: compare any two snapshots of the same dataset — or compare a snapshot against Current data natively via `zfs diff -FH` without creating a temporary snapshot — directly inside the Snapshot File Manager. Diff starts Off by default so normal browsing stays instant and never wakes sleeping HDDs.
+Fixes and performance improvements for **Snapshot File Manager / Diff**:
 
-- **Older (From) → Newer (To) ordering:** snapshots are always ordered chronologically (by `creation` / `createtxg`, with a notice if sides were swapped), with an instant `written@from` pre-check before starting.
-- **Filters, views &amp; labels:** switch between **Folders** and **All changes**, filter by `Added`, `Modified`, `Deleted` and `Renamed`, search by name, and see lazy visible-page `Attributes only`, `and modified` and `Replaced` indicators.
-- **Huge datasets (&gt;100,000 changes):** switches automatically to a Top-level folders breakdown with multi-level `Compare folder` drill-down.
-- **Non-blocking background worker &amp; Jobs:** keep browsing below while a comparison runs (with elapsed timer and Cancel); runs taking 30 seconds or longer send a single Unraid notification. Results are cached in RAM (24 hours for snapshot diffs, up to 20 cached; 1 hour for live diffs), reopen from **Jobs → Open Diff** without waking sleeping HDDs, can be deleted manually from Jobs, and are automatically invalidated when compared snapshots or datasets are destroyed or rolled back.
-- **Direct Download &amp; Restore from Diff:** restore single or bulk selections with a **Version** chooser (`Older (From)` / `Newer (To)`), GUID verification, conflict preview and non-following symlink safety. Temporary snapshot holds are released by immutable GUID across the pool even after a snapshot or dataset rename.
-- **Fixed:** periodic 30-second background refreshes and `Running now` updates no longer close an open Snapshot File Manager window; added dedicated responsive 6-column mobile layout for Diff tables and controls.</CHANGES>
+- **Dedicated non-blocking Diff worker lane:** read-only snapshot comparisons now run on their own `diff` worker lane without acquiring the global operation lock, so scheduled snapshot policies, replications, and manual snapshot or dataset operations are never delayed while a diff runs.
+- **Restore &amp; download modified files inside renamed folders:** when a directory is renamed and a file inside it is modified, selecting the `Older (From)` version now resolves the file's original pre-rename path for both restore and ZIP download.
+- **Streaming NDJSON diff cache:** Diff results are now written and paged as line-delimited JSON so reading pages of up to 100,000 changes stays within a few megabytes of PHP memory.
+- **Fixed:** switching the **Compare with** target or opening a newly completed comparison via **Show diff** now clears any stale row selection from the previous diff.</CHANGES>
   <FILE Run="/bin/bash">
     <INLINE>set -euo pipefail
 # Plugin Manager displays stdout only; keep actionable errors in its dialog.
 exec 2&gt;&amp;1
 trap 'status=$?; echo "ZFS Director was NOT updated (exit $status). Nothing was changed: your settings, schedules and data are intact. The reason is shown above."; exit "$status"' ERR
 umask 077
-archive=/boot/config/plugins/zfs.master.ui/zfs-director-2026.12.30.1.tgz
+archive=/boot/config/plugins/zfs.master.ui/zfs-director-2026.12.30.2.tgz
 live=/usr/local/emhttp/plugins/zfs.master.ui
-stage=/usr/local/emhttp/plugins/.zfs-director-stage-2026.12.30.1-$$
-previous=/usr/local/emhttp/plugins/.zfs-director-previous-2026.12.30.1-$$
+stage=/usr/local/emhttp/plugins/.zfs-director-stage-2026.12.30.2-$$
+previous=/usr/local/emhttp/plugins/.zfs-director-previous-2026.12.30.2-$$
 # Legacy migration guard. Inspect now; cleanup runs after package validation.
 registration=zfs.master.ui.plg
-legacy_backup=/boot/config/plugins-removed/zfs-director-2026.12.30.1-$(date -u +%Y%m%dT%H%M%SZ)-$$
+legacy_backup=/boot/config/plugins-removed/zfs-director-2026.12.30.2-$(date -u +%Y%m%dT%H%M%SZ)-$$
 legacy_cleanup() {
   /usr/bin/php -r '
 // Embedded in the PLG: only known plugin code/registrations are replaced.
@@ -242,7 +240,7 @@ restore_accepted=0
 hold_recovery=0
 old_receipt=
 if [[ -f "$installed" ]]; then old_receipt=$(cat "$installed"); fi
-if [[ ! -e "$live" &amp;&amp; -f "$installed" &amp;&amp; "$(cat "$installed")" == '90b7aba25063efd5078ba20ac30a65a12a980fffc91a5ed433ff20f2172ec084' ]]; then restore_accepted=1; fi
+if [[ ! -e "$live" &amp;&amp; -f "$installed" &amp;&amp; "$(cat "$installed")" == 'ba47bacffc7234cc4f816e270e024a5c81820bfa6a041292fc6cc7e4ed881ac6' ]]; then restore_accepted=1; fi
 preflight() {
   local status=0 mode=install reason
   if [[ "$restore_accepted" == 1 ]]; then mode=accepted-boot; fi
@@ -787,9 +785,9 @@ early_failure() { local result=$?; if [[ "$result" != 0 ]]; then resume_runtime;
 trap early_failure EXIT
 </INLINE>
   </FILE>
-  <FILE Name="/boot/config/plugins/zfs.master.ui/zfs-director-2026.12.30.1.tgz">
-    <URL>https://github.com/d1-m4ss/zfs-director/releases/download/2026.12.30.1/zfs-director-2026.12.30.1.tgz</URL>
-    <MD5>4296b3acb305e41c03e2403f821fcff7</MD5>
+  <FILE Name="/boot/config/plugins/zfs.master.ui/zfs-director-2026.12.30.2.tgz">
+    <URL>https://github.com/d1-m4ss/zfs-director/releases/download/2026.12.30.2/zfs-director-2026.12.30.2.tgz</URL>
+    <MD5>bc95243866884abdb537782b5cf6d5a8</MD5>
   </FILE>
   <FILE Run="/bin/bash">
     <INLINE>set -euo pipefail
@@ -797,14 +795,14 @@ trap early_failure EXIT
 exec 2&gt;&amp;1
 trap 'status=$?; echo "ZFS Director was NOT updated (exit $status). Nothing was changed: your settings, schedules and data are intact. The reason is shown above."; exit "$status"' ERR
 umask 077
-archive=/boot/config/plugins/zfs.master.ui/zfs-director-2026.12.30.1.tgz
+archive=/boot/config/plugins/zfs.master.ui/zfs-director-2026.12.30.2.tgz
 live=/usr/local/emhttp/plugins/zfs.master.ui
-stage=/usr/local/emhttp/plugins/.zfs-director-stage-2026.12.30.1-$$
-previous=/usr/local/emhttp/plugins/.zfs-director-previous-2026.12.30.1-$$
-printf '%s  %s\n' '90b7aba25063efd5078ba20ac30a65a12a980fffc91a5ed433ff20f2172ec084' "$archive" | sha256sum -c --quiet -
+stage=/usr/local/emhttp/plugins/.zfs-director-stage-2026.12.30.2-$$
+previous=/usr/local/emhttp/plugins/.zfs-director-previous-2026.12.30.2-$$
+printf '%s  %s\n' 'ba47bacffc7234cc4f816e270e024a5c81820bfa6a041292fc6cc7e4ed881ac6' "$archive" | sha256sum -c --quiet -
 # Legacy migration guard. Inspect now; cleanup runs after package validation.
 registration=zfs.master.ui.plg
-legacy_backup=/boot/config/plugins-removed/zfs-director-2026.12.30.1-$(date -u +%Y%m%dT%H%M%SZ)-$$
+legacy_backup=/boot/config/plugins-removed/zfs-director-2026.12.30.2-$(date -u +%Y%m%dT%H%M%SZ)-$$
 legacy_cleanup() {
   /usr/bin/php -r '
 // Embedded in the PLG: only known plugin code/registrations are replaced.
@@ -1024,7 +1022,7 @@ restore_accepted=0
 hold_recovery=0
 old_receipt=
 if [[ -f "$installed" ]]; then old_receipt=$(cat "$installed"); fi
-if [[ ! -e "$live" &amp;&amp; -f "$installed" &amp;&amp; "$(cat "$installed")" == '90b7aba25063efd5078ba20ac30a65a12a980fffc91a5ed433ff20f2172ec084' ]]; then restore_accepted=1; fi
+if [[ ! -e "$live" &amp;&amp; -f "$installed" &amp;&amp; "$(cat "$installed")" == 'ba47bacffc7234cc4f816e270e024a5c81820bfa6a041292fc6cc7e4ed881ac6' ]]; then restore_accepted=1; fi
 preflight() {
   local status=0 mode=install reason
   if [[ "$restore_accepted" == 1 ]]; then mode=accepted-boot; fi
@@ -1629,7 +1627,7 @@ legacy_cleanup apply
 # Automatic installation receipt distinguishes boot from an unrelated upgrade.
 if [[ "$hold_recovery" == 0 ]]; then
   receipt=$(mktemp "$installed.XXXXXX")
-  printf '%s\n' '90b7aba25063efd5078ba20ac30a65a12a980fffc91a5ed433ff20f2172ec084' &gt; "$receipt"
+  printf '%s\n' 'ba47bacffc7234cc4f816e270e024a5c81820bfa6a041292fc6cc7e4ed881ac6' &gt; "$receipt"
   mv -T -- "$receipt" "$installed"
 fi
 # Startup must follow Plugin Manager registration, not precede it.
@@ -1644,7 +1642,7 @@ chmod 0755 "$hook"
   $json=json_encode(["registration"=&gt;$argv[1],"sha256"=&gt;$argv[2],"hold_recovery"=&gt;$argv[3]==="1","boot"=&gt;$argv[4]==="1"],JSON_THROW_ON_ERROR);
   $temporary=tempnam(dirname($path),".install-");
   if($temporary===false||file_put_contents($temporary,$json)!==strlen($json)||!rename($temporary,$path))exit(1);
-' -- "$registration" '90b7aba25063efd5078ba20ac30a65a12a980fffc91a5ed433ff20f2172ec084' "$hold_recovery" "$restore_accepted"
+' -- "$registration" 'ba47bacffc7234cc4f816e270e024a5c81820bfa6a041292fc6cc7e4ed881ac6' "$hold_recovery" "$restore_accepted"
 # No child service inherits the installer's operation/protection locks.
 flock -u 6
 flock -u 7
@@ -1652,7 +1650,7 @@ exec 6&gt;&amp;- 7&gt;&amp;-
 flock -u 9
 exec 9&gt;&amp;-
 trap - EXIT
-echo 'ZFS Director 2026.12.30.1 code installed; Plugin Manager will verify registration and start background services next.'
+echo 'ZFS Director 2026.12.30.2 code installed; Plugin Manager will verify registration and start background services next.'
 
 </INLINE>
   </FILE>
