@@ -6,16 +6,16 @@
     "src/frontend/ZFSMAdminDatasetSnaps.php": "e5602619dc038dd48ce64a878189bdba1ce51634e96c7f61900a82357d7f4549",
     "src/frontend/ZFSMCreateDataset.php": "009ea5bea576530f75c7100758720ade773f296b69962a50d5c818c64c7c4947",
     "src/frontend/ZFSMDateTime.js": "fc47606ed9ba302e38c68874b9a94d232f3cce91cac1f7065e7ec0f10fdc2ffc",
-    "src/frontend/ZFSMExplorer.js": "22d3afed91debd950ea6b7e842f3ff063374b63ba03fb50a90430dd4981d384b",
+    "src/frontend/ZFSMExplorer.js": "cf3b0d7ea47bd853c7a23d23f6028e3568aa29e6ab0ed309773f7043880d979e",
     "src/frontend/ZFSMForms.js": "1d765a64c75244f80a7f538f64a98acfc17c0faabf3eeeb68e5c0004691aa7ad",
     "src/frontend/ZFSMInventory.js": "6e129e19b0a562db526fc745ea19d12ea2ca6705abce23cc534d595a8bec748a",
     "src/frontend/ZFSMOverview.js": "28f7ed9c802d0eb30e5d55395e43931a08fc73d5954ffd1fb43c38eacb394ee0",
     "src/frontend/ZFSMPoolView.js": "e5123843e07ee7c1611d430b4aeaf6056746257148cc64b51820f2e0cfb5b37f",
     "src/frontend/ZFSMProtection.css": "5497bda9ea2f9e4892df8d5f33ba5be96b9545eafbab08402bc931025d759c78",
     "src/frontend/ZFSMProtection.js": "aa55c477eac052bfce5c5e220df6417dbee935769a437bcf628083ab636fc4b3",
-    "src/frontend/ZFSMSnapshots.js": "42d94ef5bfd2e08f2130fcc9dec933dedaa41488e0e097725d88238be086c8f9",
-    "src/frontend/ZFSMWorkspace.css": "f8b6a79956c3bc7e6ed718c5203e9cb36d9abd3807c3f17443adbfd496a019c2",
-    "src/frontend/ZFSMWorkspace.js": "aebb16df2c139ada10834d6ca55021c0921a60ec7042e0d7cc7a28f9ea63ceb2",
+    "src/frontend/ZFSMSnapshots.js": "33a28af62a31b03ac5d59d764be6898cbf315cbe3fabeb3d285d26d69bd164a8",
+    "src/frontend/ZFSMWorkspace.css": "4702da2ebecb7f8e84b5d1b2cfea3f720f4b0c011a9cfe61beaf26851b40cbd6",
+    "src/frontend/ZFSMWorkspace.js": "fa39ae3fedfeeb604c1d4447326c1f4cf39ac7266c4def34ed83a69c159045e4",
     "docs/preview/data.mjs": "862f956c5d9eb156a32d5c206379964cd3ae05f45fb58c86e9a22a34d713e833",
     "docs/preview/server.mjs": "f00bccb3fcae2e4d6a99a80159fb3f006ac90cb0b8ed6bc5cee4c68bb11cdfde",
     "docs/preview/capture.mjs": "0dad0d95e39c26e310abca7d2a951d02cb92e75f7dbd8f2d9bce542ec93a4381"
@@ -41,8 +41,8 @@
     },
     {
       "file": "hdd-last-check.png",
-      "sha256": "708778d384ec31e68119ef804028b904d71725b037f330f13559f8e5fec966d6",
-      "bytes": 168439,
+      "sha256": "4fc0761a28a0ab7ec8577791b0e2293157dc19031569d6050b37b355cb39639b",
+      "bytes": 168869,
       "viewport": {
         "width": 1440,
         "height": 980
@@ -50,8 +50,8 @@
     },
     {
       "file": "datasets.png",
-      "sha256": "28e5dd9bc1f7670d0b3f05333d848426013a4f221b84e53c785b637745ba658f",
-      "bytes": 200769,
+      "sha256": "1d45c2e78c9709d1232f1d46e020d3c2634b7413fa7afc96da78732741f0590e",
+      "bytes": 201253,
       "viewport": {
         "width": 1440,
         "height": 980
@@ -59,8 +59,8 @@
     },
     {
       "file": "snapshots.png",
-      "sha256": "4ff790b0c6a5288447a1cbf983a13249a1ea16a67cc3c2d933f33e5797936fc4",
-      "bytes": 178127,
+      "sha256": "c76f4ec42a165da63784064ab72ef212bd85dc75d41a5255bd6a5f6c8782fa0e",
+      "bytes": 180445,
       "viewport": {
         "width": 1440,
         "height": 980
@@ -68,8 +68,8 @@
     },
     {
       "file": "file-manager.png",
-      "sha256": "f9965552760c2aa9d1c3ece5e61dcd6375d12f340886ce8dee29d5f28b2420fa",
-      "bytes": 139862,
+      "sha256": "da1c9820fd1e40e02ed3b49083cc5c61b415fb01e5d9c86e8eece3349aae72dd",
+      "bytes": 143528,
       "viewport": {
         "width": 1440,
         "height": 980
@@ -77,8 +77,8 @@
     },
     {
       "file": "zip-stream.png",
-      "sha256": "7cbafbe7b6ec8764e315fcf4daa2bd71c5766bf4c9590595be6710a35ee8b9c9",
-      "bytes": 136706,
+      "sha256": "3b1bee4dc9cbcddf440d052ea1af5288c415e4fb92c238d3df87af131ee5fe00",
+      "bytes": 147162,
       "viewport": {
         "width": 1440,
         "height": 980
@@ -86,8 +86,8 @@
     },
     {
       "file": "restore-review.png",
-      "sha256": "5e4011f1a6f705e6ba436e27778f77ce88588cc8e40c9afc018b8548e8eef25e",
-      "bytes": 127578,
+      "sha256": "9282b31d6900a5199aea65171cceeb94b886577623060ae1863bb0e1eda114d6",
+      "bytes": 134274,
       "viewport": {
         "width": 1440,
         "height": 980
@@ -95,8 +95,8 @@
     },
     {
       "file": "actions.png",
-      "sha256": "08138602f407362e856f8461aef3447964b3c27b127fa1fc7d6d0e7fd8e0cb71",
-      "bytes": 131484,
+      "sha256": "943d1efbf8ab1c00a99f7121c86b5229588c18530fd991c44e17ac3cbe9da3f0",
+      "bytes": 132001,
       "viewport": {
         "width": 1440,
         "height": 980
@@ -104,8 +104,8 @@
     },
     {
       "file": "deletion-review.png",
-      "sha256": "68ac89bcec140f5275265eff801384bbb3d03cb2d3535187d7ea0d7ce3238fc9",
-      "bytes": 104819,
+      "sha256": "e50496c49bddf48588ae5983c1bbc6c756586ad400c012552c1b9e5ddc4049c1",
+      "bytes": 105237,
       "viewport": {
         "width": 1440,
         "height": 980
@@ -176,8 +176,8 @@
     },
     {
       "file": "pool-status.png",
-      "sha256": "4529258de6b334168371441af7ebd9b6ceaa83d5253a80b2cd4af87d3b4e6241",
-      "bytes": 92530,
+      "sha256": "80e28c64aee013340c755b336ddd7958fe5ce7a6d86f8d668889c075bc8143d4",
+      "bytes": 92870,
       "viewport": {
         "width": 1440,
         "height": 980
